@@ -1,0 +1,455 @@
+{
+  "video": "schuesse-lang.webm",
+  "title": "40 Schüsse von allen Stangen beider Teams, 15 Tore",
+  "view": {
+    "azimuth": 0,
+    "elevation": 90,
+    "zoom": 1
+  },
+  "calibration": {
+    "corners": [
+      {
+        "x": 0.6371639859431922,
+        "y": 0.7993402281466135
+      },
+      {
+        "x": 0.6371639859431922,
+        "y": 0.2006597718533865
+      },
+      {
+        "x": 0.3628360140568078,
+        "y": 0.2006597718533865
+      },
+      {
+        "x": 0.3628360140568078,
+        "y": 0.7993402281466135
+      }
+    ],
+    "rodEnds": [
+      {
+        "x": 0.6459191339821193,
+        "y": 0.8001356304847906
+      },
+      {
+        "x": 0.6459191339821193,
+        "y": 0.1998643695152094
+      },
+      {
+        "x": 0.35408086601788064,
+        "y": 0.1998643695152094
+      },
+      {
+        "x": 0.35408086601788064,
+        "y": 0.8001356304847906
+      }
+    ],
+    "homeColor": {
+      "r": 46,
+      "g": 160,
+      "b": 64
+    },
+    "awayColor": {
+      "r": 28,
+      "g": 28,
+      "b": 30
+    }
+  },
+  "expect": {
+    "perRod": {
+      "Sturm Heim": {
+        "shots": 8,
+        "goals": 5
+      },
+      "Sturm Gast": {
+        "shots": 8,
+        "goals": 5
+      },
+      "Mittelfeld Heim": {
+        "shots": 4,
+        "goals": 1
+      },
+      "Mittelfeld Gast": {
+        "shots": 4,
+        "goals": 1
+      },
+      "Abwehr Heim": {
+        "shots": 4,
+        "goals": 0
+      },
+      "Abwehr Gast": {
+        "shots": 4,
+        "goals": 1
+      },
+      "Torwart Heim": {
+        "shots": 4,
+        "goals": 2
+      },
+      "Torwart Gast": {
+        "shots": 4,
+        "goals": 0
+      }
+    }
+  },
+  "shots": [
+    {
+      "second": 3,
+      "rod": "Sturm Heim",
+      "kmh": 24.2,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 6,
+      "rod": "Sturm Gast",
+      "kmh": 19.8,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 9.4,
+      "rod": "Mittelfeld Heim",
+      "kmh": 19.5,
+      "setup": "pull",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 12.4,
+      "rod": "Mittelfeld Gast",
+      "kmh": 35.9,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 15.4,
+      "rod": "Sturm Heim",
+      "kmh": 27.4,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 18.8,
+      "rod": "Sturm Gast",
+      "kmh": 21.5,
+      "setup": "pull",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 21.8,
+      "rod": "Abwehr Heim",
+      "kmh": 28.4,
+      "setup": "stand",
+      "pinned": true,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 24.8,
+      "rod": "Abwehr Gast",
+      "kmh": 20,
+      "setup": "stand",
+      "pinned": false,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 27.8,
+      "rod": "Torwart Heim",
+      "kmh": 33.9,
+      "setup": "stand",
+      "pinned": false,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 30.8,
+      "rod": "Torwart Gast",
+      "kmh": 36.4,
+      "setup": "stand",
+      "pinned": true,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 33.8,
+      "rod": "Sturm Heim",
+      "kmh": 25.8,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 36.8,
+      "rod": "Sturm Gast",
+      "kmh": 30.2,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 40.4,
+      "rod": "Mittelfeld Heim",
+      "kmh": 35.7,
+      "setup": "push",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 43.8,
+      "rod": "Mittelfeld Gast",
+      "kmh": 21.6,
+      "setup": "pull",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 46.8,
+      "rod": "Sturm Heim",
+      "kmh": 31.5,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 50.2,
+      "rod": "Sturm Gast",
+      "kmh": 19.1,
+      "setup": "push",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 53.2,
+      "rod": "Abwehr Heim",
+      "kmh": 28.5,
+      "setup": "stand",
+      "pinned": false,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 56.2,
+      "rod": "Abwehr Gast",
+      "kmh": 35.9,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 59.2,
+      "rod": "Torwart Heim",
+      "kmh": 30.5,
+      "setup": "stand",
+      "pinned": true,
+      "bank": true,
+      "goal": true
+    },
+    {
+      "second": 62.2,
+      "rod": "Torwart Gast",
+      "kmh": 26.5,
+      "setup": "stand",
+      "pinned": true,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 65.3,
+      "rod": "Sturm Heim",
+      "kmh": 18.4,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 68.3,
+      "rod": "Sturm Gast",
+      "kmh": 35.7,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 71.8,
+      "rod": "Mittelfeld Heim",
+      "kmh": 29.6,
+      "setup": "pull",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 75.3,
+      "rod": "Mittelfeld Gast",
+      "kmh": 22.5,
+      "setup": "pull",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 78.7,
+      "rod": "Sturm Heim",
+      "kmh": 23.9,
+      "setup": "pull",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 81.7,
+      "rod": "Sturm Gast",
+      "kmh": 19.4,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 84.7,
+      "rod": "Abwehr Heim",
+      "kmh": 22.1,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 87.7,
+      "rod": "Abwehr Gast",
+      "kmh": 18.4,
+      "setup": "stand",
+      "pinned": true,
+      "bank": true,
+      "goal": true
+    },
+    {
+      "second": 90.7,
+      "rod": "Torwart Heim",
+      "kmh": 26.6,
+      "setup": "stand",
+      "pinned": false,
+      "bank": true,
+      "goal": true
+    },
+    {
+      "second": 93.7,
+      "rod": "Torwart Gast",
+      "kmh": 18.4,
+      "setup": "stand",
+      "pinned": false,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 96.7,
+      "rod": "Sturm Heim",
+      "kmh": 21.6,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 100.2,
+      "rod": "Sturm Gast",
+      "kmh": 22,
+      "setup": "pull",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 103.8,
+      "rod": "Mittelfeld Heim",
+      "kmh": 34.1,
+      "setup": "pull",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 106.8,
+      "rod": "Mittelfeld Gast",
+      "kmh": 38.4,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 109.8,
+      "rod": "Sturm Heim",
+      "kmh": 20.6,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 112.8,
+      "rod": "Sturm Gast",
+      "kmh": 25.7,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": true
+    },
+    {
+      "second": 115.8,
+      "rod": "Abwehr Heim",
+      "kmh": 18.2,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 118.8,
+      "rod": "Abwehr Gast",
+      "kmh": 26.9,
+      "setup": "stand",
+      "pinned": true,
+      "bank": true,
+      "goal": false
+    },
+    {
+      "second": 121.8,
+      "rod": "Torwart Heim",
+      "kmh": 32.3,
+      "setup": "stand",
+      "pinned": true,
+      "bank": false,
+      "goal": false
+    },
+    {
+      "second": 124.8,
+      "rod": "Torwart Gast",
+      "kmh": 21.4,
+      "setup": "stand",
+      "pinned": false,
+      "bank": false,
+      "goal": false
+    }
+  ]
+}

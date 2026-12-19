@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/foosball;MODE=PostgreSQL
+    username: sa
+    password:
+
+app:
+  jwt:
+    # Placeholder for local development only.
+    secret: dev-only-secret-do-not-use-in-production-0123456789

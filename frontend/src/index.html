@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8"/>
+  <title>Kicker Tracker</title>
+  <base href="/"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <meta name="theme-color" content="#0a0f0c"/>
+  <script>
+    // Light or dark before the app starts, so the page does not flash (see core/theme.ts).
+    try {
+      const stored = localStorage.getItem('kicker.theme');
+      const light = matchMedia('(prefers-color-scheme: light)').matches;
+      document.documentElement.dataset.theme = stored ?? (light ? 'light' : 'dark');
+    }
+    catch {}
+  </script>
+  <link rel="icon" type="image/svg+xml" href="icon.svg"/>
+  <link rel="icon" type="image/x-icon" href="favicon.ico"/>
+  <link rel="apple-touch-icon" href="apple-touch-icon-180x180.png"/>
+  <link rel="manifest" href="manifest.webmanifest"/>
+</head>
+<body>
+<app-root></app-root>
+<noscript>Bitte JavaScript aktivieren.</noscript>
+</body>
+</html>

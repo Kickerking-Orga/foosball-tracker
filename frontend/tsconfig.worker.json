@@ -1,0 +1,14 @@
+/* Web workers: the frame analysis runs off the main thread (src/app/vision/analysis.worker.ts). */
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": [
+      "es2022",
+      "webworker"
+    ],
+    "types": []
+  },
+  "include": [
+    "src/**/*.worker.ts"
+  ]
+}

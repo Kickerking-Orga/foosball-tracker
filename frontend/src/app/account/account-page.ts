@@ -1,0 +1,198 @@
+import {Component, computed, inject, signal} from '@angular/core';
+import {FormControl, FormGroup, ReactiveFormsModule, Validators} from '@angular/forms';
+import {AuthStore, errorMessage} from '../core/auth';
+import {formatNumber} from '../core/format';
+import {ScoutingStore} from '../core/scouting-store';
+import {SyncService} from '../core/sync';
+import {TeamService} from '../core/teams';
+
+const STATE_LABELS = {
+  local: 'Offline-Modus – Daten liegen nur auf diesem Gerät.',
+  idle: 'Synchronisiert.',
+  syncing: 'Synchronisiere …',
+  offline: 'Server nicht erreichbar – Änderungen werden später übertragen.',
+  error: 'Synchronisation fehlgeschlagen.',
+};
+
+/** Optional account for syncing, and the local data of this device. */
+@Component({
+             selector: 'app-account-page',
+             imports: [ReactiveFormsModule],
+             templateUrl: './account-page.html',
+           })
+export class AccountPage {
+  protected readonly auth = inject(AuthStore);
+  protected readonly sync = inject(SyncService);
+  protected readonly scouting = inject(ScoutingStore);
+  protected readonly teams = inject(TeamService);
+  protected readonly teamName = signal('');
+  protected readonly joinCode = signal('');
+  /** Local changes not yet on the server. */
+  protected readonly pendingCount = computed(() => this.scouting.pendingCount());
+  protected readonly clipCount = computed(() => this.scouting.clips().length);
+  protected readonly clipMegabytes = computed(() =>
+                                                formatNumber(this.scouting.clips().reduce((sum, clip) => sum + clip.bytes, 0) / 1e6, 1),
+  );
+
+  protected readonly mode = signal<'login' | 'register'>('login');
+  protected readonly busy = signal(false);
+  protected readonly error = signal<string | null>(null);
+  protected readonly message = signal<string | null>(null);
+  protected readonly stateLabel = computed(() => STATE_LABELS[this.sync.state()]);
+  protected readonly lastSynced = computed(
+    () => this.sync.lastSyncedAt()?.toLocaleTimeString('de-DE') ?? null,
+  );
+
+  protected readonly form = new FormGroup({
+                                            email: new FormControl('', {
+                                              nonNullable: true,
+                                              validators: [Validators.required, Validators.email],
+                                            }),
+                                            displayName: new FormControl('', {nonNullable: true, validators: Validators.maxLength(60)}),
+                                            password: new FormControl('', {nonNullable: true, validators: Validators.required}),
+                                          });
+
+  protected toggleMode(): void {
+    this.mode.update((m) => (m === 'login' ? 'register' : 'login'));
+    this.error.set(null);
+  }
+
+  protected async submit(): Promise<void> {
+    const {email, password, displayName} = this.form.getRawValue();
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      return;
+    }
+    if (this.mode() === 'register' && (password.length < 8 || !displayName.trim())) {
+      this.error.set('Anzeigename und ein Passwort mit mindestens 8 Zeichen angeben.');
+      return;
+    }
+    await this.run(async () => {
+      if (this.mode() === 'login') {
+        await this.auth.login(email, password);
+      }
+      else {
+        await this.auth.register(email, password, displayName.trim());
+      }
+      this.form.reset();
+    });
+  }
+
+  protected async syncNow(): Promise<void> {
+    await this.sync.sync();
+  }
+
+  protected value(event: Event): string {
+    return (event.target as HTMLInputElement).value;
+  }
+
+  protected async createTeam(): Promise<void> {
+    await this.run(async () => {
+      await this.teams.create(this.teamName().trim());
+      this.teamName.set('');
+      this.message.set('Team gegründet. Gib den Beitrittscode an die anderen weiter.');
+    });
+  }
+
+  protected async joinTeam(): Promise<void> {
+    await this.run(async () => {
+      await this.teams.join(this.joinCode().trim());
+      this.joinCode.set('');
+      this.message.set('Beigetreten – die Daten des Teams werden geholt.');
+    });
+  }
+
+  protected async newCode(teamId: string): Promise<void> {
+    await this.run(() => this.teams.newCode(teamId));
+  }
+
+  protected async leave(teamId: string, name: string, userId: number): Promise<void> {
+    if (!confirm(`Team „${name}“ verlassen? Seine Daten verschwinden von diesem Gerät.`)) {
+      return;
+    }
+    await this.run(() => this.teams.remove(teamId, userId));
+  }
+
+  protected async removeMember(teamId: string, userId: number, name: string): Promise<void> {
+    if (!confirm(`${name} aus dem Team entfernen?`)) {
+      return;
+    }
+    await this.run(() => this.teams.remove(teamId, userId));
+  }
+
+  protected setActive(event: Event): void {
+    this.scouting.setActiveTeam((event.target as HTMLSelectElement).value || null);
+  }
+
+  protected async shareAll(): Promise<void> {
+    const teamId = this.scouting.activeTeamId();
+    if (!teamId) {
+      return;
+    }
+    await this.run(async () => {
+      const count = await this.scouting.shareAll(teamId);
+      this.message.set(`${count} Einträge mit dem Team geteilt.`);
+    });
+  }
+
+  /** Logging out keeps the local data; it stays bound to this account (see SyncService). */
+  protected logout(): void {
+    this.auth.logout();
+  }
+
+  protected async logoutEverywhere(): Promise<void> {
+    if (
+      !confirm(
+        'Auf allen Geräten abmelden? Jedes Gerät mit diesem Konto – auch dieses – muss sich neu ' +
+        'anmelden. Die Daten bleiben erhalten; nicht übertragene Änderungen gehen beim nächsten ' +
+        'Anmelden mit.',
+      )
+    ) {
+      return;
+    }
+    await this.run(() => this.auth.logoutEverywhere());
+  }
+
+  /** The games stay; their scenes can then only be seen from the video. */
+  protected async deleteClips(): Promise<void> {
+    if (!confirm('Alle Szenen-Clips auf diesem Gerät löschen? Die Spiele bleiben.')) {
+      return;
+    }
+    await this.run(async () => {
+      await this.scouting.deleteAllClips();
+      this.message.set('Szenen-Clips gelöscht.');
+    });
+  }
+
+  protected async clearLocalData(): Promise<void> {
+    const pending = this.pendingCount();
+    const warning =
+      pending > 0
+      ? `${pending} Änderung(en) sind noch nicht synchronisiert und gehen verloren. `
+      : '';
+    if (!window.confirm(`${warning}Alle Spieler, Spiele und Analysen auf diesem Gerät löschen?`)) {
+      return;
+    }
+    await this.run(async () => {
+      await this.scouting.clear();
+      this.message.set('Lokale Daten gelöscht.');
+      // With an account connected, everything is pulled fresh from the server.
+      await this.sync.sync();
+    });
+  }
+
+  private async run(action: () => Promise<void>): Promise<void> {
+    this.busy.set(true);
+    this.error.set(null);
+    this.message.set(null);
+    try {
+      await action();
+    }
+    catch (e) {
+      this.error.set(errorMessage(e));
+    }
+    finally {
+      this.busy.set(false);
+    }
+  }
+}

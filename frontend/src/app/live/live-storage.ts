@@ -1,0 +1,114 @@
+import {withTableHandedness, type Calibration} from '../vision/calibration';
+
+const CALIBRATION_KEY = 'foosball.calibration';
+const VIDEO_CALIBRATIONS_KEY = 'foosball.videoCalibrations';
+/** Calibrations of this many videos are kept, the least recently used are dropped. */
+const MAX_VIDEO_CALIBRATIONS = 50;
+const SETTINGS_KEY = 'foosball.liveSettings';
+const INTRO_KEY = 'foosball.introDone';
+
+/** Which lines are drawn, and the analysis resolution. */
+export interface LiveSettings {
+  shots: boolean;
+  bankShots: boolean;
+  passes: boolean;
+  /** Show where to carry the ball along the rod for the widest gaps. */
+  bestPositions: boolean;
+  /** How many best positions per kind of play, each through another gap. */
+  bestPositionCount: number;
+  /** Path of the ball over the last frames. */
+  trail: boolean;
+  /** Master switch for lanes and best positions; the kinds above stay as chosen. */
+  lines: boolean;
+  /** Beep when a straight shot from the ball's position would go in. */
+  gapSignal: boolean;
+  /** Width of the analysed frame; larger finds the ball more reliably but costs time. */
+  processingWidth: number;
+}
+
+export const DEFAULT_SETTINGS: LiveSettings = {
+  shots: true,
+  bankShots: true,
+  passes: true,
+  bestPositions: true,
+  bestPositionCount: 3,
+  trail: true,
+  lines: true,
+  gapSignal: false,
+  processingWidth: 480,
+};
+
+/** Only the default camera can take over the old calibration that had no device ID. */
+export function loadCalibration(deviceId?: string, migrateLegacy = false): Calibration | null {
+  const calibration = read<Calibration>(cameraCalibrationKey(deviceId));
+  if (calibration) {
+    return withTableHandedness(calibration);
+  }
+  if (!deviceId || !migrateLegacy) {
+    return null;
+  }
+
+  const legacy = loadCalibration();
+  if (!legacy) {
+    return null;
+  }
+  saveCalibration(legacy, deviceId);
+  localStorage.removeItem(CALIBRATION_KEY);
+  return legacy;
+}
+
+export function saveCalibration(calibration: Calibration, deviceId?: string): void {
+  localStorage.setItem(cameraCalibrationKey(deviceId), JSON.stringify(calibration));
+}
+
+function cameraCalibrationKey(deviceId?: string): string {
+  return deviceId ? `${CALIBRATION_KEY}.${deviceId}` : CALIBRATION_KEY;
+}
+
+/** Every video or photo may be taken from somewhere else, so each keeps its own calibration. */
+export function videoKey(file: File): string {
+  return `${file.name}|${file.size}`;
+}
+
+type VideoCalibrations = Record<string, { calibration: Calibration; usedAt: number }>;
+
+export function loadVideoCalibration(key: string): Calibration | null {
+  const calibration = read<VideoCalibrations>(VIDEO_CALIBRATIONS_KEY)?.[key]?.calibration;
+  return calibration ? withTableHandedness(calibration) : null;
+}
+
+export function saveVideoCalibration(key: string, calibration: Calibration): void {
+  const all = read<VideoCalibrations>(VIDEO_CALIBRATIONS_KEY) ?? {};
+  all[key] = {calibration, usedAt: Date.now()};
+  const kept = Object.entries(all)
+    .sort(([, a], [, b]) => b.usedAt - a.usedAt)
+    .slice(0, MAX_VIDEO_CALIBRATIONS);
+  localStorage.setItem(VIDEO_CALIBRATIONS_KEY, JSON.stringify(Object.fromEntries(kept)));
+}
+
+export function loadSettings(): LiveSettings {
+  return {...DEFAULT_SETTINGS, ...read<Partial<LiveSettings>>(SETTINGS_KEY)};
+}
+
+export function saveSettings(settings: LiveSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+/** The short introduction on the live page is shown until it was dismissed once. */
+export function introDone(): boolean {
+  return read<boolean>(INTRO_KEY) === true;
+}
+
+export function saveIntroDone(done: boolean): void {
+  localStorage.setItem(INTRO_KEY, JSON.stringify(done));
+}
+
+function read<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  }
+  catch {
+    return null;
+  }
+}

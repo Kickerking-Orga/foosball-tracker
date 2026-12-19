@@ -1,0 +1,17 @@
+# Frontend (frontend/.gitignore covers the Angular specifics)
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+
+# Backend
+backend/build/
+backend/.gradle/
+backend/data/
+
+# IDE / OS
+.idea/workspace.xml
+.idea/shelf/
+.DS_Store
+/.claude/
+/.github/
+/.idea/

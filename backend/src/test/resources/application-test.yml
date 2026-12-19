@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:foosball-test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+
+app:
+  jwt:
+    secret: test-only-secret-0123456789abcdef0123456789
+  limits:
+    # All requests of the tests come from one address; RateLimitApiTest checks the limits.
+    login-per-address: { attempts: 100000, window: 15m }
+    register-per-address: { attempts: 100000, window: 1h }
+    join-per-address: { attempts: 100000, window: 1h }

@@ -1,0 +1,38 @@
+<div class="calibrator">
+  <div class="calibrator-touch" (pointerdown)="handleTap($event)">
+    <svg [attr.viewBox]="viewBox()" preserveAspectRatio="none">
+      @if (preview(); as p) {
+        <svg:polygon [attr.points]="p.outline" class="cal-outline"/>
+        @for (marking of p.markings; track $index) {
+          <svg:polyline
+            [attr.points]="marking.points"
+            [class]="marking.filled ? 'cal-marking-dot' : 'cal-marking'"
+          />
+        }
+        <svg:line
+          [attr.x1]="p.awayGoal.x1"
+          [attr.y1]="p.awayGoal.y1"
+          [attr.x2]="p.awayGoal.x2"
+          [attr.y2]="p.awayGoal.y2"
+          class="cal-away-goal"
+        />
+        <svg:line
+          [attr.x1]="p.homeGoal.x1"
+          [attr.y1]="p.homeGoal.y1"
+          [attr.x2]="p.homeGoal.x2"
+          [attr.y2]="p.homeGoal.y2"
+          class="cal-home-goal"
+        />
+        <svg:text [attr.x]="p.homeLabel.x" [attr.y]="p.homeLabel.y" class="cal-label">
+          Heim
+        </svg:text>
+        <svg:text [attr.x]="p.awayLabel.x" [attr.y]="p.awayLabel.y" class="cal-label">
+          Gast
+        </svg:text>
+      }
+      @for (tap of tapsInView(); track $index) {
+        <svg:circle [attr.cx]="tap.x" [attr.cy]="tap.y" r="12" class="cal-tap"/>
+      }
+    </svg>
+  </div>
+</div>

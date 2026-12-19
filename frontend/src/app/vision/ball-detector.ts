@@ -1,0 +1,500 @@
+import {colorDistance, isWhitish, luminance, type FrameData, type Rgb} from './color';
+import type {Point} from './geometry';
+
+export interface BallDetectorOptions {
+  /** White ball: every RGB channel must reach this value. */
+  minBrightness: number;
+  /** White ball: maximum difference between the strongest and weakest channel. */
+  maxSpread: number;
+  /** Calibrated ball colour; replaces the white test when set. */
+  ballColor?: Rgb;
+  colorTolerance: number;
+  /** Minimum brightness change against the learned background. */
+  minContrast: number;
+  /** Background learning rate per frame. */
+  backgroundRate: number;
+  /**
+   * Learning rate for ball-coloured foreground. A resting ball stays visible for a while,
+   * but a fixed feature that passes the shape checks cannot stay foreground indefinitely.
+   */
+  candidateRate: number;
+  /** Frames to skip before learning the first background (camera exposure, stale frames). */
+  warmupFrames: number;
+}
+
+/** Pieces at most this many radii long may continue under a mask (see `ballLike`). */
+const HIDDEN_PIECE = 2.5;
+/** Only near a recent prediction, weaker foreground contrast can support a detection. */
+const TRACKED_CONTRAST_FACTOR = 0.6;
+/** A line corner can fill the bounding box but lacks a solid core around its centre. */
+const CORE_RADIUS = 0.55;
+const MIN_CORE_FILL = 0.7;
+const STRONG_CANDIDATE = 1;
+const WEAK_CANDIDATE = 2;
+const VISITED = 4;
+
+export const DEFAULT_BALL_OPTIONS: BallDetectorOptions = {
+  minBrightness: 150,
+  maxSpread: 70,
+  colorTolerance: 45,
+  minContrast: 35,
+  backgroundRate: 0.03,
+  candidateRate: 0.0015,
+  warmupFrames: 3,
+};
+
+export interface Blob {
+  x: number;
+  y: number;
+  area: number;
+}
+
+export interface BallCandidate extends Blob {
+  /** Deviation from the expected ball size; zero is best. */
+  sizeCost: number;
+  strong: boolean;
+}
+
+/** A connected candidate region; its pixels are stored in `pixels[start, end)`. */
+interface Fragment extends Blob {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  hasClearFieldPixel: boolean;
+  hasStrongFieldPixel: boolean;
+  start: number;
+  end: number;
+}
+
+export interface BlobGroup<T extends Blob> extends Blob {
+  parts: T[];
+}
+
+/**
+ * Finds the ball as a bright blob that differs from a slowly learned background.
+ * The background model hides static white things such as field markings or rod reflections.
+ */
+export class BallDetector {
+  private background: Float32Array | null = null;
+  private skipped = 0;
+  private readonly candidates: Uint8Array;
+  private readonly stack: Int32Array;
+  /** Pixel indices of all fragments of the current frame. */
+  private readonly pixels: Int32Array;
+
+  constructor(
+    private readonly width: number,
+    private readonly height: number,
+    /** 1 for visible playing field, 0 outside it or behind a rod and its margin. */
+    private readonly fieldMask: Uint8Array,
+    private readonly options: BallDetectorOptions = DEFAULT_BALL_OPTIONS,
+    /** 1 at printed lines and dots, including the tolerance for calibration offsets. */
+    private readonly fieldLines?: Uint8Array,
+  ) {
+    this.candidates = new Uint8Array(width * height);
+    this.stack = new Int32Array(width * height);
+    this.pixels = new Int32Array(width * height);
+  }
+
+  reset(): void {
+    this.background = null;
+    this.skipped = 0;
+  }
+
+  /**
+   * @param expectedRadiusAt ball radius in frame pixels at a frame position; varies across the
+   *        image when the table is filmed at an angle
+   * @param predicted where the tracker expects the ball, in frame pixels
+   * @param gate distance over which a blob gets extra preference for matching the prediction
+   */
+  detect(
+    frame: FrameData,
+    expectedRadiusAt: (x: number, y: number) => number,
+    predicted: Point | null,
+    gate: number,
+  ): Blob | null {
+    let best: Blob | null = null;
+    let bestScore = Infinity;
+    for (const {x, y, area, sizeCost, strong} of this.detectCandidates(
+      frame,
+      expectedRadiusAt,
+      predicted,
+    )) {
+      const proximity = predicted
+                        ? Math.min(1, Math.hypot(x - predicted.x, y - predicted.y) / gate)
+                        : 0;
+      const score = sizeCost + (strong ? 0 : 1) + proximity;
+      if (score < bestScore) {
+        bestScore = score;
+        best = {x, y, area};
+      }
+    }
+    return best;
+  }
+
+  /** Returns image evidence only; assigning it to the active track is the tracker's job. */
+  detectCandidates(
+    frame: FrameData,
+    expectedRadiusAt: (x: number, y: number) => number,
+    predicted: Point | null,
+  ): BallCandidate[] {
+    const {data} = frame;
+    const n = this.width * this.height;
+    if (!this.background) {
+      if (this.skipped++ < this.options.warmupFrames) {
+        return [];
+      }
+      this.background = this.initialBackground(data);
+      return [];
+    }
+
+    const bg = this.background;
+    const {ballColor, minContrast, backgroundRate, candidateRate} = this.options;
+    const localReach = predicted ? 2 * expectedRadiusAt(predicted.x, predicted.y) : 0;
+    const localContrast = minContrast * TRACKED_CONTRAST_FACTOR;
+    for (let i = 0; i < n; i++) {
+      if (!this.fieldMask[i]) {
+        this.candidates[i] = 0;
+        continue;
+      }
+      const r = data[i * 4]!;
+      const g = data[i * 4 + 1]!;
+      const b = data[i * 4 + 2]!;
+      const lum = luminance(r, g, b);
+      const contrast = ballColor ? Math.abs(lum - bg[i]!) : lum - bg[i]!;
+      let candidate = 0;
+      if (contrast >= localContrast && this.ballColored(r, g, b)) {
+        if (contrast >= minContrast) {
+          candidate = STRONG_CANDIDATE;
+        }
+        else if (
+          predicted &&
+          !this.fieldLines?.[i] &&
+          Math.hypot(
+            (i % this.width) + 0.5 - predicted.x,
+            Math.floor(i / this.width) + 0.5 - predicted.y,
+          ) <= localReach
+        ) {
+          candidate = WEAK_CANDIDATE;
+        }
+      }
+      this.candidates[i] = candidate;
+      bg[i]! += (lum - bg[i]!) * (candidate ? candidateRate : backgroundRate);
+    }
+
+    const matches: BallCandidate[] = [];
+    for (const group of mergeFragments([...this.fragments()], expectedRadiusAt)) {
+      const radius = expectedRadiusAt(group.x, group.y);
+      const expectedArea = Math.PI * radius * radius;
+      if (
+        !group.parts.some((part) => part.hasClearFieldPixel) ||
+        !this.ballLike(group, radius, expectedArea) ||
+        !this.hasSolidCore(group, radius, data)
+      ) {
+        // Rejected highlights and uncovered lines would otherwise stay "new" for a long time.
+        this.learn(group.parts, frame);
+        continue;
+      }
+      matches.push({
+                     x: group.x,
+                     y: group.y,
+                     area: group.area,
+                     sizeCost: Math.abs(Math.log(group.area / expectedArea)),
+                     strong: group.parts.some((part) => part.hasStrongFieldPixel),
+                   });
+    }
+    return matches;
+  }
+
+  /**
+   * The first frame becomes the background, except for ball-coloured pixels off the printed
+   * lines: a ball already lying on the table would otherwise vanish into the background until it
+   * moves. They get the typical field brightness instead.
+   */
+  private initialBackground(data: Uint8ClampedArray): Float32Array {
+    const n = this.width * this.height;
+    const background = new Float32Array(n);
+    const ball = new Uint8Array(n);
+    const histogram = new Uint32Array(256);
+    for (let i = 0; i < n; i++) {
+      const r = data[i * 4]!;
+      const g = data[i * 4 + 1]!;
+      const b = data[i * 4 + 2]!;
+      background[i] = luminance(r, g, b);
+      if (!this.fieldMask[i]) {
+        continue;
+      }
+      if (this.ballColored(r, g, b) && !this.fieldLines?.[i]) {
+        ball[i] = 1;
+      }
+      else {
+        histogram[Math.min(255, Math.round(background[i]!))]!++;
+      }
+    }
+    const field = median(histogram);
+    for (let i = 0; i < n; i++) {
+      if (ball[i]) {
+        background[i] = field;
+      }
+    }
+    return background;
+  }
+
+  private ballColored(r: number, g: number, b: number): boolean {
+    const {ballColor, colorTolerance, minBrightness, maxSpread} = this.options;
+    return ballColor
+           ? colorDistance(r, g, b, ballColor) <= colorTolerance
+           : isWhitish(r, g, b, minBrightness, maxSpread);
+  }
+
+  /**
+   * Size and shape of a ball, also when it is split by a field line or half hidden (compact and
+   * about half a ball wide) or blurred into a streak (long, but a full ball wide). Pieces of
+   * field lines are long and thin, line corners fill little of their bounding box.
+   */
+  private ballLike(group: BlobGroup<Fragment>, radius: number, expectedArea: number): boolean {
+    // Motion blur stretches a fast ball into a streak, hence the generous upper bound.
+    if (group.area < Math.max(3, expectedArea * 0.2) || group.area > expectedArea * 6) {
+      return false;
+    }
+    const minX = Math.min(...group.parts.map((p) => p.minX));
+    const maxX = Math.max(...group.parts.map((p) => p.maxX));
+    const minY = Math.min(...group.parts.map((p) => p.minY));
+    const maxY = Math.max(...group.parts.map((p) => p.maxY));
+    let w = maxX - minX + 1;
+    let h = maxY - minY + 1;
+    // A ball passing a rod is cut by the rod's mask – more so when the mask sits a little off, as
+    // a calibration does by a pixel or two. A compact, ball-wide piece that ends at the masks counts
+    // as hidden there, up to a ball's size; long thin pieces (highlights along a rod) do not.
+    if (Math.max(w, h) <= HIDDEN_PIECE * radius) {
+      const limit = Math.ceil(2 * radius);
+      h = Math.min(
+        2 * radius,
+        h +
+        this.hiddenRows(minX, maxX, minY - 1, -1, limit) +
+        this.hiddenRows(minX, maxX, maxY + 1, 1, limit),
+      );
+      w = Math.min(
+        2 * radius,
+        w +
+        this.hiddenColumns(minY, maxY, minX - 1, -1, limit) +
+        this.hiddenColumns(minY, maxY, maxX + 1, 1, limit),
+      );
+    }
+    const minSide = Math.min(w, h);
+    const elongated = Math.max(w, h) / minSide > 2.5;
+    // Fill is measured against the visible pixels only: a ball under a rod loses a strip to the
+    // rod mask but is still a ball.
+    let visible = 0;
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (this.fieldMask[y * this.width + x]) {
+          visible++;
+        }
+      }
+    }
+    return minSide >= (elongated ? 1.4 : 0.9) * radius && group.area / Math.max(1, visible) >= 0.35;
+  }
+
+  private hasSolidCore(group: BlobGroup<Fragment>, radius: number, data: Uint8ClampedArray): boolean {
+    const r = radius * CORE_RADIUS;
+    const r2 = r * r;
+    const inCore = (x: number, y: number) =>
+      (x + 0.5 - group.x) ** 2 + (y + 0.5 - group.y) ** 2 <= r2;
+    const x0 = Math.max(0, Math.ceil(group.x - r - 0.5));
+    const x1 = Math.min(this.width - 1, Math.floor(group.x + r - 0.5));
+    const y0 = Math.max(0, Math.ceil(group.y - r - 0.5));
+    const y1 = Math.min(this.height - 1, Math.floor(group.y + r - 0.5));
+    let visible = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * this.width + x;
+        if (!this.fieldMask[i] || !inCore(x, y)) {
+          continue;
+        }
+        // A ball over a line may have no contrast where it covers the already-bright print.
+        if (
+          this.fieldLines?.[i] &&
+          !this.candidates[i] &&
+          this.ballColored(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!)
+        ) {
+          continue;
+        }
+        visible++;
+      }
+    }
+
+    let filled = 0;
+    for (const {start, end} of group.parts) {
+      for (let k = start; k < end; k++) {
+        const i = this.pixels[k]!;
+        if (inCore(i % this.width, Math.floor(i / this.width))) {
+          filled++;
+        }
+      }
+    }
+    return filled >= visible * MIN_CORE_FILL;
+  }
+
+  /** Rows from `y` on (in direction `step`) that the masks hide between minX and maxX, up to `limit`. */
+  private hiddenRows(minX: number, maxX: number, y: number, step: number, limit: number): number {
+    let rows = 0;
+    for (; rows < limit && y >= 0 && y < this.height; y += step, rows++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (this.fieldMask[y * this.width + x]) {
+          return rows;
+        }
+      }
+    }
+    return rows;
+  }
+
+  private hiddenColumns(
+    minY: number,
+    maxY: number,
+    x: number,
+    step: number,
+    limit: number,
+  ): number {
+    let columns = 0;
+    for (; columns < limit && x >= 0 && x < this.width; x += step, columns++) {
+      for (let y = minY; y <= maxY; y++) {
+        if (this.fieldMask[y * this.width + x]) {
+          return columns;
+        }
+      }
+    }
+    return columns;
+  }
+
+  private learn(parts: Fragment[], frame: FrameData): void {
+    const bg = this.background!;
+    const {data} = frame;
+    const rate = this.options.backgroundRate;
+    for (const part of parts) {
+      for (let k = part.start; k < part.end; k++) {
+        const i = this.pixels[k]!;
+        const lum = luminance(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!);
+        bg[i]! += (lum - bg[i]!) * rate;
+      }
+    }
+  }
+
+  /** 4-connected components of the candidate mask. Consumes the mask. */
+  private* fragments(): Generator<Fragment> {
+    const {width, height, candidates, stack, pixels, fieldLines} = this;
+    const unvisited = (i: number) => candidates[i]! > 0 && candidates[i]! < VISITED;
+    let stored = 0;
+    for (let seed = 0; seed < candidates.length; seed++) {
+      if (!unvisited(seed)) {
+        continue;
+      }
+      let top = 0;
+      stack[top++] = seed;
+      candidates[seed]! |= VISITED;
+      const start = stored;
+      let sx = 0;
+      let sy = 0;
+      let minX = width;
+      let maxX = 0;
+      let minY = height;
+      let maxY = 0;
+      let hasClearFieldPixel = false;
+      let hasStrongFieldPixel = false;
+      while (top > 0) {
+        const i = stack[--top]!;
+        pixels[stored++] = i;
+        if (!fieldLines?.[i]) {
+          hasClearFieldPixel = true;
+          hasStrongFieldPixel ||= candidates[i] === (STRONG_CANDIDATE | VISITED);
+        }
+        const x = i % width;
+        const y = (i - x) / width;
+        sx += x;
+        sy += y;
+        if (x < minX) {
+          minX = x;
+        }
+        if (x > maxX) {
+          maxX = x;
+        }
+        if (y < minY) {
+          minY = y;
+        }
+        if (y > maxY) {
+          maxY = y;
+        }
+        if (x > 0 && unvisited(i - 1)) {
+          candidates[i - 1]! |= VISITED;
+          stack[top++] = i - 1;
+        }
+        if (x < width - 1 && unvisited(i + 1)) {
+          candidates[i + 1]! |= VISITED;
+          stack[top++] = i + 1;
+        }
+        if (y > 0 && unvisited(i - width)) {
+          candidates[i - width]! |= VISITED;
+          stack[top++] = i - width;
+        }
+        if (y < height - 1 && unvisited(i + width)) {
+          candidates[i + width]! |= VISITED;
+          stack[top++] = i + width;
+        }
+      }
+      const area = stored - start;
+      yield {
+        x: sx / area + 0.5,
+        y: sy / area + 0.5,
+        area,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        hasClearFieldPixel,
+        hasStrongFieldPixel,
+        start,
+        end: stored,
+      };
+    }
+  }
+}
+
+/**
+ * A white ball rolling over a white field line has no contrast where it covers the line, so it
+ * falls apart into pieces. Pieces closer than about a ball diameter are joined again; the
+ * area-weighted centre then lies close to the true ball centre.
+ */
+export function mergeFragments<T extends Blob>(
+  blobs: T[],
+  expectedRadiusAt: (x: number, y: number) => number,
+): BlobGroup<T>[] {
+  const groups: BlobGroup<T>[] = [];
+  for (const blob of [...blobs].sort((a, b) => b.area - a.area)) {
+    const reach = 1.6 * expectedRadiusAt(blob.x, blob.y);
+    const group = groups.find((g) => Math.hypot(g.x - blob.x, g.y - blob.y) < reach);
+    if (!group) {
+      groups.push({x: blob.x, y: blob.y, area: blob.area, parts: [blob]});
+      continue;
+    }
+    const area = group.area + blob.area;
+    group.x = (group.x * group.area + blob.x * blob.area) / area;
+    group.y = (group.y * group.area + blob.y * blob.area) / area;
+    group.area = area;
+    group.parts.push(blob);
+  }
+  return groups;
+}
+
+/** Median value of a histogram over 0..255. */
+function median(histogram: Uint32Array): number {
+  const total = histogram.reduce((sum, count) => sum + count, 0);
+  let seen = 0;
+  for (let value = 0; value < histogram.length; value++) {
+    seen += histogram[value]!;
+    if (seen * 2 >= total) {
+      return value;
+    }
+  }
+  return 0;
+}

@@ -1,0 +1,207 @@
+<main class="page narrow">
+  <h1>Konto & Daten</h1>
+
+  <section class="card">
+    <h2>Synchronisation</h2>
+    <p>{{ stateLabel() }}</p>
+    @if (sync.error()) {
+      <p class="error">{{ sync.error() }}</p>
+    }
+
+    @if (auth.user(); as user) {
+      <p class="muted">
+        Angemeldet als {{ user.displayName }} ({{ user.email }}).
+        @if (pendingCount() > 0) {
+          {{ pendingCount() }} Änderung(en) warten auf Übertragung.
+        }
+        @if (lastSynced()) {
+          Letzter Abgleich: {{ lastSynced() }}.
+        }
+      </p>
+      <div class="row">
+        <button
+          type="button"
+          class="primary"
+          [disabled]="sync.state() === 'syncing'"
+          (click)="syncNow()"
+        >
+          Jetzt synchronisieren
+        </button>
+        <button type="button" (click)="logout()">Abmelden</button>
+        <button type="button" class="ghost" [disabled]="busy()" (click)="logoutEverywhere()">
+          Auf allen Geräten abmelden
+        </button>
+      </div>
+    } @else {
+      <p class="muted">
+        Die App funktioniert komplett ohne Konto. Mit Konto werden Spieler, Spiele und Analysen mit
+        dem Server abgeglichen und sind auf allen Geräten verfügbar – auch die bisher lokal
+        erfassten.
+      </p>
+      <form class="form" [formGroup]="form" (ngSubmit)="submit()">
+        <label>
+          E-Mail
+          <input type="email" autocomplete="email" formControlName="email"/>
+        </label>
+        @if (mode() === 'register') {
+          <label>
+            Anzeigename
+            <input maxlength="60" formControlName="displayName"/>
+          </label>
+        }
+        <label>
+          Passwort
+          <input
+            type="password"
+            formControlName="password"
+            [attr.autocomplete]="mode() === 'login' ? 'current-password' : 'new-password'"
+          />
+        </label>
+        @if (error()) {
+          <p class="error">{{ error() }}</p>
+        }
+        <button type="submit" class="primary" [disabled]="busy()">
+          {{ mode() === 'login' ? 'Anmelden' : 'Registrieren' }}
+        </button>
+      </form>
+      <button type="button" class="link" (click)="toggleMode()">
+        {{ mode() === 'login' ? 'Noch kein Konto? Registrieren' : 'Schon registriert? Anmelden' }}
+      </button>
+    }
+  </section>
+
+  @if (auth.user(); as me) {
+    <section class="card stack">
+      <h2>Team</h2>
+      <p class="muted small">
+        Ein Team teilt Spieler, Spiele und Notizen: jedes Mitglied sieht und bearbeitet sie. Was
+        nicht im Team ist, sieht nur dieses Konto.
+      </p>
+      @for (team of teams.teams(); track team.id) {
+        <div class="card stack team-card">
+          <div class="row spread">
+            <strong>{{ team.name }}</strong>
+            <span class="chip">{{ team.role === 'owner' ? 'Besitzer' : 'Mitglied' }}</span>
+          </div>
+          @if (team.joinCode) {
+            <p class="small">
+              Beitrittscode: <code class="join-code">{{ team.joinCode }}</code>
+              <button
+                type="button"
+                class="link small"
+                [disabled]="busy()"
+                (click)="newCode(team.id)"
+              >
+                neuer Code
+              </button>
+            </p>
+          }
+          <ul class="saved-list">
+            @for (member of team.members; track member.userId) {
+              <li>
+                <span>
+                  {{ member.displayName }}
+                  <span class="muted small">{{ member.role === 'owner' ? '· Besitzer' : '' }}</span>
+                </span>
+                @if (member.userId === me.id) {
+                  @if (member.role !== 'owner' || team.members.length === 1) {
+                    <button
+                      type="button"
+                      class="ghost small"
+                      [disabled]="busy()"
+                      (click)="leave(team.id, team.name, me.id)"
+                    >
+                      {{ member.role === 'owner' ? 'Team auflösen' : 'Verlassen' }}
+                    </button>
+                  }
+                } @else if (team.role === 'owner') {
+                  <button
+                    type="button"
+                    class="ghost small"
+                    [disabled]="busy()"
+                    (click)="removeMember(team.id, member.userId, member.displayName)"
+                  >
+                    Entfernen
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        </div>
+      }
+      @if (teams.teams().length > 0) {
+        <label class="field">
+          Neue Spieler und Spiele speichern für
+          <select (change)="setActive($event)">
+            <option value="" [selected]="!scouting.activeTeamId()">nur mich</option>
+            @for (team of teams.teams(); track team.id) {
+              <option [value]="team.id" [selected]="team.id === scouting.activeTeamId()">
+                Team {{ team.name }}
+              </option>
+            }
+          </select>
+        </label>
+        @if (scouting.activeTeamId()) {
+          <button type="button" [disabled]="busy()" (click)="shareAll()">
+            Meine bisherigen Daten mit dem Team teilen
+          </button>
+        }
+      }
+      <div class="row">
+        <input
+          type="text"
+          maxlength="60"
+          placeholder="Name des neuen Teams"
+          aria-label="Name des neuen Teams"
+          [value]="teamName()"
+          (input)="teamName.set(value($event))"
+        />
+        <button type="button" [disabled]="busy() || !teamName().trim()" (click)="createTeam()">
+          Team gründen
+        </button>
+      </div>
+      <div class="row">
+        <input
+          type="text"
+          maxlength="16"
+          placeholder="Beitrittscode"
+          aria-label="Beitrittscode"
+          [value]="joinCode()"
+          (input)="joinCode.set(value($event))"
+        />
+        <button type="button" [disabled]="busy() || !joinCode().trim()" (click)="joinTeam()">
+          Beitreten
+        </button>
+      </div>
+    </section>
+  }
+
+  <section class="card">
+    <h2>Lokale Daten</h2>
+    <p class="muted">
+      {{ scouting.players().length }} Spieler und {{ scouting.games().length }} Spiel(e) auf diesem
+      Gerät.
+      @if (clipCount() > 0) {
+        Dazu {{ clipCount() }} Szenen-Clip(s) mit {{ clipMegabytes() }} MB – sie bleiben auf diesem
+          Gerät und werden nicht synchronisiert.
+      }
+    </p>
+    <div class="row">
+      @if (clipCount() > 0) {
+        <button type="button" [disabled]="busy()" (click)="deleteClips()">
+          Szenen-Clips löschen
+        </button>
+      }
+      <button type="button" class="danger" [disabled]="busy()" (click)="clearLocalData()">
+        Alle lokalen Daten löschen
+      </button>
+    </div>
+  </section>
+
+  @if (message()) {
+    <p class="hint">{{ message() }}</p>
+  }
+  @if (error() && auth.user()) {
+    <p class="error">{{ error() }}</p>
+  }
+</main>
