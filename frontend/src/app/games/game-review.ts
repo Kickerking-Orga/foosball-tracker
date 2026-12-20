@@ -1,4 +1,4 @@
-import type {GameData} from '../core/models';
+import type {GameData, ReviewedLink} from '../core/models';
 import {
   mergeScoutingData,
   type PassRecord,
@@ -41,6 +41,18 @@ export function reviewItems(data: Pick<GameData, 'teams'>): ReviewItem[] {
   return items.sort((a, b) => a.time - b.time);
 }
 
+/** Keep the user's judgement separate from the measurements it explains. */
+export function reviewLink(
+  data: GameData,
+  {team, from, to, confirmed}: ReviewedLink & {confirmed: boolean},
+): GameData {
+  const links = (data.reviewedLinks ?? []).filter(
+    (l) => l.team !== team || l.from !== from || l.to !== to,
+  );
+  if (confirmed) links.push({team, from, to});
+  return {...data, reviewedLinks: links};
+}
+
 /**
  * The game's counts with one shot or pass corrected or removed. After position swaps the stretch
  * that holds it is corrected, and the game's counts are added up from the stretches again.
@@ -50,6 +62,15 @@ export function editGameData(
   item: Pick<ReviewItem, 'kind' | 'team' | 'time'>,
   edit: ReviewEdit,
 ): GameData {
+  // A corrected score leaves the identity of the two actions intact.
+  if (data.reviewedLinks?.length && edit.action !== 'goal') {
+    data = {
+      ...data,
+      reviewedLinks: data.reviewedLinks.filter(
+        (link) => link.team !== item.team || (link.from !== item.time && link.to !== item.time),
+      ),
+    };
+  }
   const fix = (counts: ScoutingData): ScoutingData => {
     if (item.kind === 'shot') {
       const shots = (counts.shots ?? []).flatMap((shot) =>

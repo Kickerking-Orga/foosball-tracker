@@ -1,7 +1,60 @@
-<main class="live" [class.comparing]="comparing()">
+@if (training) {
+  @if (practice.processing()) {
+    <section class="page narrow stack">
+      <h1>Aufnahme prüfen</h1>
+      @if (practice.scanning()) {
+        <progress
+          aria-label="Nachanalyse"
+          [value]="practice.progress()"
+          [max]="practice.session()!.duration"
+        ></progress>
+        <span role="status"
+          >Video bis {{ clock(practice.progress()) }} von
+          {{ clock(practice.session()!.duration) }} geprüft</span
+        >
+        <button type="button" (click)="practice.skipScan()">Mit Live-Zählung fortfahren</button>
+      } @else {
+        <p role="status">Aufnahme wird abgeschlossen …</p>
+      }
+    </section>
+  } @else if (practice.review(); as series) {
+    @if (practice.error()) {
+      <p class="page error" role="alert">{{ practice.error() }}</p>
+    }
+    <app-training-editor
+      [session]="series"
+      [file]="practice.file()"
+      (saved)="closeSeries($event)"
+      (closed)="closeSeries()"
+    />
+  }
+}
+<main
+  class="live"
+  [class.comparing]="comparing()"
+  [class.training-hidden]="practice.processing() || !!practice.review()"
+>
+  @if (training) {
+    <header class="training-heading row spread">
+      <h1>Training</h1>
+      @if (lastSeries(); as id) {
+        <span class="row small" role="status"
+          >Serie gespeichert <a [routerLink]="['/training', id]">Auswertung öffnen</a></span
+        >
+      }
+      @if (!practice.session()) {
+        <button type="button" class="link small" (click)="diary.scrollIntoView({block: 'start'})">
+          Zum Trainingstagebuch
+        </button>
+      }
+    </header>
+    @if (practice.error() && !practice.session()) {
+      <p class="error" role="alert">{{ practice.error() }}</p>
+    }
+  }
   <section class="live-main">
     <div class="viewer">
-      <div class="source-bar">
+      <div class="source-bar" [attr.inert]="practice.live() ? '' : null">
         <div class="segmented" aria-label="Quelle">
           <button
             type="button"
@@ -20,14 +73,16 @@
             <app-icon name="video" [size]="18" />
             Video
           </button>
-          <button
-            type="button"
-            [class.active]="source()?.kind === 'photo'"
-            (click)="photoInput.click()"
-          >
-            <app-icon name="image" [size]="18" />
-            Foto
-          </button>
+          @if (!training) {
+            <button
+              type="button"
+              [class.active]="source()?.kind === 'photo'"
+              (click)="photoInput.click()"
+            >
+              <app-icon name="image" [size]="18" />
+              Foto
+            </button>
+          }
           <button
             type="button"
             [class.active]="source()?.kind === 'simulator'"
@@ -68,7 +123,7 @@
         <input #photoInput type="file" accept="image/*" hidden (change)="openPhoto($event)" />
       </div>
 
-      @if (library()) {
+      @if (library() && !practice.live()) {
         <div class="example-strip">
           <label>
             Beispiele
@@ -114,7 +169,7 @@
           #cameraPicker
           class="camera-picker"
           aria-label="Kamera auswählen"
-          [disabled]="cameraOpening()"
+          [disabled]="cameraOpening() || practice.live()"
           (change)="startCamera(cameraPicker.value)"
         >
           <option value="" disabled [selected]="!selectedCamera()">Kamera auswählen</option>
@@ -401,7 +456,7 @@
             }
           </div>
         }
-        @if ((src.kind === 'file' || liveInput()) && !calibrating()) {
+        @if (!training && (src.kind === 'file' || liveInput()) && !calibrating()) {
           <div class="match-bar">
             <button
               type="button"
@@ -518,7 +573,7 @@
             </p>
           }
         }
-        @if (src.kind !== 'simulator' && !calibrating()) {
+        @if (!practice.live() && src.kind !== 'simulator' && !calibrating()) {
           @if (!calibrated()) {
             <div class="calibration-callout" [style.--aspect]="aspect()" role="status">
               @if (autoCalibrating()) {
@@ -555,7 +610,7 @@
     </div>
     <div class="live-tools">
       @if (source(); as src) {
-        @if (settings().bestPositions && settings().lines && !calibrating()) {
+        @if (!practice.live() && settings().bestPositions && settings().lines && !calibrating()) {
           <div class="position-hints" [style.--aspect]="aspect()" aria-live="polite">
             @if (
               loop.positionHints().length && settings().shots && settings().bestPositionCount === 1
@@ -586,67 +641,74 @@
             }
           </div>
         }
-        <div class="stage-toolbar">
-          @if (src.kind !== 'simulator') {
-            <button type="button" [disabled]="calibrating()" (click)="startCalibration()">
-              <app-icon name="target" [size]="18" />
-              Kalibrieren
+        @if (!practice.live()) {
+          <div class="stage-toolbar">
+            @if (src.kind !== 'simulator') {
+              <button type="button" [disabled]="calibrating()" (click)="startCalibration()">
+                <app-icon name="target" [size]="18" />
+                Kalibrieren
+              </button>
+              <button
+                type="button"
+                [disabled]="calibrating() || autoCalibrating()"
+                (click)="detectTable()"
+                title="Aktuelles Bild neu auswerten. Gespeicherte Kalibrierungen bleiben erhalten."
+              >
+                <app-icon name="wand" [size]="18" /> Tisch erkennen
+              </button>
+            }
+            @if (simulator()) {
+              <button
+                type="button"
+                [class.primary]="cameraMode()"
+                [attr.aria-pressed]="cameraMode()"
+                (click)="cameraMode.set(!cameraMode())"
+              >
+                <app-icon [name]="cameraMode() ? 'rotate' : 'hand'" [size]="18" />
+                {{ cameraMode() ? 'Kamera bewegen' : 'Ball spielen' }}
+              </button>
+            }
+            <button type="button" [disabled]="!replay.clip()" (click)="replayOpen.set(true)">
+              <app-icon name="replay" [size]="18" />
+              Replay
             </button>
-            <button
-              type="button"
-              [disabled]="calibrating() || autoCalibrating()"
-              (click)="detectTable()"
-              title="Aktuelles Bild neu auswerten. Gespeicherte Kalibrierungen bleiben erhalten."
-            >
-              <app-icon name="wand" [size]="18" /> Tisch erkennen
-            </button>
-          }
-          @if (simulator()) {
-            <button
-              type="button"
-              [class.primary]="cameraMode()"
-              [attr.aria-pressed]="cameraMode()"
-              (click)="cameraMode.set(!cameraMode())"
-            >
-              <app-icon [name]="cameraMode() ? 'rotate' : 'hand'" [size]="18" />
-              {{ cameraMode() ? 'Kamera bewegen' : 'Ball spielen' }}
-            </button>
-          }
-          <button type="button" [disabled]="!replay.clip()" (click)="replayOpen.set(true)">
-            <app-icon name="replay" [size]="18" />
-            Replay
-          </button>
-          @if (clip.recording()) {
-            <button type="button" class="recording" aria-pressed="true" (click)="toggleRecording()">
-              <app-icon name="record" [size]="18" />
-              Stopp & speichern
-            </button>
-          }
-          <details #more class="menu">
-            <summary>Mehr</summary>
-            <div class="menu-items" (click)="more.open = false">
-              @if (src.kind !== 'simulator') {
-                <button
-                  type="button"
-                  [disabled]="calibrating() || !calibrated()"
-                  (click)="recreateInSimulator()"
-                >
-                  <app-icon name="cube" [size]="18" />
-                  Im Simulator nachstellen
-                  <span class="muted small">Stangen und Ball dieses Bildes aufstellen</span>
-                </button>
-              }
-              @if (canRecord && !clip.recording()) {
-                <button type="button" (click)="toggleRecording()">
-                  <app-icon name="record" [size]="18" />
-                  Aufnahme
-                  <span class="muted small">Bild mit Linien als Video speichern</span>
-                </button>
-              }
-              <p class="fps">{{ loop.fps() }} Bilder pro Sekunde analysiert</p>
-            </div>
-          </details>
-        </div>
+            @if (clip.recording()) {
+              <button
+                type="button"
+                class="recording"
+                aria-pressed="true"
+                (click)="toggleRecording()"
+              >
+                <app-icon name="record" [size]="18" />
+                Stopp & speichern
+              </button>
+            }
+            <details #more class="menu">
+              <summary>Mehr</summary>
+              <div class="menu-items" (click)="more.open = false">
+                @if (src.kind !== 'simulator') {
+                  <button
+                    type="button"
+                    [disabled]="calibrating() || !calibrated()"
+                    (click)="recreateInSimulator()"
+                  >
+                    <app-icon name="cube" [size]="18" />
+                    Im Simulator nachstellen
+                    <span class="muted small">Stangen und Ball dieses Bildes aufstellen</span>
+                  </button>
+                }
+                @if (canRecord && !clip.recording()) {
+                  <button type="button" (click)="toggleRecording()">
+                    <app-icon name="record" [size]="18" />
+                    Aufnahme
+                    <span class="muted small">Bild mit Linien als Video speichern</span>
+                  </button>
+                }
+                <p class="fps">{{ loop.fps() }} Bilder pro Sekunde analysiert</p>
+              </div>
+            </details>
+          </div>
+        }
         @if (simulator() && cameraMode()) {
           <p class="hint small">
             Ziehen dreht und neigt die Kamera, zwei Finger (oder Mausrad) zoomen. Shift gedrückt
@@ -654,154 +716,229 @@
           </p>
         }
       } @else {
-        <section class="empty-state">
-          <div>
-            <h2>Spiel analysieren</h2>
-            <p class="muted">
-              Lücken für Schüsse und Pässe, Schusstempo und die Stärken und Schwächen jedes Spielers
-              – live mit der Handykamera oder aus einem Video.
+        @if (training) {
+          <section class="training-intro card">
+            <app-icon name="target" [size]="38" />
+            <h2>Deine nächste Serie</h2>
+            <p>
+              Wähle die Quelle, prüfe die Farbe deiner Seite und starte die Übung. Nach der Serie
+              kannst du gelungene und misslungene Versuche im Video vergleichen.
             </p>
-          </div>
-          <div class="source-cards">
-            <button
-              type="button"
-              class="source-card"
-              [disabled]="cameraOpening()"
-              (click)="startCamera()"
-            >
-              <app-icon name="camera" [size]="28" />
-              Kamera
-            </button>
-            <button type="button" class="source-card" (click)="fileInput.click()">
-              <app-icon name="video" [size]="28" />
-              Video
-            </button>
-            <button type="button" class="source-card" (click)="photoInput.click()">
-              <app-icon name="image" [size]="28" />
-              Foto
-            </button>
-            <button type="button" class="source-card" (click)="startSimulator()">
-              <app-icon name="cube" [size]="28" />
-              Simulator
-            </button>
-          </div>
-          <button type="button" class="link" (click)="streamOpen.set(!streamOpen())">
-            Stream oder Tab teilen
-          </button>
-          @if (introOpen()) {
-            <div class="intro">
-              <strong>So geht's</strong>
-              <ol class="steps">
-                <li>
-                  Handy fest über dem Tisch montieren (oder schräg dahinter), das ganze Spielfeld im
-                  Bild.
-                </li>
-                <li>
-                  Quelle wählen: Kamera live, ein aufgenommenes Video, ein Foto einer Spielsituation
-                  oder der Simulator zum Ausprobieren ohne Tisch.
-                </li>
-                <li>
-                  Kalibrieren: Videos kalibriert die App meist selbst, sonst Ecken, Stangenenden und
-                  Teamfarben antippen. Danach erscheinen die Linien.
-                </li>
-                <li>
-                  „Spiel aufnehmen“: Spieler zuordnen und „Beobachten“. Schüsse, Pässe und Tore
-                  werden gezählt; beim Speichern landen Stärken und Schwächen in der
-                  Spielerdatenbank.
-                </li>
-              </ol>
-              <button type="button" class="primary" (click)="showIntro(false)">Verstanden</button>
+            <div class="row">
+              <button
+                type="button"
+                class="primary"
+                [disabled]="cameraOpening()"
+                (click)="startCamera()"
+              >
+                <app-icon name="camera" [size]="20" /> Kamera öffnen
+              </button>
+              <button type="button" (click)="fileInput.click()">
+                <app-icon name="video" [size]="18" /> Video laden
+              </button>
             </div>
-          } @else {
-            <button type="button" class="link small" (click)="showIntro(true)">
-              Kurzanleitung anzeigen
+            <small class="muted"
+              >Filme den ganzen Tisch bei gleichmäßigem Licht. Trainiere nur mit Einverständnis
+              aller Beteiligten.</small
+            >
+          </section>
+        } @else {
+          <section class="empty-state">
+            <div>
+              <h2>Spiel analysieren</h2>
+              <p class="muted">
+                Lücken für Schüsse und Pässe, Schusstempo und die Stärken und Schwächen jedes
+                Spielers – live mit der Handykamera oder aus einem Video.
+              </p>
+            </div>
+            <div class="source-cards">
+              <button
+                type="button"
+                class="source-card"
+                [disabled]="cameraOpening()"
+                (click)="startCamera()"
+              >
+                <app-icon name="camera" [size]="28" />
+                Kamera
+              </button>
+              <button type="button" class="source-card" (click)="fileInput.click()">
+                <app-icon name="video" [size]="28" />
+                Video
+              </button>
+              <button type="button" class="source-card" (click)="photoInput.click()">
+                <app-icon name="image" [size]="28" />
+                Foto
+              </button>
+              <button type="button" class="source-card" (click)="startSimulator()">
+                <app-icon name="cube" [size]="28" />
+                Simulator
+              </button>
+            </div>
+            <button type="button" class="link" (click)="streamOpen.set(!streamOpen())">
+              Stream oder Tab teilen
             </button>
-          }
-          <div class="legend-dots">
-            <span style="--c: rgb(46, 204, 113)">Schuss</span>
-            <span style="--c: rgb(241, 196, 15)">Bande</span>
-            <span style="--c: rgb(52, 152, 219)">Pass</span>
-          </div>
-        </section>
+            @if (introOpen()) {
+              <div class="intro">
+                <strong>So geht's</strong>
+                <ol class="steps">
+                  <li>
+                    Handy fest über dem Tisch montieren (oder schräg dahinter), das ganze Spielfeld
+                    im Bild.
+                  </li>
+                  <li>
+                    Quelle wählen: Kamera live, ein aufgenommenes Video, ein Foto einer
+                    Spielsituation oder der Simulator zum Ausprobieren ohne Tisch.
+                  </li>
+                  <li>
+                    Kalibrieren: Videos kalibriert die App meist selbst, sonst Ecken, Stangenenden
+                    und Teamfarben antippen. Danach erscheinen die Linien.
+                  </li>
+                  <li>
+                    „Spiel aufnehmen“: Spieler zuordnen und „Beobachten“. Schüsse, Pässe und Tore
+                    werden gezählt; beim Speichern landen Stärken und Schwächen in der
+                    Spielerdatenbank.
+                  </li>
+                </ol>
+                <button type="button" class="primary" (click)="showIntro(false)">Verstanden</button>
+              </div>
+            } @else {
+              <button type="button" class="link small" (click)="showIntro(true)">
+                Kurzanleitung anzeigen
+              </button>
+            }
+            <div class="legend-dots">
+              <span style="--c: rgb(46, 204, 113)">Schuss</span>
+              <span style="--c: rgb(241, 196, 15)">Bande</span>
+              <span style="--c: rgb(52, 152, 219)">Pass</span>
+            </div>
+          </section>
+        }
       }
     </div>
   </section>
 
   <aside class="live-side">
-    <nav class="tabs" aria-label="Bereiche">
-      <button type="button" [class.active]="panel() === 'analysis'" (click)="panel.set('analysis')">
-        Analyse
-      </button>
-      <button type="button" [class.active]="panel() === 'game'" (click)="panel.set('game')">
-        Spiel aufnehmen
-        @if (game.active()) {
-          <span class="badge">{{ game.score().home }}:{{ game.score().away }}</span>
-        }
-      </button>
-      @if (simulator()) {
-        <button type="button" [class.active]="panel() === 'camera'" (click)="panel.set('camera')">
-          Simulator
-        </button>
-      }
-      <button type="button" [class.active]="panel() === 'table'" (click)="panel.set('table')">
-        Messen
-      </button>
-    </nav>
-
-    @if ((comparing() && panel() === 'analysis') || (simulator() && panel() === 'camera')) {
-      <app-table-materials
-        [(appearance)]="materials"
-        [suggestion]="simulator() ? null : styleSuggestion()"
+    @if (training) {
+      <app-training-setup
+        [run]="practice"
+        [index]="index"
+        [calibration]="activeCalibration()"
+        [ready]="
+          !!source() &&
+          !!processingSize() &&
+          calibrated() &&
+          !calibrating() &&
+          !autoCalibrating() &&
+          !simulator()?.cameraMoving() &&
+          !preparingFile() &&
+          !cameraOpening()
+        "
+        [time]="frames.time()"
+        [duration]="frames.duration()"
+        [videoKey]="videoFile()?.key ?? null"
+        [factor]="slowMotion()"
+        (begin)="beginSeries($event)"
+        (finish)="finishSeries()"
       />
-    }
-    @switch (panel()) {
-      @case ('analysis') {
-        <app-analysis-panel
-          [settings]="settings()"
-          [video]="source()?.kind === 'file'"
-          [(slowMotion)]="slowMotion"
-          (changed)="updateSettings($event)"
-        />
-      }
-      @case ('camera') {
+      @if (source() && !practice.session()) {
+        <details class="card">
+          <summary>Bildanalyse und Linien</summary>
+          <app-analysis-panel
+            [settings]="settings()"
+            [video]="source()?.kind === 'file'"
+            [(slowMotion)]="slowMotion"
+            (changed)="updateSettings($event)"
+          />
+        </details>
         @if (simulator(); as sim) {
           <app-simulator-panel [simulator]="sim" [profile]="profile" />
         }
       }
-      @case ('game') {
-        @if (match.recording()) {
-          <section class="card stack">
-            <strong>Spielaufnahme läuft</strong>
-            <p>
-              Video, Tore und Spielzüge werden beim Stoppen im Browser gespeichert. Lass diesen Tab
-              bis dahin geöffnet.
-            </p>
-            <button class="primary" (click)="stopMatch()">Stopp &amp; speichern</button>
-          </section>
-        } @else {
-          <app-game-panel [analysis]="game" [profile]="profile" />
+    } @else {
+      <nav class="tabs" aria-label="Bereiche">
+        <button
+          type="button"
+          [class.active]="panel() === 'analysis'"
+          (click)="panel.set('analysis')"
+        >
+          Analyse
+        </button>
+        <button type="button" [class.active]="panel() === 'game'" (click)="panel.set('game')">
+          Spiel aufnehmen
+          @if (game.active()) {
+            <span class="badge">{{ game.score().home }}:{{ game.score().away }}</span>
+          }
+        </button>
+        @if (simulator()) {
+          <button type="button" [class.active]="panel() === 'camera'" (click)="panel.set('camera')">
+            Simulator
+          </button>
         }
-      }
-      @case ('table') {
-        <app-measure-panel
-          [results]="measurements()"
-          [snippet]="measureSnippet()"
-          [profile]="profile"
-          [active]="measuring()"
-          (running)="measuring.set($event)"
-          (cleared)="clearMeasurement()"
+        <button type="button" [class.active]="panel() === 'table'" (click)="panel.set('table')">
+          Messen
+        </button>
+      </nav>
+
+      @if ((comparing() && panel() === 'analysis') || (simulator() && panel() === 'camera')) {
+        <app-table-materials
+          [(appearance)]="materials"
+          [suggestion]="simulator() ? null : styleSuggestion()"
         />
-        @if (videoFile(); as video) {
-          <app-truth-panel
-            [time]="frames.time()"
-            [videoName]="video.name"
-            [videoKey]="video.key"
-            [calibration]="activeCalibration()"
+      }
+      @switch (panel()) {
+        @case ('analysis') {
+          <app-analysis-panel
+            [settings]="settings()"
+            [video]="source()?.kind === 'file'"
+            [(slowMotion)]="slowMotion"
+            (changed)="updateSettings($event)"
           />
+        }
+        @case ('camera') {
+          @if (simulator(); as sim) {
+            <app-simulator-panel [simulator]="sim" [profile]="profile" />
+          }
+        }
+        @case ('game') {
+          @if (match.recording()) {
+            <section class="card stack">
+              <strong>Spielaufnahme läuft</strong>
+              <p>
+                Video, Tore und Spielzüge werden beim Stoppen im Browser gespeichert. Lass diesen
+                Tab bis dahin geöffnet.
+              </p>
+              <button class="primary" (click)="stopMatch()">Stopp &amp; speichern</button>
+            </section>
+          } @else {
+            <app-game-panel [analysis]="game" [profile]="profile" />
+          }
+        }
+        @case ('table') {
+          <app-measure-panel
+            [results]="measurements()"
+            [snippet]="measureSnippet()"
+            [profile]="profile"
+            [active]="measuring()"
+            (running)="measuring.set($event)"
+            (cleared)="clearMeasurement()"
+          />
+          @if (videoFile(); as video) {
+            <app-truth-panel
+              [time]="frames.time()"
+              [videoName]="video.name"
+              [videoKey]="video.key"
+              [calibration]="activeCalibration()"
+            />
+          }
         }
       }
     }
   </aside>
+  <div #diary class="training-diary" [hidden]="!training || !!practice.session()">
+    @if (training && !practice.session()) {
+      <app-training-history />
+    }
+  </div>
 
   @if (replayOpen() && replay.clip(); as clip) {
     <app-replay-dialog [clip]="clip" [profile]="profile" (closed)="replayOpen.set(false)" />

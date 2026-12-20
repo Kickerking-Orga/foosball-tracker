@@ -103,6 +103,11 @@ export class BallDetector {
   private skipped = 0;
   private lightPitch = false;
   private previousRim: Point | null = null;
+  private initialEdge: {point: Point; count: number} | null = null;
+  /** A stationary disk already partly behind a shaft at startup. Never a tracker measurement. */
+  get restingEdge(): Point | null {
+    return this.initialEdge && this.initialEdge.count >= 3 ? this.initialEdge.point : null;
+  }
   /** Confirmed partial outline in image coordinates, for rendering only. */
   partial: Point | null = null;
   private readonly candidates: Uint8Array;
@@ -134,6 +139,7 @@ export class BallDetector {
   reset(): void {
     this.background = null;
     this.pigment.reset();
+    this.initialEdge = null;
     this.partial = this.previousRim = null;
     this.skipped = 0;
     this.previous.fill(0);
@@ -177,6 +183,8 @@ export class BallDetector {
     expectedRadiusAt: (x: number, y: number) => number,
     predicted: Point | null,
   ): BallCandidate[] {
+    const priorEdge = this.initialEdge;
+    this.initialEdge = null;
     const previous = this.previousRim;
     this.previousRim = this.partial = null;
     const { data } = frame;
@@ -201,6 +209,8 @@ export class BallDetector {
     // Printed lines can swallow a whole resting ball in the initial background.
     // Test the footprint independently wherever the print mask overlaps white pixels.
     let disc: BallCandidate | null = null;
+    let edge: Point | null = null;
+    let ambiguous = false;
     this.movingPixels = 0;
     const localReach = predicted ? 2 * expectedRadiusAt(predicted.x, predicted.y) : 0;
     const localContrast = minContrast * TRACKED_CONTRAST_FACTOR;
@@ -232,6 +242,13 @@ export class BallDetector {
             if (previous && Math.hypot(previous.x - rim.x, previous.y - rim.y) < 2 * radius) {
               this.partial = rim;
             }
+          }
+        }
+        if (!predicted && !ambiguous && min >= 224 && this.fieldLines?.[i] === 1) {
+          const point = this.diskAtMask(data, x, y, radius);
+          if (point) {
+            if (edge && Math.hypot(edge.x - point.x, edge.y - point.y) > radius) ambiguous = true;
+            edge ??= point;
           }
         }
         const cost = this.discCost(data, x, y, radius);
@@ -318,7 +335,36 @@ export class BallDetector {
     ) {
       matches.push(disc);
     }
+    if (!matches.length && edge && !ambiguous) {
+      const same = priorEdge && Math.hypot(edge.x - priorEdge.point.x, edge.y - priorEdge.point.y) <= 1.5;
+      this.initialEdge = {point: edge, count: same ? priorEdge.count + 1 : 1};
+    }
     return matches;
+  }
+
+  /**
+   * A shaft and a painted line crossing the two rings can hide a resting ball
+   * in the initial background. Look perpendicular to the local mask boundary
+   * for a broad white cap with turf on both sides, narrowing towards its tip.
+   * Keep this separate from the motion detector even after repeated sightings.
+   */
+  private diskAtMask(data: Uint8ClampedArray, x: number, y: number, r: number): Point | null {
+    if (r < 3 || Math.min(x, y, this.width - 1 - x, this.height - 1 - y) < 1.5 * r) return null;
+    const white = (i: number, threshold: number) =>
+      isWhitish(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!, threshold, 36);
+    for (const [dx, dy] of DIRECTIONS) {
+      const at = (depth: number, across = 0) =>
+        (y + Math.round((depth * dy + across * dx) * r)) * this.width +
+        x + Math.round((depth * dx - across * dy) * r);
+      if (this.fieldMask[at(0.3)] || this.fieldMask[at(0.8)] || !this.fieldMask[at(-0.5)]) continue;
+      if (!white(at(-0.5), 185) || !white(at(0.3), 205) || !white(at(0.55), 175)) continue;
+      if (![-1, 1].every((sign) =>
+        white(at(0, sign * 0.55), 195) && white(at(-0.3, sign * 0.35), 195) &&
+        !white(at(0, sign * 1.1), 135) && !white(at(-0.5, sign * 0.9), 145)
+      )) continue;
+      return {x: x + 0.5 + dx * 0.4 * r, y: y + 0.5 + dy * 0.4 * r};
+    }
+    return null;
   }
 
   /** Dim, transient streaks. The caller must confirm their motion across frames. */

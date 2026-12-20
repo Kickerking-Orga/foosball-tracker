@@ -6,15 +6,18 @@ import {gameRole} from '../core/player-data';
 import {ScoutingStore} from '../core/scouting-store';
 import {ScoutingReportView, type ScoutingView} from '../live/scouting-report-view';
 import {Icon} from '../shared/icon';
+import {TrainingHistory} from '../training/training-history';
 import {TABLE} from '../vision/active-table';
 import {scoutingReport} from '../vision/scouting';
 import {TEAM_LABELS} from '../vision/table';
 import {findInsights} from './insights';
 import {PlayerNotes} from './player-notes';
+import {PlayerRoles} from './player-roles';
 import {gameFigures, ratings, START_RATING} from './player-stats';
 import {observedTime, playerHeadline, POSITION_LABELS} from './player-summary';
 import {SavesMap} from './saves-map';
 import {TrendChart} from './trend-chart';
+import {TrainingPlan} from './training-plan';
 import {SceneService} from '../core/scene-service';
 import {sceneClock} from '../games/scenes';
 
@@ -48,7 +51,7 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
  */
 @Component({
              selector: 'app-player-detail',
-             imports: [RouterLink, Icon, ScoutingReportView, PlayerNotes, TrendChart, SavesMap],
+             imports: [RouterLink, Icon, ScoutingReportView, PlayerNotes, TrendChart, SavesMap, TrainingPlan, TrainingHistory, PlayerRoles],
              template: `
                <main class="page stack">
                  <a routerLink="/players" class="link back-link"
@@ -101,6 +104,9 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
                      </div>
                    </section>
 
+                   <app-training-plan [player]="p"/>
+                   <app-training-history [playerId]="p.id"/>
+                   <app-player-roles [playerId]="p.id" [players]="store.players()" [games]="store.games()"/>
                    <app-player-notes [playerId]="p.id" [overall]="insights()"/>
 
                    <section class="card stack">
@@ -162,8 +168,8 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
                      }
                    } @else {
                      <p class="muted">
-                       Noch keine Daten: im Live-Tab „Spiel aufnehmen“ diesen Spieler einer Position zuordnen,
-                       ein Video laden oder live beobachten und das Spiel speichern.
+                       Für die Spielstatistik im Live-Tab „Spiel aufnehmen“ diesen Spieler einer Position
+                       zuordnen, ein Video laden oder live beobachten und das Spiel speichern.
                      </p>
                    }
 
@@ -235,10 +241,11 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
                    <section class="card stack">
                      <h2>Datenschutz</h2>
                      <p class="muted small">
-                       Auskunft: Die Datei enthält alles, was die App über {{ p.name }} weiß – Notizen,
-                       Aufnahmen und aus jedem Spiel nur die eigenen Stangen und Markierungen. Löschen entfernt
-                       den Spieler mit Aufnahmen, Stärken, Schwächen und Markierungen, auch auf dem Server und
-                       bei Teammitgliedern; in Spielen wird seine Position „offen“.
+                       Die Auskunft enthält Notizen, Aufnahmedaten, lokale Trainingsdaten und aus jedem
+                       Spiel die eigenen Stangen und Markierungen. Videos sind separat gespeichert.
+                       Löschen entfernt den Spieler mit Aufnahmen, Stärken, Schwächen und Markierungen,
+                       auch auf dem Server und bei Teammitgliedern. In Spielen wird seine Position „offen“.
+                       Lokale Trainingsserien mit dieser Person werden samt Videos gelöscht, auch im Doppel.
                      </p>
                      <div class="row">
                        <button type="button" (click)="exportPlayer(p.id, p.name)">
@@ -394,7 +401,8 @@ export class PlayerDetail {
     if (
       !confirm(
         `„${name}“ vollständig löschen? Weg sind der Spieler, seine Aufnahmen, Stärken, Schwächen ` +
-        `und Markierungen; in Spielen wird seine Position „offen“, Ergebnis und Statistik ` +
+        `und Markierungen sowie alle lokalen Trainingsserien mit dieser Person samt Videos. ` +
+        `In Spielen wird seine Position „offen“, Ergebnis und Statistik ` +
         `bleiben. Das lässt sich nicht rückgängig machen – vorher „Daten exportieren“, wenn ` +
         `die Daten noch gebraucht werden.`,
       )

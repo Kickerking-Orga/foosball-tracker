@@ -14,6 +14,11 @@ export class Sound {
     }
   }
 
+  dispose(): void {
+    void this.audio?.close();
+    this.audio = null;
+  }
+
   beep(frequency = 1320, seconds = 0.12): void {
     navigator.vibrate?.(40);
     const audio = this.audio;

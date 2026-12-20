@@ -24,10 +24,25 @@ async function observe(page) {
 
 /** Observes the whole video once and shows one aspect of the scouted team. */
 async function scout(page, scenario, aspect) {
+  // The prerecorded-video check exercises observation with a complete index.
+  // check-training.mjs exercises live capture independently of that index.
+  await page.waitForFunction(
+    () => ng.getComponent(document.querySelector('app-live-page')).index.status() === 'done',
+    null,
+    {timeout: 120000},
+  );
   const panel = await observe(page);
-  const duration = await page.evaluate(() => document.querySelector('video').duration);
+  // Run a single pass and wait for media time, even if the browser is busy.
+  await page.evaluate(() => (document.querySelector('video').loop = false));
   await seek(page, 0, {play: true});
-  await page.waitForTimeout((Math.min(duration, 30) - 0.3) * 1000);
+  await page.waitForFunction(
+    () => {
+      const video = document.querySelector('video');
+      return video.ended || video.currentTime >= Math.min(video.duration - 0.08, 30);
+    },
+    null,
+    {timeout: 60000},
+  );
   const team = scenario.expect.team === 'away' ? 'Gast' : 'Heim';
   await panel.locator('.sub-nav button', {hasText: team}).click();
   await panel.locator('.segmented:not(.sub-nav) button', {hasText: aspect}).click();
@@ -101,11 +116,47 @@ const checks = {
         return [cells[0], cells[2]];
       }),
     );
-    const ok = Object.entries(scenario.expect.options).every(
-      ([option, arrived]) => found[option] === arrived,
+    // The third ball crosses the goal line. Only the prescribed drill knows
+    // that the shooter meant to pass. In a match it scores once.
+    const goals = await inApp(page, 'return c.game.score()[arg]', scenario.expect.team);
+    check(
+      'Spiel · zwei Annahmen und ein Tor von der Fünf',
+      found['gerade · Mitte'] === '1 / 1' &&
+        found['Bande · nah'] === '1 / 1' &&
+        rows.length === 2 &&
+        goals === 1,
+      rows.map((r) => r.replace(/\s+/g, ' ')).join(' | ') + ' · Tore ' + goals,
     );
-    check('Pass-Optionen 5 → 3', ok, rows.map((r) => r.replace(/\s+/g, ' ')).join(' | '));
     await page.context().close();
+
+    const drill = await openApp(browser, '/training');
+    await drill.getByRole('button', {name: 'Gast', exact: true}).click();
+    await loadVideo(drill, scenario);
+    await drill.waitForFunction(
+      () => ng.getComponent(document.querySelector('app-live-page')).index.status() === 'done',
+      null,
+      {timeout: 120000},
+    );
+    await drill.getByRole('button', {name: 'Als Serie auswerten'}).click();
+    await drill.locator('app-training-review').waitFor();
+    const attempts = await inApp(drill, 'return c.practice.session().attempts');
+    const options = {};
+    for (const a of attempts) {
+      const line = {straight: 'gerade', angled: 'schräg', bank: 'Bande'}[a.line];
+      // The fixture uses the observer's perspective. Training faces the other way.
+      const zone = {near: 'fern', middle: 'Mitte', far: 'nah'}[a.zone];
+      const group = (options[line + ' · ' + zone] ??= {total: 0, success: 0});
+      if (a.result !== 'unknown') group.total++;
+      if (a.result === 'received') group.success++;
+    }
+    const ok =
+      attempts.length === scenario.expect.passes &&
+      Object.entries(scenario.expect.options).every(([option, arrived]) => {
+        const group = options[option];
+        return group && group.success + ' / ' + group.total === arrived;
+      });
+    check('Training · Pass-Optionen 5 → 3', ok, JSON.stringify(options));
+    await drill.context().close();
   },
 
   async 'schuesse-3er'(browser, scenario) {
@@ -117,8 +168,8 @@ const checks = {
     check(
       'Schüsse der 3er',
       report.shots === scenario.expect.shots &&
-      report.goals === scenario.expect.goals &&
-      near === scenario.expect.nearShots,
+        report.goals === scenario.expect.goals &&
+        near === scenario.expect.nearShots,
       `${report.shots} Schüsse, ${report.goals} Tore, ${near} nah`,
     );
     void panel;
@@ -129,9 +180,9 @@ const checks = {
     const page = await openApp(browser);
     const cornerError = (corners) => {
       const errors = (corners ?? []).map((corner) =>
-                                           Math.min(
-                                             ...scenario.calibration.corners.map((t) => Math.hypot(corner.x - t.x, corner.y - t.y)),
-                                           ),
+        Math.min(
+          ...scenario.calibration.corners.map((t) => Math.hypot(corner.x - t.x, corner.y - t.y)),
+        ),
       );
       return errors.length === 4 ? Math.max(...errors) : Infinity;
     };
@@ -176,13 +227,13 @@ const checks = {
     await page.waitForTimeout(4500);
     await panel.locator('.sub-nav button', {hasText: 'Alle Schüsse'}).click();
     const styles = (await panel.locator('.stat-table tbody tr').allInnerTexts()).map((row) =>
-                                                                                       row.replace(/\s+/g, ' '),
+      row.replace(/\s+/g, ' '),
     );
     const score = await inApp(page, 'return c.game.score();');
     check(
       'Schussart und Tor',
       styles.some((row) => row.includes(scenario.expect.style)) &&
-      (!scenario.expect.goal || score.home === 1),
+        (!scenario.expect.goal || score.home === 1),
       `${styles.join(' | ') || 'kein Schuss erkannt'} · ${score.home}:${score.away}`,
     );
     check('Replay nach dem Schuss', await page.getByRole('button', {name: 'Replay'}).isEnabled());

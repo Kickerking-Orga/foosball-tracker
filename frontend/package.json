@@ -10,6 +10,8 @@
     "test": "ng test",
     "e2e:videos": "node e2e/generate-videos.mjs",
     "e2e": "node e2e/check-video-mode.mjs",
+    "e2e:training": "node e2e/check-training.mjs",
+    "e2e:tactics": "node e2e/check-tactics.mjs",
     "e2e:measure": "node e2e/measure.mjs"
   },
   "private": true,
@@ -34,6 +36,7 @@
     "@angular/cli": "^22.2.6",
     "@angular/compiler-cli": "^22.2.0",
     "@types/three": "^0.187.0",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "^30.0.0",
     "playwright-core": "^1.65.0",
     "prettier": "^3.8.1",

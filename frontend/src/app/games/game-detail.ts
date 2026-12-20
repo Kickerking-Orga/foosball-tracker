@@ -1,8 +1,11 @@
 import {GameVideoPanel} from './game-video';
+import {ShotQuiz} from './shot-quiz';
+import {AttackChains} from './attack-chains';
+import {DefenceRhythm} from './defence-rhythm';
 import {Component, computed, inject, input, signal} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {formatDate} from '../core/format';
-import type {GameFormat, GameLineup, StoredGame} from '../core/models';
+import type {GameFormat, GameLineup, ReviewedLink, StoredGame} from '../core/models';
 import {lineupAt} from '../core/player-data';
 import {SceneService} from '../core/scene-service';
 import {ScoutingStore} from '../core/scouting-store';
@@ -12,7 +15,7 @@ import {Icon} from '../shared/icon';
 import {TABLE} from '../vision/active-table';
 import {scoutingReport} from '../vision/scouting';
 import {ROD_NAMES, TEAM_LABELS, type RodRole, type Team} from '../vision/table';
-import {editGameData, reviewItems, type ReviewEdit, type ReviewItem} from './game-review';
+import {editGameData, reviewItems, reviewLink, type ReviewEdit, type ReviewItem} from './game-review';
 import {
   gameScenes,
   passLabel,
@@ -20,7 +23,6 @@ import {
   SCENE_KIND_LABELS,
   sceneClock,
   shotLabel,
-  type Scene,
   type SceneKind,
 } from './scenes';
 
@@ -34,7 +36,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
  */
 @Component({
              selector: 'app-game-detail',
-             imports: [RouterLink, Icon, ScoutingReportView, GameVideoPanel],
+             imports: [RouterLink, Icon, ScoutingReportView, GameVideoPanel, ShotQuiz, AttackChains, DefenceRhythm],
              template: `
                <main class="page stack">
                  <a routerLink="/games" class="link back-link">
@@ -111,6 +113,16 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                    </section>
 
                    @if(g.data.video){<app-game-video [game]="g"/>}
+                   <app-attack-chains [game]="g" (confirmLink)="setLink(g, $event)" (seek)="showAt(g, $event, 'Angriffsfolge', true)"/>
+                   <app-defence-rhythm [game]="g" (seek)="showAt(g, $event, 'Abwehrrhythmus und Schussfenster', true)"/>
+                   @if (g.data.video && store.videoIds().includes(g.id)) {
+                     <details class="card" #quiz (toggle)="quizOpen.set(quiz.open)">
+                       <summary>Gegner lesen · Schüsse vorhersagen</summary>
+                       @if (quizOpen()) {
+                         <app-shot-quiz [game]="g"/>
+                       }
+                     </details>
+                   }
                    <section class="card stack">
                      <h2>Erkannte Stärken & Schwächen</h2>
                      @if (found().length === 0) {
@@ -191,7 +203,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                   </span>
                              <span class="row review-actions">
                     @if (sceneService.canShow(g.id, item.time, g.data.video)) {
-                      <button type="button" class="link small" (click)="showItem(g, item)">
+                      <button type="button" class="link small" (click)="showAt(g, item.time, itemLabel(item))">
                         ansehen
                       </button>
                     }
@@ -280,11 +292,20 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                                  }}{{ scene.playerId ? ' · ' + playerName(scene.playerId) : '' }}
                     </span>
                   </span>
-                             @if (sceneService.canShow(g.id, scene.time, g.data.video)) {
-                               <button type="button" class="link small" (click)="show(g, scene)">
-                                 ansehen
-                               </button>
-                             }
+                             <span class="scene-actions">
+                               @if (sceneService.canShow(g.id, scene.time, g.data.video)) {
+                                 <button type="button" class="link small" (click)="showAt(g, scene.time, scene.label)">
+                                   ansehen
+                                 </button>
+                               }
+                               @if (scene.practice) {
+                                 <a class="link small" routerLink="/training"
+                                   [queryParams]="{game:g.id, at:scene.time, team:scene.team, kind:scene.kind}"
+                                   [attr.aria-label]="'Szene bei ' + clock(g,scene.time) + ' trainieren'">
+                                   trainieren
+                                 </a>
+                               }
+                             </span>
                            </li>
                          }
                        </ul>
@@ -308,6 +329,7 @@ export class GameDetail {
   protected readonly teamLabels = TEAM_LABELS;
   protected readonly kindLabels = KIND_LABELS;
   protected readonly view = signal<Team>('home');
+  protected readonly quizOpen = signal(false);
   protected readonly aspect = signal<ScoutingView>('shots');
   protected readonly aspects: { view: ScoutingView; label: string }[] = [
     {view: 'shots', label: 'Schüsse 3er'},
@@ -374,13 +396,12 @@ export class GameDetail {
       ];
   }
 
-  protected show(game: StoredGame, scene: Scene): void {
-    void this.sceneService.show({
-                                  gameId: game.id,
-                                  video: game.data.video,
-                                  time: scene.time,
-                                  label: scene.label,
-                                });
+  protected async setLink(game: StoredGame, link: ReviewedLink & {confirmed: boolean}) {
+    await this.store.reviseGame(game.id, reviewLink(game.data, link));
+  }
+
+  protected showAt(game: StoredGame, time: number, label: string, exact = false): void {
+    void this.sceneService.show({gameId: game.id, video: game.data.video, time, label, exact});
   }
 
   protected itemLabel(item: ReviewItem): string {
@@ -391,15 +412,6 @@ export class GameDetail {
   protected itemPlayer(game: StoredGame, item: ReviewItem): string | null {
     const role = item.shot ? (item.shot.role ?? 'attack') : (item.pass?.fromRod ?? 'midfield');
     return playerAt(lineupAt(game, item.time), item.team, role);
-  }
-
-  protected showItem(game: StoredGame, item: ReviewItem): void {
-    void this.sceneService.show({
-                                  gameId: game.id,
-                                  video: game.data.video,
-                                  time: item.time,
-                                  label: this.itemLabel(item),
-                                });
   }
 
   protected setRole(game: StoredGame, item: ReviewItem, event: Event): void {

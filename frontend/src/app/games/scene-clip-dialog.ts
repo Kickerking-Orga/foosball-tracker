@@ -80,6 +80,7 @@ export class SceneClipDialog {
   readonly clip = input.required<SceneClip>();
   /** Stream time of the scene (s). */
   readonly time = input.required<number>();
+  readonly exact = input(false);
   readonly label = input.required<string>();
   readonly closed = output<void>();
 
@@ -144,6 +145,10 @@ export class SceneClipDialog {
       return;
     }
     this.images = images;
+    if (this.exact()) {
+      this.playing.set(false);
+      this.position.set(Math.max(0, Math.min(this.duration(), this.time() - this.clip().times[0]!)));
+    }
     const canvas = this.canvas().nativeElement;
     canvas.width = this.clip().width;
     canvas.height = this.clip().height;

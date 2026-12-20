@@ -1,7 +1,11 @@
-import {formatNumber} from '../core/format';
-import type {Game, GameLineup} from '../core/models';
-import {gameParts} from '../core/player-data';
+import { formatNumber } from '../core/format';
+import type { Game, GameLineup } from '../core/models';
+import { gameParts } from '../core/player-data';
+import { playerZone, type Drill } from '../training/training';
 import {
+  confirmedMidfieldPass,
+  confirmedPass,
+  isAttackShot,
   PASS_LINE_LABELS,
   ZONE_LABELS,
   type GoalieEvent,
@@ -11,7 +15,7 @@ import {
   type ShotRecord,
   type Zone,
 } from '../vision/scouting';
-import {ROD_NAMES, type RodRole, type Team} from '../vision/table';
+import { ROD_NAMES, type RodRole, type Team } from '../vision/table';
 
 /** Shorter openings of a gap are no real chance; they are counted but not listed (s). */
 export const MIN_OPENING = 0.3;
@@ -28,6 +32,7 @@ export interface Scene {
   /** The player it is about, from the lineup; null if the position was open. */
   playerId: string | null;
   label: string;
+  practice?: { drill: Drill; partner?: string | null; target?: Zone; line?: PassRecord['line'] };
 }
 
 export const SCENE_KIND_LABELS: Record<SceneKind, string> = {
@@ -110,19 +115,36 @@ export function teamScenes(
       team,
       playerId: playerAt(lineup, team, shot.role ?? 'attack'),
       label: shotLabel(shot),
+      practice:
+        isAttackShot(shot) && !shot.estimated
+          ? { drill: 'shot', target: playerZone(shot.zone) ?? undefined }
+          : undefined,
     });
   }
   for (const pass of data.passes) {
     if (pass.time === undefined) {
       continue;
     }
+    const defender = pass.fromRod === 'defense' && confirmedPass(pass);
+    const drill = confirmedMidfieldPass(pass)
+      ? '5-3'
+      : defender && pass.targetRod === 'midfield'
+        ? '2-5'
+        : defender && pass.targetRod === 'attack'
+          ? '2-3'
+          : null;
+    const playerId = playerAt(lineup, team, pass.fromRod ?? 'midfield');
+    const receiver = playerAt(lineup, team, 'attack');
     scenes.push({
       gameId,
       time: pass.time,
       kind: 'pass',
       team,
-      playerId: playerAt(lineup, team, pass.fromRod ?? 'midfield'),
+      playerId,
       label: passLabel(pass),
+      practice: drill
+        ? { drill, line: pass.line, partner: receiver === playerId ? null : receiver }
+        : undefined,
     });
   }
   for (const opening of data.openingEvents ?? []) {

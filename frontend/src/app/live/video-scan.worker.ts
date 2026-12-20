@@ -54,7 +54,7 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
     });
     const shaft = new ShaftHold(profile, analyzer.projection, factor);
     const goals = new GoalCollector(factor, profile, shaft);
-    const stats = new MatchStats(profile);
+    const stats = new MatchStats(profile, data.training);
     let lastStats = -Infinity;
     let frames = 0,
       last = 0;
@@ -75,6 +75,15 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       // resuming continues at the next unprocessed timestamp, even mid-shot.
       while (paused) await paused;
       const result = analyzer.process(context.getImageData(0, 0, width, height), time / factor);
+      if (data.statsOnly) {
+        stats.add(result);
+        frames++;
+        if (time - last >= 1) {
+          last = time;
+          send({type: 'progress', time, frames});
+        }
+        continue;
+      }
       poses.push(framePose(result, time));
       if (result.departure) restoreDeparture(poses, result.departure, factor);
       bridgePass(poses, factor, profile.ballDiameter);

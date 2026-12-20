@@ -1,0 +1,82 @@
+:host {
+  display: block;
+}
+h2,
+p {
+  margin: 0;
+}
+.choices,
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.fields {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+.fields label,
+input,
+select {
+  min-width: 0;
+}
+.choices button {
+  padding: 0.4rem;
+  font-size: 0.95rem;
+}
+.chosen {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+i {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 1px solid #999;
+  border-radius: 50%;
+}
+.counter i {
+  background: var(--danger);
+  margin-right: 0.45rem;
+  border: none;
+}
+summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.new {
+  margin: 0.5rem 0;
+}
+.new input {
+  flex: 1;
+}
+.counter {
+  font-variant-numeric: tabular-nums;
+}
+.target {
+  scroll-margin-top: 5rem;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 1rem;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-radius: var(--radius-sm);
+}
+.target strong {
+  font-size: clamp(2rem, 9vw, 3.25rem);
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+.number {
+  color: var(--accent-strong);
+  font-size: 3.75rem;
+  line-height: 1.2;
+}
+progress {
+  display: block;
+  width: 100%;
+  margin: 0.5rem 0 1rem;
+  accent-color: var(--accent);
+}

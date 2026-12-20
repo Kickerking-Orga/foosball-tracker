@@ -1,0 +1,82 @@
+:host {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+article + article {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+p,
+dd {
+  margin: 0;
+}
+.routes {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.routes > div,
+aside {
+  background: var(--surface-sunken);
+  padding: 0.8rem;
+  border-radius: var(--radius-sm);
+}
+aside {
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+  background: var(--accent-soft);
+}
+dl {
+  margin: 0.65rem 0 0;
+  display: grid;
+  gap: 0.35rem;
+  grid-template-columns: 1fr auto;
+  color: var(--text-secondary);
+}
+dd,
+.steps {
+  font-variant-numeric: tabular-nums;
+}
+dd {
+  text-align: right;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.steps {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+}
+.steps li {
+  border-top: 1px solid var(--border);
+  padding: 0.4rem 0;
+}
+.steps li > div {
+  display: grid;
+  grid-template-columns: 3.6rem 1fr;
+  align-items: baseline;
+  padding: 0.2rem 0;
+}
+.steps button {
+  justify-self: start;
+}
+.steps li > span {
+  display: block;
+  margin-left: 3.6rem;
+}
+
+.steps li > .review {
+  background: var(--surface-sunken);
+  padding-block: 0.5rem;
+  border-radius: var(--radius-sm);
+}
+.review > span:last-child {
+  grid-column: 2;
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+}

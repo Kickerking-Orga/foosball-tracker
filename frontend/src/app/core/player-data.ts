@@ -1,3 +1,4 @@
+import type {TrainingSession} from '../training/training';
 import {
   mergeScoutingData,
   slicePositions,
@@ -28,6 +29,11 @@ export interface PlayerExport {
   player: Pick<ScoutedPlayer, 'id' | 'name' | 'position' | 'createdAt' | 'updatedAt'>;
   notes: Pick<PlayerNote, 'kind' | 'area' | 'text' | 'source' | 'gameId' | 'createdAt'>[];
   recordings: Pick<ScoutingRecording, 'id' | 'title' | 'team' | 'savedAt' | 'data'>[];
+  /** Shared attempts without the other participant's identity or their private notes. */
+  trainingSessions: (Omit<TrainingSession, 'playerId' | 'partnerId' | 'comment' | 'view'> & {
+    role: 'player' | 'partner';
+    comment?: string;
+  })[];
   games: {
     id: string;
     title: string;
@@ -185,6 +191,7 @@ export function playerExport(
   games: Game[],
   notes: PlayerNote[],
   exportedAt: string,
+  trainingSessions: TrainingSession[] = [],
 ): PlayerExport {
   const own = <T extends { deleted: boolean }>(items: T[], ofPlayer: (item: T) => boolean) =>
     items.filter((item) => !item.deleted && ofPlayer(item));
@@ -212,6 +219,13 @@ export function playerExport(
     recordings: own(recordings, (r) => r.playerId === player.id).map(
       ({id, title, team, savedAt, data}) => ({id, title, team, savedAt, data}),
     ),
+    trainingSessions: trainingSessions
+      .filter((s) => s.playerId === player.id || s.partnerId === player.id)
+      .map(({playerId, partnerId, comment, view, ...session}) =>
+        playerId === player.id
+          ? {...session, role: 'player', comment}
+          : {...session, role: 'partner'},
+      ),
     games: own(games, () => true).flatMap((game) => {
       const role = gameRole(game, player.id);
       const markers = (game.data.markers ?? []).filter((m) => m.playerId === player.id);

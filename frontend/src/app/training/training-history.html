@@ -1,0 +1,153 @@
+<section class="card stack">
+  <div class="row spread">
+    <h2>Trainingstagebuch</h2>
+    @if (playerId()) {
+      <a class="button" routerLink="/training" [queryParams]="{ player: playerId() }">
+        Training starten
+      </a>
+    }
+  </div>
+  @if (store.trainingSessions().length) {
+    <div class="filters">
+      @if (!playerId()) {
+        <label class="field">
+          Spieler
+          <select #player (change)="playerFilter.set(player.value)">
+            <option value="">Alle Spieler</option>
+            @for (p of store.players(); track p.id) {
+              <option [value]="p.id">{{ p.name }}</option>
+            }
+          </select>
+        </label>
+      }
+      <label class="field">
+        Übung
+        <select #exercise (change)="drill.set(exercise.value)">
+          <option value="">Alle Übungen</option>
+          @for (entry of drills; track entry[0]) {
+            <option [value]="entry[0]">{{ entry[1] }}</option>
+          }
+        </select>
+      </label>
+      <label class="field">
+        Deckung
+        <select #opposition (change)="defence.set(opposition.value)">
+          <option value="">Alle Varianten</option>
+          @for (entry of defences; track entry[0]) {
+            <option [value]="entry[0]">{{ entry[1] }}</option>
+          }
+        </select>
+      </label>
+    </div>
+    @if (rows().length) {
+      <p class="muted small">
+        {{ sessions().length }} {{ sessions().length === 1 ? 'Serie' : 'Serien' }} auf diesem Gerät
+        · Offene Versuche bleiben aus der Quote. Training verändert die Spielwertung nicht.
+      </p>
+    }
+    @for (row of rows(); track row.session.id) {
+      @let s = row.session;
+      @let stats = row.stats;
+      <article>
+        <div class="row spread">
+          <a class="title" [routerLink]="['/training', s.id]">{{ row.title }}</a>
+          <strong>
+            @if (stats.known) {
+              {{ stats.success }}/{{ stats.known }} · {{ stats.rate }} %
+            } @else {
+              Keine Wertung
+            }
+          </strong>
+        </div>
+        <div class="muted small">
+          <time [attr.datetime]="s.date">{{ row.date }}</time> · {{ row.names }} · {{ row.defence }}
+          @if (s.table) {
+            · {{ s.table }}
+          }
+          @if (s.hasVideo) {
+            · Mit Video
+          }
+          @if (stats.unknown) {
+            · {{ stats.unknown }} offen
+          }
+        </div>
+        @if (s.comment) {
+          <p class="small comment">{{ s.comment }}</p>
+        }
+        <div class="actions small">
+          <a [routerLink]="['/training', s.id]">Auswerten</a>
+          <a routerLink="/training" [queryParams]="{ repeat: s.id }">Wiederholen</a>
+          @if (s.playerId || s.partnerId) {
+            <button
+              type="button"
+              class="link"
+              [attr.aria-expanded]="compare() === s.id"
+              (click)="compare.set(compare() === s.id ? null : s.id)"
+            >
+              Im Spiel vergleichen
+            </button>
+          }
+        </div>
+        @if (compare() === s.id) {
+          <div class="transfer small">
+            <p class="muted">
+              Bis zu drei Spiele davor und danach in derselben Rolle{{
+                s.playerId && s.partnerId ? ' und derselben Paarung' : ''
+              }}. Es zählen Aktionen mit Zeitmarken.
+              @if (s.randomTargets) {
+                Tore pro Schuss von der Drei. Im Spiel gibt es keine Zielvorgaben.
+              } @else if (s.drill === 'shot') {
+                Anteil der Schüsse ins geübte Drittel. Das Ziel im Spiel ist unbekannt.
+              } @else {
+                Angekommene Pässe auf diesem Weg.
+              }
+            </p>
+            @for (match of matches(); track match.title) {
+              <strong>{{ match.title }}</strong>
+              <div class="periods">
+                @for (period of match.periods; track period.label) {
+                  <div>
+                    {{ period.label }}
+                    @if (period.known) {
+                      <strong>{{ period.success }}/{{ period.known }} · {{ period.rate }} %</strong>
+                    } @else {
+                      <span class="muted">
+                        · {{ period.games.length ? 'Keine Wertung' : 'Kein Spiel' }}</span
+                      >
+                    }
+                    @if (period.unknown) {
+                      · {{ period.unknown }} offen
+                    }
+                    <div class="bar" aria-hidden="true">
+                      <div [style.width.%]="period.rate ?? 0"></div>
+                    </div>
+                    @for (game of period.games; track game.id) {
+                      <a [routerLink]="['/games', game.id]"
+                        >{{ game.title }}
+                        <time [attr.datetime]="game.playedAt">{{ dateTime(game.playedAt) }}</time>
+                      </a>
+                    }
+                  </div>
+                }
+              </div>
+            } @empty {
+              <p>Es gibt noch keine passenden Spiele.</p>
+            }
+          </div>
+        }
+      </article>
+    } @empty {
+      <p class="muted small">Keine passende Serie auf diesem Gerät.</p>
+    }
+    @if (sessions().length > limit()) {
+      <button type="button" (click)="expanded.set(!expanded())">
+        {{ expanded() ? 'Weniger anzeigen' : 'Alle Serien anzeigen' }}
+      </button>
+    }
+  } @else {
+    <p class="muted small">
+      Hier erscheinen deine lokal gespeicherten Serien. Vergleiche sie mit den Spielen davor und
+      danach.
+    </p>
+  }
+</section>

@@ -17,9 +17,9 @@ export class MatchStats {
     this.last = until;
   }
 
-  constructor(profile: TableProfile) {
-    this.home = new Scouting(profile, 'home');
-    this.away = new Scouting(profile, 'away');
+  constructor(profile: TableProfile, training = false) {
+    this.home = new Scouting(profile, 'home', training);
+    this.away = new Scouting(profile, 'away', training);
   }
 
   add(frame: FrameResult): void {

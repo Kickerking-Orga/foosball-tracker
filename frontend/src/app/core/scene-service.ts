@@ -11,6 +11,8 @@ export interface SceneRequest {
   /** Stream time (s); in the video file at time × slowMotion. */
   time: number;
   label: string;
+  /** Pause at the indicated instant for measurements instead of showing the lead-in. */
+  exact?: boolean;
 }
 
 /** A scene for the live page, shown once its video is opened there. */
@@ -20,6 +22,8 @@ export interface VideoScene {
   video: GameVideo;
   time: number;
   label: string;
+  /** Pause at the indicated instant for measurements instead of showing the lead-in. */
+  exact?: boolean;
 }
 
 /** A stored clip being played. */
@@ -27,6 +31,8 @@ export interface PlayingClip {
   clip: SceneClip;
   time: number;
   label: string;
+  /** Pause at the indicated instant for measurements instead of showing the lead-in. */
+  exact?: boolean;
 }
 
 /**
@@ -50,14 +56,14 @@ export class SceneService {
     const info = this.store.clipAt(request.gameId, request.time);
     const clip = info ? await this.store.clip(info.id) : undefined;
     if (clip) {
-      this.playing.set({clip, time: request.time, label: request.label});
+      this.playing.set({clip, time: request.time, label: request.label, exact: request.exact});
       return;
     }
     if (!request.video) {
       return;
     }
     const file = await this.store.video(request.gameId);
-    this.pending.set({gameId:request.gameId,file, video: request.video, time: request.time, label: request.label});
+    this.pending.set({gameId:request.gameId,file, video: request.video, time: request.time, label: request.label, exact: request.exact});
     void this.router.navigate(['/']);
   }
 }

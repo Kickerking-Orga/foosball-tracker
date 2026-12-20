@@ -11,6 +11,7 @@ import {Icon, type IconName} from './shared/icon';
 
 const NAV: { path: string; label: string; icon: IconName; exact: boolean }[] = [
   {path: '/', label: 'Live', icon: 'live', exact: true},
+  {path: '/training', label: 'Training', icon: 'target', exact: false},
   {path: '/games', label: 'Spiele', icon: 'games', exact: false},
   {path: '/players', label: 'Spieler', icon: 'users', exact: false},
   {path: '/account', label: 'Konto', icon: 'account', exact: false},
@@ -59,6 +60,7 @@ const NAV: { path: string; label: string; icon: IconName; exact: boolean }[] = [
                    <app-scene-clip-dialog
                      [clip]="playing.clip"
                      [time]="playing.time"
+                     [exact]="!!playing.exact"
                      [label]="playing.label"
                      (closed)="scenes.playing.set(null)"
                    />

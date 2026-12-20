@@ -1,6 +1,7 @@
 import {computed, Injectable, signal, type WritableSignal} from '@angular/core';
 import {openDB, type DBSchema, type IDBPDatabase} from 'idb';
 import {Subject} from 'rxjs';
+import type {TrainingSession} from '../training/training';
 import {mergeScoutingData, type ScoutingData} from '../vision/scouting';
 import type {
   Game,
@@ -33,6 +34,12 @@ interface ScoutingDb extends DBSchema {
   meta: { key: string; value: string };
   videos: { key: string; value: File };
   clips: { key: string; value: SceneClip; indexes: { gameId: string } };
+}
+
+/** Device-only. Keep video blobs out of the training history query. */
+interface TrainingDb extends DBSchema {
+  sessions: {key: string; value: TrainingSession};
+  videos: {key: string; value: File};
 }
 
 type StoredItem = StoredPlayer | StoredRecording | StoredGame | StoredNote;
@@ -90,6 +97,17 @@ export class ScoutingStore {
   private readonly allRecordings = signal<StoredRecording[]>([]);
   private readonly allGames = signal<StoredGame[]>([]);
   private readonly allNotes = signal<StoredNote[]>([]);
+  // Open separately so tabs already watching a match don't block a schema upgrade.
+  private readonly trainingDb = openDB<TrainingDb>('kicker-training-series', 1, {
+    upgrade(db) {
+      db.createObjectStore('sessions', {keyPath: 'id'});
+      db.createObjectStore('videos');
+    },
+  });
+  private readonly allTraining = signal<TrainingSession[]>([]);
+  readonly trainingSessions = computed(() =>
+    [...this.allTraining()].sort((a, b) => b.date.localeCompare(a.date)),
+  );
   /** The scene clips of this device, without their pictures. */
   readonly videoIds = signal<string[]>([]);
   readonly clips = signal<SceneClipInfo[]>([]);
@@ -128,7 +146,7 @@ export class ScoutingStore {
       this.allGames().filter((g) => g.dirty).length +
       this.allNotes().filter((n) => n.dirty).length,
   );
-  /** Fires after every local change. */
+  /** Fires after every syncable local change. */
   readonly changed = new Subject<void>();
   /** New players and games go to this team; null = only for the own account. */
   readonly activeTeamId = signal<string | null>(readJson<string>(ACTIVE_TEAM_KEY));
@@ -196,9 +214,10 @@ export class ScoutingStore {
   /** Everything about one player, to hand it out (see `playerExport`). */
   exportPlayer(id: string): PlayerExport | null {
     const player = this.player(id);
-    return player
-           ? playerExport(player, this.recordings(), this.games(), this.notes(), now())
-           : null;
+    if (!player) return null;
+    return playerExport(
+      player, this.recordings(), this.games(), this.notes(), now(), this.trainingSessions(),
+    );
   }
 
   select(id: string | null): void {
@@ -244,6 +263,68 @@ export class ScoutingStore {
                                          .map((s) => s.opponent),
       ),
     );
+  }
+
+  // ---------- training (local only, independent of competitive statistics and sync) ----------
+
+  async saveTraining(session: TrainingSession, video?: File): Promise<void> {
+    await this.ready;
+    // Another tab may have deleted a player while a series was being recorded.
+    const db = await this.db;
+    for (const id of [session.playerId, session.partnerId]) {
+      if (id && (await db.get('players', id))?.deleted !== false) {
+        throw new Error('Ein Spieler dieser Serie ist nicht mehr verfügbar.');
+      }
+    }
+
+    // Corrections keep the original file. Both stores commit together, also on quota errors.
+    const tx = (await this.trainingDb).transaction(['sessions', 'videos'], 'readwrite');
+    const videos = tx.objectStore('videos');
+    if (session.hasVideo && !video && !(await videos.count(session.id))) {
+      throw new Error('Die Aufnahme dieser Serie fehlt.');
+    }
+    await Promise.all([
+      tx.objectStore('sessions').put(session),
+      !session.hasVideo ? videos.delete(session.id) : video && videos.put(video, session.id),
+      tx.done,
+    ]);
+    this.allTraining.update((list) => [...list.filter((s) => s.id !== session.id), session]);
+  }
+
+  async trainingVideo(id: string): Promise<File | undefined> {
+    await this.ready;
+    return (await this.trainingDb).get('videos', id);
+  }
+
+  async deleteTraining(id: string): Promise<void> {
+    await this.ready;
+    await this.eraseTraining([id]);
+    this.allTraining.update((list) => list.filter((s) => s.id !== id));
+  }
+
+  private async eraseTraining(ids: string[]): Promise<void> {
+    const tx = (await this.trainingDb).transaction(['sessions', 'videos'], 'readwrite');
+    await Promise.all([
+      ...ids.map((id) => tx.objectStore('sessions').delete(id)),
+      ...ids.map((id) => tx.objectStore('videos').delete(id)),
+      tx.done,
+    ]);
+  }
+
+  /** On deletion or loss of team access, remove local sessions of either participant. */
+  private async loadTraining(): Promise<void> {
+    const sessions = await (await this.trainingDb).getAll('sessions');
+    if (!sessions.length) {
+      this.allTraining.set([]);
+      return;
+    }
+    const players = await (await this.db).getAll('players');
+    const ids = new Set(players.filter((p) => !p.deleted).map((p) => p.id));
+    const missing = (s: TrainingSession) =>
+      (s.playerId && !ids.has(s.playerId)) || (s.partnerId && !ids.has(s.partnerId));
+    const gone = sessions.filter(missing).map((s) => s.id);
+    if (gone.length) await this.eraseTraining(gone);
+    this.allTraining.set(sessions.filter((s) => !missing(s)));
   }
 
   // ---------- games ----------
@@ -520,6 +601,7 @@ export class ScoutingStore {
     await drop('recordings', this.allRecordings);
     await drop('games', this.allGames);
     await drop('notes', this.allNotes);
+    await this.loadTraining();
     await this.pruneClips();
     if (this.activeTeamId() && !keep.has(this.activeTeamId()!)) {
       this.setActiveTeam(null);
@@ -592,6 +674,7 @@ export class ScoutingStore {
   /** Applies pulled changes; local edits that are not pushed yet and newer win. */
   async mergeRemotePlayers(remote: ScoutedPlayer[]): Promise<void> {
     await this.mergeRemote('players', this.allPlayers, remote);
+    if (remote.some((p) => p.deleted)) await this.loadTraining();
   }
 
   async mergeRemoteRecordings(remote: ScoutingRecording[]): Promise<void> {
@@ -617,6 +700,10 @@ export class ScoutingStore {
 
   /** Removes everything stored on this device, including the sync cursors. */
   async clear(): Promise<void> {
+    await this.ready;
+    const tx = (await this.trainingDb).transaction(['sessions', 'videos'], 'readwrite');
+    await Promise.all([tx.objectStore('sessions').clear(), tx.objectStore('videos').clear(), tx.done]);
+    this.allTraining.set([]);
     const db = await this.db;
     await db.clear('players');
     await db.clear('recordings');
@@ -660,6 +747,7 @@ export class ScoutingStore {
   private async writePlayer(player: StoredPlayer, notify = true): Promise<StoredPlayer> {
     await (await this.db).put('players', player);
     this.allPlayers.update((list) => [...list.filter((p) => p.id !== player.id), player]);
+    if (player.deleted) await this.loadTraining();
     if (notify) {
       this.changed.next();
     }
@@ -712,6 +800,7 @@ export class ScoutingStore {
     this.clips.set((await db.getAll('clips')).map(clipInfo));
     await this.emptyOldTombstones();
     await this.importLegacy();
+    await this.loadTraining();
   }
 
   /** Tombstones written before they were emptied still held names and texts. */

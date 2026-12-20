@@ -9,6 +9,8 @@ mit ihren Stärken und Schwächen.
   Schussgeschwindigkeit.
 - **Beste Ballposition**: Zeigt, wohin der Ball entlang der Stange soll, damit Schuss, Bande oder Pass die
   größte Lücke haben (z. B. für einen Pin-Shot von der 2er) – bei der aktuellen Stellung der Gegner.
+- **[Training](#training)** mit Kamera, Video, Simulator oder Stream. Pässe und Zielschüsse als
+  Serien üben, Ergebnisse korrigieren, Versuche synchron vergleichen und im Profil verfolgen.
 - **Spielanalyse** (Tab „Spiel aufnehmen“, live oder per Video): Spieler je Position zuordnen (2 gegen 2: Stürmer und
   Abwehr je Team; 1 gegen 1), beobachten, speichern. Beide Teams werden gleichzeitig erfasst: Schüsse
   aller Stangen (Ziel-Drittel, Schussart, Tempo, Tor), Vorwärtspässe, Torwart-Muster und Lücken.
@@ -30,7 +32,7 @@ mit ihren Stärken und Schwächen.
 - **Datenschutz**: je Spieler „Daten exportieren“ (Auskunft als JSON-Datei) und „Spieler vollständig
   löschen“; beim Anlegen ein Hinweis, Spieler nur mit Einverständnis aufzunehmen.
 - **Offline-first**: Alles funktioniert ohne Backend und ohne Konto. Mit Konto werden die Daten mit dem
-  eigenen Backend synchronisiert.
+  eigenen Backend synchronisiert. Trainingsserien und Trainingsvideos bleiben im lokalen Browser.
 
 ## Aufbau
 
@@ -40,6 +42,7 @@ mit ihren Stärken und Schwächen.
 | `frontend/src/app/vision/`  | Bildverarbeitung als reines TypeScript ohne Framework-/DOM-Abhängigkeit                                         |
 | `frontend/src/app/core/`    | Lokaler Speicher (IndexedDB), Sync, optionales Konto                                                            |
 | `frontend/src/app/live/`    | Live-Seite: Video, Kamera, Simulator, Overlay, Spielanalyse (`game-analysis.ts`, `game-panel.ts`)               |
+| `frontend/src/app/training/` | Serien, Aufnahme, Nachanalyse, Aufgaben, Replay und Trainingstagebuch                                            |
 | `frontend/src/app/games/`   | Seite „Spiele“: Liste und Detail eines Spiels                                                                   |
 | `frontend/src/app/players/` | Seite „Spieler“: Übersicht, Statistik, Stärken & Schwächen (`insights.ts` = Regeln der automatischen Erkennung) |
 | `backend/`                  | Spring Boot 4.1, Java 25, Gradle. JWT-Login, Sync-API, Flyway, Postgres (Dev: H2)                               |
@@ -598,6 +601,64 @@ Torlinie endet (daneben). Abpraller zählen nicht: weder ein Ball, der an einer 
 der nach einer Berührung langsamer wird und ohne neuen Schuss wieder Fahrt aufnimmt. Gemessen wird das
 Tempo ab dem ersten Bild in Bewegung über höchstens 0,12 s, bis Bande oder Figur den Ball bremsen.
 
+## Training
+
+[Ausführliche Anleitung mit Beispielen aus einem Spiel, Messregeln und Grenzen](docs/spielanalyse.md) ·
+[Stand aller 24 Trainingsideen](docs/trainingskonzept.md#24-ideen-für-auswertung-und-training)
+
+Eine Serie lässt sich unter **Training**, aus dem Spielerprofil oder über **trainieren** an einer
+geeigneten Spielszene vorbereiten. Bei einer Szene übernimmt die App die Seite, die Übung und die
+Aufstellung zum Zeitpunkt der Aktion. Die Vorlage nennt Spiel, Zeit und bei Pässen den beobachteten Weg.
+
+1. Wähle 5 → 3, 2 → 5, 2 → 3 oder Zielschießen von der Drei. Prüfe Heim und Gast anhand der
+   Teamfarben. Bei Pässen aus der Abwehr kannst du die Person an der Annahme separat eintragen.
+   Wähle die Deckung, das Versuchsziel und den Tischnamen fürs Tagebuch. Bei **Zielschießen**
+   kannst du live **Zufällige Ziele** aktivieren. Wenn eine deutsche Stimme auf dem Gerät
+   installiert ist, kannst du dir die Ziele auch vorlesen lassen. **Nächstes Ziel** wechselt
+   die Ansage von Hand. Die Auswertung merkt sich pro Schuss das damals angezeigte Ziel.
+2. Öffne die Kamera oder einen Stream mit Einverständnis aller Beteiligten. Kalibriere das ganze Feld,
+   halte die Kamera während der Serie fest und wähle **Serie aufnehmen**. Der optionale Ton bestätigt
+   eine Wertung. Die Aufnahme läuft ohne Ton, bis du stoppst. Bei einem vorhandenen Video kannst du
+   den Abschnitt mit **Start hier** und **Ende hier** begrenzen. Warte die Voranalyse ab.
+3. Nach **Stopp & auswerten** prüft die App die Aufnahme lokal erneut. Die Live-Zählung ist vorläufig.
+   Versuche, die nur live erkannt wurden, bleiben nach einer vollständigen Nachanalyse offen. Fehlt im
+   Browser die Videodekodierung für den zweiten Durchlauf, kannst du die Live-Werte selbst prüfen.
+   Nach vollständiger Nachanalyse zeigt die App bei Aufnahmen ab zwei Sekunden die mittlere
+   Bildrate der Aufnahme. Kontrolliere bei niedriger Bildrate besonders schnelle Schüsse.
+4. Vergleiche zwei Versuche synchron zum Abspiel oder blende bei einer einzelnen Szene **3D daneben**
+   ein. Korrigiere das Ergebnis oder den Passweg, ergänze fehlende Versuche an der Videoposition oder
+   entferne einen Einwurf. Offene und fehlende Versuche senken die Quote nicht. Beim Zielschießen
+   zählt die geschätzte Richtung aus Sicht des Schützen. Tore werden separat erfasst.
+5. Speichere die Serie mit einer Notiz und optional mit Video. Bei importierten Videos behält die App
+   die vollständige Datei, auch wenn nur ein Abschnitt ausgewertet wurde. Das Video lässt sich vor
+   dem Speichern separat herunterladen. Serien und Videos liegen in IndexedDB auf diesem Gerät.
+   Löschen der Browserdaten oder eines beteiligten Spielerprofils entfernt sie.
+
+Im **Spielerprofil** gibt es Vorschläge aus den letzten fünf Spielen mit Beteiligung. Ab fünf
+passenden Aktionen und mindestens 30 % Fehlversuchen schlägt die App zwei Übungsblöcke zum
+auffälligsten Bereich vor. Bei wenig Material gibt es eine Einstiegsübung. **Im Spiel vergleichen**
+zeigt im Tagebuch bis zu drei passende Spiele vor und nach einer Serie, getrennt nach Einzel und
+Doppel. Bei einer eingetragenen Paarung zählt dieselbe Rollenverteilung. Training hat keinen Einfluss
+auf Elo und Spielbilanz.
+
+### Vom Spiel zur Übung
+
+Unter **Spiele** findest du im gespeicherten Spiel zwei Auswertungen mit Zeitmarken.
+
+- **Angriffsfolgen** zeigt die Wege 2→5→3, 2→3 und 5→3 bis zum Abschluss, erneute Versuche
+  nach einem Block und den nächsten gesicherten Ball nach einem Schuss ohne Tor. Eine Lücke bei
+  einem verdeckten Frontpin bleibt offen. Nach Sichtprüfung kannst du passende Aktionen mit
+  **Folge bestätigen** verbinden oder die **Verknüpfung lösen**.
+- **Abwehrrhythmus und Schussfenster** vergleicht Torwart und Zweier. Wähle die verteidigende
+  Seite und einen Schuss. Vergleiche **0,3 s vorher** und **Zum Schuss**. Prüfe, ob die
+  geschätzte Schusslinie frei wurde, ob beide Reihen dieselbe Linie deckten und ob sich
+  Richtungswechsel regelmäßig wiederholten. Bei älteren Spielen fehlen ggf. die Bewegungsdaten.
+
+In gespeicherten Spielen mit lokalem Video hält **Gegner lesen** das Bild kurz vor dem Schuss an.
+Tippe das Tordrittel aus Sicht der Abwehr und sieh dir die Auflösung an. Die Punkte gelten für
+die aktuelle Runde. Weitere Übungsideen und Grenzen der Erkennung stehen im
+[Trainingskonzept](docs/trainingskonzept.md).
+
 ## Genauigkeit der Schussgeschwindigkeit
 
 Browser liefern meist 30, manchmal 60 fps. Ein Schuss mit 40 km/h legt bei 30 fps ~37 cm pro Frame zurück,
@@ -654,6 +715,8 @@ und ob das Konto noch existiert.
 cd backend && ./gradlew test   # API-Integrationstests inkl. Sync, Spiele, Notizen, Teams (H2 in-memory)
 cd frontend && pnpm test       # Vitest: Bildverarbeitung, Schusserkennung, Erkenntnisse, Szenen, Wertung …
 cd frontend && pnpm e2e        # Video-Modus mit den Testvideos aus frontend/e2e/videos (Dev-Server muss laufen)
+cd frontend && pnpm e2e:training  # Trainingsserien, simulierte Kamera, Replay und Schussvorhersage
+cd frontend && pnpm e2e:tactics   # Zufallsziele, Angriffsfolgen und Zeitmarken der Abwehr
 ```
 
 **CI:** `.github/workflows/ci.yml` prüft bei jedem Push und Pull Request Formatierung, Frontend-Specs und
@@ -681,6 +744,10 @@ bisher im Haupt-Thread.
 Die Testvideos stammen aus dem Simulator; Aufbau und Neuaufnahme beschreibt `frontend/e2e/README.md`.
 
 ## Offene Punkte / Ideen
+
+Der [Trainingsplan mit Umsetzungsstand](docs/trainingskonzept.md#24-ideen-für-auswertung-und-training)
+enthält die offenen Übungen und Messaufgaben. Wichtig sind noch Praxistests mit physischen Kameras,
+annotierten Spielszenen und unterschiedlichen Tischen.
 
 - Geschätzt (nicht belegt): Bandenhöhe, Höhe des hohen Tors, Stangenweg (Puffer), Brustbreite und Fußtiefe der Figur – am Tisch nachmessen und in `table-config.ts` eintragen.
 - Bildverarbeitung in einen Web Worker verlagern; für 120–240 fps live: Capacitor-Hülle mit nativem

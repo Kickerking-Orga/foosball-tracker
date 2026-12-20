@@ -1954,6 +1954,12 @@ span.note-weakness::before {
   font-variant-numeric: tabular-nums;
 }
 
+.scene-actions {
+  display: grid;
+  justify-items: end;
+  gap: 0.3rem;
+}
+
 .certainty {
   font-size: 0.72rem;
   font-weight: 600;
@@ -2104,3 +2110,42 @@ span.note-weakness::before {
   min-height:2.2rem;
 }
 .example-strip .link { font-size:inherit; }
+
+/* Training shares the calibrated live stage. Keep the mounted player for the next series. */
+.live.training-hidden {
+  display: none;
+}
+.training-heading,
+.training-diary {
+  grid-column: 1 / -1;
+  min-width: 0;
+  scroll-margin-top: 5rem;
+}
+.training-heading h1 {
+  margin: 0;
+}
+.training-intro {
+  padding: clamp(1.25rem, 5vw, 3.25rem);
+  background: linear-gradient(130deg, var(--accent-soft), transparent 80%), var(--surface);
+}
+.training-intro > .icon {
+  color: var(--accent-strong);
+}
+.training-intro h2 {
+  font-size: 1.45rem;
+  margin-top: 0.75rem;
+}
+.training-intro p {
+  color: var(--text-secondary);
+  max-width: 48ch;
+}
+.training-intro .row {
+  margin: 1.5rem 0;
+}
+.training-intro small {
+  display: block;
+  max-width: 52ch;
+}
+.source-bar[inert] {
+  display: none;
+}

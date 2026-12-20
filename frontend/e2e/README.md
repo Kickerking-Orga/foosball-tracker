@@ -17,7 +17,25 @@ pnpm e2e:videos               # alle Videos neu aufnehmen (≈ 4 min)
 pnpm e2e:videos schraeg       # nur einzelne
 pnpm e2e                      # Video-Modus mit allen Videos prüfen, Exit-Code 1 bei Fehlern
 pnpm e2e torwart-muster       # nur einzelne
+pnpm e2e:training             # Trainingsvideo, Kamerastream aus Testvideo und Schussvorhersage
+pnpm e2e:tactics              # Zielwechsel, gespeicherte Angriffe und Abwehrvergleich
+pnpm e2e:tactics liveTargets  # einzeln auch mit attacks oder defence aufrufbar
 ```
+
+Die Trainingsprüfungen laufen in einem frischen Browserprofil ohne Backend. Für den Kameratest
+liefert ein lokales Video einen MediaStream. Aufnahme, erneute Dekodierung, Analyse und Speicherung
+laufen in der App. Der Ansagetest simuliert eine lokale und eine entfernte Stimme und prüft, dass
+die App nur die lokale verwendet. Ob ein bestimmtes Gerät Ton ausgibt, muss am Gerät geprüft werden.
+
+Bei hoher Auslastung können Bilder im Kamerastream fehlen. Für einen reproduzierbaren Test den
+Dev-Server während des Laufs nicht neu bauen und die Kamera-Läufe nacheinander starten. Der
+Abwehrtest prüft auch den tatsächlichen Zeitpunkt des angehaltenen Videos. Der [Prüfbericht zum
+Leonhart-Spiel](../../docs/spielanalyse.md#prüfstand-mit-dem-leonhart-spielvideo) beschreibt den
+zusätzlichen Durchlauf mit echtem Material. Die lokalen Beispielaufnahmen sind für die
+automatisierten Browserprüfungen nicht erforderlich.
+
+Im Beispiel `paesse-5-3` läuft der dritte Ball an der Drei vorbei ins Tor. Die vorgegebene
+Übung zählt ihn als verfehlte Annahme. Im freien Spiel zählen zwei angenommene Pässe und ein Tor.
 
 Neu aufnehmen nach Änderungen an `src/table-config.ts` oder am Simulator: Die Szenen nutzen die
 Stangenpositionen aus der Config.

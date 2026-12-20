@@ -1,0 +1,212 @@
+@let g = game();
+<ng-template #jump let-time="time" let-kind="kind">
+  @if (scenes.canShow(g.id, time, g.data.video)) {
+    <button
+      type="button"
+      class="link"
+      [attr.aria-label]="kind + ' bei ' + clock(g, time) + ' ansehen'"
+      (click)="seek.emit(time)"
+    >
+      {{ clock(g, time) }}
+    </button>
+  } @else {
+    <span>{{ clock(g, time) }}</span>
+  }
+</ng-template>
+<details class="card" #panel (toggle)="open.set(panel.open)">
+  <summary>Angriffsfolgen</summary>
+  @if (open()) {
+    <div class="stack details-body">
+      <div class="segmented" role="group" aria-label="Angreifende Seite">
+        @for (side of teams; track side) {
+          <button
+            type="button"
+            [class.active]="team() === side"
+            [attr.aria-pressed]="team() === side"
+            (click)="team.set(side)"
+          >
+            {{ labels[side] }}
+          </button>
+        }
+      </div>
+      <p class="hint small">
+        Jede Folge beginnt mit dem ersten bestätigten Pass. Die nächste Aktion zählt bei durchgehend
+        beobachteter Ballkontrolle oder nach deiner Bestätigung. Sieh dir beide Zeitmarken an und
+        prüfe, ob die gleiche Reihe den Ball bis zum Abspiel behielt.
+      </p>
+      @for (part of report(); track $index; let i = $index) {
+        <article class="stack">
+          <strong>
+            @if (report().length > 1) {
+              Ab {{ clock(g, part.from) }} ·
+            }
+            {{ lineups()[i] }}
+          </strong>
+          @if (!part.measured) {
+            <p class="small hint">
+              In diesem Abschnitt fehlen Daten zur Ballkontrolle. Für zusammenhängende Folgen das
+              Video neu analysieren.
+            </p>
+          }
+          @if (part.attacks.length) {
+            <div class="routes">
+              @for (row of part.routes; track row.route) {
+                <div>
+                  <strong>Start {{ row.route }} · {{ row.count }}×</strong>
+                  <dl class="small">
+                    @if (row.route === '2 → 5') {
+                      <dt>Fünf erreicht</dt>
+                      <dd>{{ row.midfield }}</dd>
+                    }
+                    <dt>Drei erreicht</dt>
+                    <dd>{{ row.attack }}</dd>
+                    <dt>Schüsse der Drei</dt>
+                    <dd>{{ row.shots }}</dd>
+                    <dt>Davon Tore</dt>
+                    <dd>{{ row.goals }}</dd>
+                    <dt>Vor Abschluss gestoppt</dt>
+                    <dd>{{ row.stopped }}</dd>
+                    <dt>Fortsetzung offen</dt>
+                    <dd>{{ row.open }}</dd>
+                  </dl>
+                </div>
+              }
+            </div>
+            @if (part.errors[0]; as example) {
+              <aside class="small">
+                <strong>Zum Nachspielen · {{ example.route }}</strong>
+                <span>{{ part.errors.length }}× nicht angekommen, auch Wiederholungen zählen.</span>
+                <a
+                  class="link"
+                  routerLink="/training"
+                  [queryParams]="{ game: g.id, at: example.time, team: team(), kind: 'pass' }"
+                >
+                  Pass bei {{ clock(g, example.time) }} trainieren
+                </a>
+              </aside>
+            }
+            @if (part.same.attempts || part.changed.attempts) {
+              <p class="small">
+                <strong>Nach einem Block erneut gepasst</strong>
+                @if (part.same.attempts) {
+                  · Gleicher Weg {{ part.same.caught }}/{{ part.same.attempts }} angekommen
+                }
+                @if (part.changed.attempts) {
+                  · Anderer Weg {{ part.changed.caught }}/{{ part.changed.attempts }} angekommen
+                }
+                <span class="muted"> · Gleicher Weg bedeutet gleiche Zielreihe und Passart.</span>
+              </p>
+            }
+            <details>
+              <summary>
+                Passfolgen ansehen ({{ part.attacks.length }})
+                @if (part.pending) {
+                  <span class="hint small"> · {{ part.pending }} nach Sichtlücke prüfen</span>
+                }
+              </summary>
+              <ol class="steps small">
+                @for (attack of part.attacks; track $index) {
+                  <li>
+                    @for (step of attack.steps; track $index) {
+                      <div>
+                        <ng-container
+                          [ngTemplateOutlet]="jump"
+                          [ngTemplateOutletContext]="{ time: step.time, kind: 'Pass' }"
+                        />
+                        <span>
+                          @if (step.retry) {
+                            {{ step.retry === 'same' ? 'Gleicher Weg' : 'Anderer Weg' }} ·
+                          }
+                          {{ step.route }} {{ lines[step.pass.line] }} · {{ result(step.pass) }}
+                          @if (step.rebound; as next) {
+                            · danach {{ labels[next.team] }} am Ball ({{ rods[next.role] }})
+                          }
+                        </span>
+                      </div>
+                      @if (step.review; as check) {
+                        <div class="review">
+                          @if (!check.confirmed) {
+                            <ng-container
+                              [ngTemplateOutlet]="jump"
+                              [ngTemplateOutletContext]="{ time: check.to, kind: check.kind }"
+                            />
+                          }
+                          <span>
+                            @if (check.pin) {
+                              Frontpin teilweise verdeckt ·
+                            }
+                            @if (check.confirmed) {
+                              Folge manuell bestätigt
+                            } @else {
+                              {{ check.kind }} nach Sichtlücke · Zusammenhang offen, separat
+                              gewertet
+                            }
+                            <button type="button" class="chip" (click)="toggleLink(check)">
+                              {{ check.confirmed ? 'Verknüpfung lösen' : 'Folge bestätigen' }}
+                            </button>
+                          </span>
+                        </div>
+                      }
+                    }
+                    @if (attack.finish; as shot) {
+                      <div>
+                        <ng-container
+                          [ngTemplateOutlet]="jump"
+                          [ngTemplateOutletContext]="{ time: shot.time, kind: 'Abschluss' }"
+                        />
+                        <strong>{{
+                          shot.scored ? 'Tor von der Drei' : 'Schuss von der Drei'
+                        }}</strong>
+                      </div>
+                    } @else if (attack.end === 'open') {
+                      @if (!attack.steps.at(-1)?.review) {
+                        <span class="muted">Fortsetzung offen</span>
+                      }
+                    } @else if (attack.end === 'turnover') {
+                      <span class="hint">Gegner übernimmt</span>
+                    }
+                  </li>
+                }
+              </ol>
+            </details>
+          } @else {
+            <p class="muted small">
+              Keine bestätigten Pässe von der Zwei oder der Fünf mit Zeitmarke.
+            </p>
+          }
+          @if (part.uncertain) {
+            <p class="muted small">
+              Unklare Pässe · {{ part.uncertain }}. Prüfe sie unter „Szenen“.
+            </p>
+          }
+          @if (part.rebounds.length) {
+            <details>
+              <summary>Zweiter Ball nach Schüssen ohne Tor ({{ part.rebounds.length }})</summary>
+              <p class="details-body small">
+                Zuerst wieder am Ball, alle Reihen · eigenes Team {{ part.retained }} · Gegner
+                {{ part.rebounds.length - part.retained - part.unclear }} · offen {{ part.unclear }}
+              </p>
+              <ol class="steps small">
+                @for (shot of part.rebounds; track $index) {
+                  <li>
+                    <div>
+                      <ng-container
+                        [ngTemplateOutlet]="jump"
+                        [ngTemplateOutletContext]="{ time: shot.time, kind: 'Schuss' }"
+                      />
+                      @if (shot.control; as next) {
+                        <span>{{ labels[next.team] }} · {{ rods[next.role] }}</span>
+                      } @else {
+                        <span class="muted">Offen</span>
+                      }
+                    </div>
+                  </li>
+                }
+              </ol>
+            </details>
+          }
+        </article>
+      }
+    </div>
+  }
+</details>

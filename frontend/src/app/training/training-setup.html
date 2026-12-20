@@ -1,0 +1,285 @@
+@let c = config();
+@let runState = run();
+@if (runState.live()) {
+  @let tally = runState.tally();
+  <section class="card stack counter">
+    <div class="row spread">
+      <strong><i></i>Aufnahme</strong><span>{{ clock(runState.elapsed()) }}</span>
+    </div>
+    <h2>{{ names[c.drill] }} · {{ labels[c.team] }}</h2>
+    @if (c.drill === 'shot') {
+      @if (runState.cue(); as cue) {
+        <div
+          #cueDisplay
+          class="target"
+          role="status"
+          aria-label="Aktuelles Ziel"
+          aria-atomic="true"
+        >
+          Ziel <strong>{{ zoneLabel[cue.target] }}</strong>
+        </div>
+        <div class="row">
+          <button type="button" (click)="runState.nextTarget()">Nächstes Ziel</button>
+          @if (runState.voice; as voice) {
+            <button type="button" class="link" (click)="voice.say(cue.target)">
+              Erneut ansagen
+            </button>
+            @if (voice.failed()) {
+              <span class="small" role="alert"
+                >Sprachausgabe nicht verfügbar. Achte auf die Anzeige.</span
+              >
+            }
+          }
+        </div>
+      } @else {
+        <strong>Ziel · {{ zoneLabel[c.target] }}</strong>
+      }
+    }
+    @if (runState.outsideView()) {
+      <strong role="alert" class="error">Tisch außer Sicht. Prüfe den Bildausschnitt.</strong>
+    }
+    @if (runState.error()) {
+      <span role="alert">{{ runState.error() }}</span>
+    }
+    <div aria-live="polite">
+      <strong class="number">{{ tally.total }}</strong> / {{ c.count }} Versuche
+      <progress [max]="c.count" [value]="tally.total"></progress>
+      {{ tally.success }} {{ c.drill === 'shot' ? 'im Ziel' : 'angenommen' }} ·
+      {{ tally.known - tally.success }} verfehlt · {{ tally.unknown }} offen
+    </div>
+    @if (tally.total >= c.count) {
+      <strong>Serienziel erreicht. Du kannst jetzt auswerten.</strong>
+    }
+    @for (a of runState.session()!.attempts.slice(-3).reverse(); track $index) {
+      <div class="row spread small">
+        <span>{{ clock(a.time, true) }}</span>
+        @if (a.target && c.randomTargets) {
+          <span>{{ zoneLabel[a.target] }}</span>
+        }
+        <span>{{ results[a.result] }}</span>
+      </div>
+    }
+    <button class="primary" type="button" (click)="finish.emit()">
+      <app-icon name="stop" [size]="17" />Stopp &amp; auswerten
+    </button>
+    <small class="muted"
+      >Vorläufige Zählung. Lass den Tab bis zum Ende geöffnet. Nach dem Stopp prüft die App die
+      Aufnahme noch einmal.</small
+    >
+  </section>
+} @else if (!runState.session()) {
+  <section class="card stack">
+    <div class="row spread">
+      <h2>{{ repeated() ? 'Serie wiederholen' : 'Neue Serie' }}</h2>
+      <app-icon name="target" />
+    </div>
+    @if (example()) {
+      <p class="small hint">Vorlage aus dem Spiel · {{ example() }}</p>
+    }
+    <div class="choices" aria-label="Übung">
+      @for (d of drills; track d[0]) {
+        <button
+          type="button"
+          [class.chosen]="c.drill === d[0]"
+          [attr.aria-pressed]="c.drill === d[0]"
+          (click)="drill(d[0])"
+        >
+          {{ d[0] === 'shot' ? 'Zielschießen' : d[1] }}
+        </button>
+      }
+    </div>
+    @if (c.drill === 'shot') {
+      @if (!videoKey()) {
+        <label class="switch"
+          >Zufällige Ziele
+          <input
+            type="checkbox"
+            [checked]="random()"
+            (change)="patch({ randomTargets: !random() })"
+          />
+        </label>
+      }
+      @if (random()) {
+        <p class="small muted">
+          Nach jedem erkannten Schuss wechselt das Ziel. Bleibt die Anzeige stehen, tippe auf
+          „Nächstes Ziel“.
+        </p>
+        @if (voice()) {
+          <label class="switch"
+            >Ziele vorlesen
+            <input type="checkbox" [checked]="speak()" (change)="speak.set(!speak())" />
+          </label>
+        } @else {
+          <small class="muted"
+            >Ziele werden eingeblendet. Für Ansagen wird eine lokale deutsche Stimme
+            benötigt.</small
+          >
+        }
+      } @else {
+        <label class="field"
+          >Ziel von der Drei · aus deiner Sicht
+          <select (change)="patch({ target: $any($event.target).value })">
+            @for (zone of zones; track zone) {
+              <option [value]="zone" [selected]="zone === c.target">{{ zoneLabel[zone] }}</option>
+            }
+          </select>
+        </label>
+        @if (videoKey() && c.randomTargets) {
+          <small class="muted"
+            >Zufällige Ziele gibt es nur live. Wähle für dieses Video ein festes Ziel.</small
+          >
+        }
+      }
+      <p class="small muted">
+        „Nah“ liegt auf deiner Griffseite. Die Schussrichtung und erzielte Tore werden getrennt
+        gezählt.
+      </p>
+    }
+    <div class="segmented" role="group" aria-label="Trainingsseite">
+      @for (team of teams; track team) {
+        <button
+          type="button"
+          [attr.aria-pressed]="team === c.team"
+          [class.active]="team === c.team"
+          (click)="patch({ team })"
+        >
+          @if (color(team); as swatch) {
+            <i [style.background]="swatch"></i>
+          }
+          {{ labels[team] }}
+        </button>
+      }
+    </div>
+    <div class="fields">
+      <label class="field"
+        >{{ paired() ? 'Abspiel · Abwehr' : 'Spieler' }}
+        <select (change)="patch({ playerId: $any($event.target).value || null })">
+          <option value="" [selected]="!c.playerId">Ohne Profil</option>
+          @for (p of store.players(); track p.id) {
+            <option [value]="p.id" [selected]="c.playerId === p.id">{{ p.name }}</option>
+          }
+        </select>
+      </label>
+      @if (paired()) {
+        <label class="field"
+          >Annahme · Sturm
+          <select (change)="patch({ partnerId: $any($event.target).value || null })">
+            <option value="" [selected]="!c.partnerId">Selbst / offen</option>
+            @for (p of store.players(); track p.id) {
+              @if (p.id !== c.playerId) {
+                <option [value]="p.id" [selected]="c.partnerId === p.id">{{ p.name }}</option>
+              }
+            }
+          </select>
+        </label>
+      }
+    </div>
+    <details>
+      <summary>Spieler anlegen</summary>
+      <div class="row new">
+        <input
+          #name
+          maxlength="60"
+          aria-label="Name oder Kürzel"
+          placeholder="Name oder Kürzel"
+          (keydown.enter)="add(name)"
+        />
+        <button type="button" [disabled]="adding()" (click)="add(name)">Anlegen</button>
+      </div>
+      <small
+        >Nur mit Einverständnis. Spieler werden wie üblich im aktiven Konto oder Team
+        angelegt.</small
+      >
+      @if (addError()) {
+        <p role="alert" class="error">{{ addError() }}</p>
+      }
+    </details>
+    <div class="fields">
+      <label class="field"
+        >Deckung
+        <select (change)="patch({ defence: $any($event.target).value })">
+          @for (d of defences; track d[0]) {
+            <option [value]="d[0]" [selected]="c.defence === d[0]">{{ d[1] }}</option>
+          }
+        </select>
+      </label>
+      <label class="field short"
+        >Versuchsziel
+        <input
+          type="number"
+          min="1"
+          max="500"
+          step="1"
+          [value]="c.count"
+          (input)="patch({ count: +$any($event.target).value })"
+        />
+      </label>
+    </div>
+    <label class="field"
+      >Tisch im Tagebuch
+      <input
+        maxlength="65"
+        placeholder="Tischname"
+        [value]="c.table"
+        (input)="patch({ table: $any($event.target).value })"
+      />
+    </label>
+    @if (videoKey()) {
+      <div class="small stack">
+        <div class="row spread">
+          <strong>{{ clock(start(), true) }} – {{ clock(end(), true) }}</strong>
+          <button type="button" class="link" (click)="start.set(0); stop.set(null)">
+            Ganzes Video
+          </button>
+        </div>
+        <div class="row">
+          <button class="chip" (click)="start.set(time())">Start hier</button>
+          <button class="chip" (click)="stop.set(time())">Ende hier</button>
+        </div>
+        @if (ready()) {
+          @if (index().status() === 'done') {
+            <span>{{ countInFile() }} Versuche im Abschnitt erkannt</span>
+          } @else if (index().status() === 'playback') {
+            <span
+              >Auswertung beim Abspielen. Es werden nur bisher erkannte Versuche übernommen.</span
+            >
+          } @else {
+            <span
+              >Voranalyse bis {{ clock(index().progress()) }} · {{ countInFile() }} bisher
+              erkannt</span
+            >
+            @if (index().status() === 'queued' || index().status() === 'paused') {
+              <button type="button" (click)="index().resume()">Analyse fortsetzen</button>
+            }
+            <small>Für die vollständige Serie das Ende der Analyse abwarten.</small>
+          }
+          @if (end() <= start()) {
+            <span role="alert" class="error">Das Ende muss nach dem Start liegen.</span>
+          }
+        }
+      </div>
+    } @else {
+      <label class="switch small"
+        >Signal bei gewertetem Versuch
+        <input type="checkbox" [checked]="beep()" (change)="beep.set(!beep())" />
+      </label>
+    }
+    <button
+      type="button"
+      class="primary"
+      (click)="submit()"
+      [disabled]="!ready() || !valid() || adding() || (videoKey() && end() <= start())"
+    >
+      <app-icon [name]="videoKey() ? 'play' : 'record'" [size]="18" />
+      {{ videoKey() ? 'Als Serie auswerten' : 'Serie aufnehmen' }}
+    </button>
+    @if (!valid()) {
+      <small role="alert">Prüfe die Spieler und wähle 1 bis 500 Versuche.</small>
+    }
+    @if (!ready()) {
+      <small class="muted">Quelle wählen und das Spielfeld kalibrieren.</small>
+    } @else if (!videoKey()) {
+      <small class="muted">Lokale Aufnahme ohne Ton. Die Serie endet, wenn du stoppst.</small>
+    }
+  </section>
+}

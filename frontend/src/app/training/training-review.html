@@ -1,0 +1,256 @@
+@let stats = counts();
+<section class="score" aria-label="Ergebnis der Serie">
+  <strong>{{ stats.rate === null ? '–' : stats.rate + ' %' }}</strong>
+  <div>
+    @if (stats.known) {
+      <b
+        >{{ stats.success }} von {{ stats.known }}
+        {{ shot() ? 'ins Zieldrittel' : 'angenommen' }}</b
+      >
+    } @else {
+      <b>Noch keine Wertung</b>
+    }
+    <div class="small hint">
+      {{ stats.total }} erfasst · {{ stats.unknown }} offen · {{ session().count }} geplant
+      @if (session().count > stats.total) {
+        · {{ session().count - stats.total }} bis zum Ziel
+      }
+      @if (shot()) {
+        · Tore {{ goals() }}
+      }
+    </div>
+  </div>
+</section>
+@if (rate(); as fps) {
+  <p class="small hint">
+    Aufnahme · Ø {{ fps }} Bilder/s
+    @if (fps < 25) {
+      <strong> · Schnelle Aktionen können fehlen.</strong>
+      Prüfe die Aufnahme in Zeitlupe und ergänze fehlende Versuche. Reduziere für die nächste Serie
+      die Auslastung oder wähle eine Kamera mit höherer Bildrate.
+    }
+  </p>
+}
+@if (shot()) {
+  @if (session().randomTargets) {
+    <div class="row small hint">
+      <strong>Zufällige Ziele</strong>
+      @for (t of targets(); track t.zone) {
+        <span>{{ zoneNames[t.zone] }} {{ t.known ? t.success + '/' + t.known : '–' }}</span>
+      }
+    </div>
+  }
+  <p class="small hint">
+    @if (session().randomTargets) {
+      Prüfe Ziel und Schussrichtung pro Versuch.
+    } @else {
+      Ziel „{{ zoneNames[session().target] }}“ aus deiner Sicht.
+    }
+    Die Quote zählt die geschätzte Schussrichtung. Tore werden separat erfasst.
+  </p>
+} @else if (routes().length || misses().length) {
+  <div class="small hint">
+    @if (routes().length) {
+      <div class="row">
+        <strong>Angenommen</strong>
+        @for (route of routes(); track route.line) {
+          <span>{{ lineNames[route.line] }} {{ route.success }}/{{ route.known }}</span>
+        }
+      </div>
+    }
+    <div class="row">
+      @for (item of misses(); track item.key) {
+        <span>{{ item.total }} × {{ results[item.key] }}</span>
+      }
+    </div>
+  </div>
+}
+<div class="advice">
+  <app-icon name="target" [size]="20" />
+  <div>
+    <strong>Nächster Schritt</strong>
+    <p>{{ feedback() }}</p>
+    <div class="row">
+      @if (firstOpen(); as attempt) {
+        <button type="button" class="link" (click)="inspect(attempt.time)">
+          Offene Versuche prüfen
+        </button>
+      }
+      @if (pair(); as p) {
+        <button type="button" class="link" (click)="open(p.miss.time, p.success.time)">
+          Versuche {{ p.miss.number }} und {{ p.success.number }} vergleichen
+        </button>
+      }
+    </div>
+  </div>
+</div>
+
+@if (file(); as video) {
+  <app-training-replay
+    [file]="video"
+    [session]="session()"
+    [(selected)]="selected"
+    (add)="insert({ time: $event, manual: true, result: 'unknown' })"
+  />
+}
+<details [open]="!file()">
+  <summary>Versuch von Hand ergänzen</summary>
+  <div class="row">
+    <label class="field"
+      >Zeit in Sekunden ({{ clock(session().start) }} – {{ clock(end(), true) }})
+      <input
+        #stamp
+        type="number"
+        step="any"
+        [min]="session().start"
+        [max]="end()"
+        inputmode="decimal"
+        (keydown.enter)="insert({ time: stamp.valueAsNumber, manual: true, result: 'unknown' })"
+      />
+    </label>
+    <button
+      type="button"
+      (click)="insert({ time: stamp.valueAsNumber, manual: true, result: 'unknown' })"
+    >
+      <app-icon name="plus" [size]="16" />Ergänzen
+    </button>
+  </div>
+</details>
+@if (error()) {
+  <span role="alert" class="error">{{ error() }}</span>
+}
+
+<section class="stack" aria-label="Versuche prüfen">
+  <div class="chips wrap" role="group" aria-label="Versuche filtern">
+    @for (f of filters(); track f.key) {
+      <button
+        type="button"
+        class="chip"
+        [class.active]="filter() === f.key"
+        [attr.aria-pressed]="filter() === f.key"
+        (click)="filter.set(f.key)"
+      >
+        {{ f.label }} · {{ f.count }}
+      </button>
+    }
+  </div>
+  @if (removed(); as deleted) {
+    <div class="row spread small" role="status">
+      Versuch bei {{ clock(deleted.time, true) }} entfernt
+      <button type="button" class="link" (click)="insert(deleted)">Rückgängig</button>
+    </div>
+  }
+  <ol>
+    @for (item of visible(); track item.attempt.time) {
+      @let a = item.attempt;
+      <li [class.selected]="selected() === a.time">
+        <div class="row">
+          <strong>{{ item.number }}.</strong>
+          @if (file()) {
+            <button
+              type="button"
+              class="chip"
+              (click)="open(a.time)"
+              [attr.aria-label]="'Versuch ' + item.number + ' im Replay öffnen'"
+              [attr.aria-pressed]="selected() === a.time"
+            >
+              <app-icon name="replay" [size]="16" />{{ clock(a.time, true) }}
+            </button>
+          } @else {
+            <span>{{ clock(a.time, true) }}</span>
+          }
+          @if (a.manual) {
+            <span class="muted small">Manuell</span>
+          }
+          <button
+            type="button"
+            class="icon-btn ghost remove"
+            [attr.aria-label]="'Versuch ' + item.number + ' entfernen'"
+            (click)="remove(a)"
+          >
+            <app-icon name="trash" [size]="18" />
+          </button>
+        </div>
+        <div class="edit" [class.called]="session().randomTargets">
+          @if (shot()) {
+            @if (session().randomTargets) {
+              <label class="field small"
+                >Ziel
+                <select
+                  [attr.aria-label]="'Ziel ' + item.number"
+                  (change)="setTarget(a, $any($event.target).value)"
+                >
+                  <option value="" [selected]="!a.target">Offen</option>
+                  @for (zone of zones; track zone) {
+                    <option [value]="zone" [selected]="zone === a.target">
+                      {{ zoneNames[zone] }}
+                    </option>
+                  }
+                </select>
+              </label>
+            }
+            <label class="field small">
+              @if (session().randomTargets) {
+                Richtung
+              }
+              <select
+                [attr.aria-label]="'Schussrichtung ' + item.number"
+                (change)="aim(a, $any($event.target).value)"
+              >
+                <option value="" [selected]="a.zone === undefined">Offen</option>
+                @for (zone of zones; track zone) {
+                  <option [value]="zone" [selected]="zone === a.zone">{{ zoneNames[zone] }}</option>
+                }
+                <option value="wide" [selected]="a.zone === null">Am Tor vorbei</option>
+              </select>
+            </label>
+            <label class="switch"
+              >Tor<input
+                type="checkbox"
+                [checked]="a.goal ?? false"
+                [attr.aria-label]="'Tor bei Versuch ' + item.number"
+                (change)="update(a, { goal: $any($event.target).checked })"
+            /></label>
+            @if (session().randomTargets) {
+              <span class="small">{{ results[a.result] }}</span>
+            }
+          } @else {
+            <select
+              [attr.aria-label]="'Ergebnis ' + item.number"
+              (change)="update(a, { result: $any($event.target).value })"
+            >
+              @for (result of options; track result) {
+                <option [value]="result" [selected]="result === a.result">
+                  {{ results[result] }}
+                </option>
+              }
+            </select>
+            <select
+              [attr.aria-label]="'Passweg ' + item.number"
+              (change)="update(a, { line: $any($event.target).value || undefined })"
+            >
+              <option value="" [selected]="!a.line">Weg offen</option>
+              @for (line of lines; track line) {
+                <option [value]="line" [selected]="a.line === line">{{ lineNames[line] }}</option>
+              }
+            </select>
+          }
+        </div>
+      </li>
+    } @empty {
+      <li class="hint">
+        {{ stats.total ? 'Keine Versuche in diesem Filter.' : 'Noch keine Versuche erfasst.' }}
+      </li>
+    }
+  </ol>
+</section>
+<label class="field"
+  >Trainingsnotiz
+  <textarea
+    rows="2"
+    maxlength="2000"
+    [value]="session().comment"
+    placeholder="Was möchtest du beim nächsten Mal ausprobieren?"
+    (input)="comment($any($event.target).value)"
+  ></textarea>
+</label>
