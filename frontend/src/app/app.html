@@ -1,0 +1,65 @@
+<div class="app">
+  <a class="skip-link" href="#workspace" (click)="$event.preventDefault(); workspace.focus()">
+    Zum Inhalt
+  </a>
+  <header class="app-header">
+    <div class="header-content">
+      <a routerLink="/" class="brand">
+        <img src="icon.svg" width="36" height="36" alt="" />
+        <span>Kicker Tracker<span class="cursor" aria-hidden="true">_</span></span>
+      </a>
+      <nav class="top-nav" aria-label="Hauptnavigation">
+        @for (item of nav; track item.path) {
+          <a
+            [routerLink]="item.path"
+            routerLinkActive="active"
+            ariaCurrentWhenActive="page"
+            [routerLinkActiveOptions]="{ exact: item.exact }"
+          >
+            <app-icon [name]="item.icon" [size]="18" />
+            {{ item.label }}
+          </a>
+        }
+      </nav>
+      <a routerLink="/account" class="sync-badge" [attr.data-state]="sync.state()">
+        {{ syncLabel() }}
+      </a>
+      <button
+        type="button"
+        class="icon-btn ghost theme-toggle"
+        [attr.aria-label]="theme.theme() === 'dark' ? 'Helles Design' : 'Dunkles Design'"
+        [title]="theme.theme() === 'dark' ? 'Helles Design' : 'Dunkles Design'"
+        (click)="theme.toggle()"
+      >
+        <app-icon [name]="theme.theme() === 'dark' ? 'sun' : 'moon'" [size]="21" />
+      </button>
+    </div>
+  </header>
+
+  <div #workspace id="workspace" tabindex="-1">
+    <router-outlet />
+  </div>
+
+  @if (scenes.playing(); as playing) {
+    <app-scene-clip-dialog
+      [clip]="playing.clip"
+      [time]="playing.time"
+      [label]="playing.label"
+      (closed)="scenes.playing.set(null)"
+    />
+  }
+
+  <nav class="bottom-nav" aria-label="Hauptnavigation">
+    @for (item of nav; track item.path) {
+      <a
+        [routerLink]="item.path"
+        routerLinkActive="active"
+        ariaCurrentWhenActive="page"
+        [routerLinkActiveOptions]="{ exact: item.exact }"
+      >
+        <app-icon [name]="item.icon" />
+        {{ item.label }}
+      </a>
+    }
+  </nav>
+</div>

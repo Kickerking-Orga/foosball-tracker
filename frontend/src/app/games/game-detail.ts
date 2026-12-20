@@ -37,9 +37,12 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
              imports: [RouterLink, Icon, ScoutingReportView, GameVideoPanel],
              template: `
                <main class="page stack">
-                 <a routerLink="/games" class="link back-link">
-                   <app-icon name="back" [size]="18"/>
-                   Spiele</a>
+                 <header class="page-header">
+                   <h1>Spielbericht</h1>
+                   <a routerLink="/games" class="link back-link">
+                     <app-icon name="back" [size]="18"/>Spiele
+                   </a>
+                 </header>
                  @if (game(); as g) {
                    <section class="card stack">
                      <label class="field">
@@ -135,7 +138,8 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                    <section class="card stack">
                      <div class="segmented sub-nav">
                        @for (team of teams; track team) {
-                         <button type="button" [class.active]="team === view()" (click)="view.set(team)">
+                         <button type="button" [class.active]="team === view()"
+                           [attr.aria-pressed]="team === view()" (click)="view.set(team)">
                            {{ teamLabels[team] }}
                          </button>
                        }
@@ -145,6 +149,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                          <button
                            type="button"
                            [class.active]="aspect() === option.view"
+                           [attr.aria-pressed]="aspect() === option.view"
                            (click)="aspect.set(option.view)"
                          >
                            {{ option.label }}
@@ -256,6 +261,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                              type="button"
                              class="chip"
                              [class.active]="sceneFilter() === kind.kind"
+                             [attr.aria-pressed]="sceneFilter() === kind.kind"
                              (click)="sceneFilter.set(sceneFilter() === kind.kind ? null : kind.kind)"
                            >
                              {{ kind.label }} ({{ kind.count }})
@@ -293,7 +299,10 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
 
                    <button type="button" class="danger" (click)="remove(g)">Spiel löschen</button>
                  } @else {
-                   <p class="muted">Dieses Spiel gibt es nicht (mehr).</p>
+                   <p role="status" class="card">
+                     Spiel auf diesem Gerät nicht gefunden. Prüfe unter
+                     <a routerLink="/account">Konto</a>, ob deine Spiele synchronisiert sind.
+                   </p>
                  }
                </main>
              `,

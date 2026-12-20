@@ -29,14 +29,13 @@ interface Point {
              imports: [RouterLink, Icon, SavesMap],
              template: `
                <main class="page stack">
-                 <a [routerLink]="['/players', id()]" class="link back-link"
-                 >
-                   <app-icon name="back" [size]="18"/>
-                   {{ player()?.name ?? 'Spieler' }}</a
-                 >
+                 <header class="page-header">
+                   <h1>Gegner-Briefing @if (player(); as p) { · {{ p.name }} }</h1>
+                   <a [routerLink]="player() ? ['/players', id()] : ['/players']" class="link back-link">
+                     <app-icon name="back" [size]="18"/>{{ player() ? 'Spielerprofil' : 'Spieler' }}
+                   </a>
+                 </header>
                  @if (player(); as p) {
-                   <h1>Gegner-Briefing: {{ p.name }}</h1>
-
                    <section class="card stack">
                      <h2 class="note-heading note-weakness">Seine Schwächen – nutzen</h2>
                      <ul class="note-list">
@@ -123,7 +122,10 @@ interface Point {
                      }
                    </section>
                  } @else {
-                   <p class="muted">Diesen Spieler gibt es nicht (mehr).</p>
+                   <p role="status" class="card">
+                     Spieler auf diesem Gerät nicht gefunden. Prüfe unter
+                     <a routerLink="/account">Konto</a>, ob deine Spieler synchronisiert sind.
+                   </p>
                  }
                </main>
              `,

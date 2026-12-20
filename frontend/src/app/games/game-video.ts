@@ -95,7 +95,7 @@ import {TEAM_LABELS} from '../vision/table';
     }
     .times button {
       font-size: 0.8rem;
-      min-height: 32px;
+      min-height: var(--tap);
       padding: 0.3rem 0.6rem;
       font-variant-numeric: tabular-nums;
     }

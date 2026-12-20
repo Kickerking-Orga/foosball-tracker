@@ -30,11 +30,10 @@ const BEST_TOLERANCE = 5;
              selector: 'app-replay-dialog',
              imports: [Icon],
              template: `
-               <div class="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Replay">
-                 <div class="dialog replay-dialog">
+               <dialog #dialog class="replay-dialog" aria-label="Replay" (cancel)="onCancel($event)" (close)="closed.emit()">
                    <div class="row spread">
                      <h2>Replay</h2>
-                     <button type="button" class="icon-btn ghost" aria-label="Schließen" (click)="close()">
+                     <button type="button" class="icon-btn ghost" aria-label="Schließen" [disabled]="exporting()" (click)="close()">
                        <app-icon name="close"/>
                      </button>
                    </div>
@@ -62,6 +61,7 @@ const BEST_TOLERANCE = 5;
                          <button
                            type="button"
                            [class.active]="speed === this.speed()"
+                           [attr.aria-pressed]="speed === this.speed()"
                            (click)="this.speed.set(speed)"
                          >
                            {{ speed === 1 ? '1×' : speed === 0.5 ? '½×' : '¼×' }}
@@ -91,8 +91,7 @@ const BEST_TOLERANCE = 5;
                        {{ exporting() ? 'Wird aufgenommen …' : 'Als Video speichern' }}
                      </button>
                    }
-                 </div>
-               </div>
+               </dialog>
              `,
            })
 export class ReplayDialog {
@@ -129,6 +128,7 @@ export class ReplayDialog {
     return `${cm(chosenWidth)} – die größte war ${cm(bestWidth)}`;
   });
 
+  private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private readonly overlay = document.createElement('canvas');
   private frame = 0;
@@ -137,6 +137,7 @@ export class ReplayDialog {
 
   constructor() {
     afterNextRender(() => {
+      this.dialog().nativeElement.showModal();
       const loop = (now: number) => {
         this.frame = requestAnimationFrame(loop);
         this.tick(now);
@@ -151,9 +152,13 @@ export class ReplayDialog {
     this.position.set(Number((event.target as HTMLInputElement).value));
   }
 
+  protected onCancel(event: Event): void {
+    if (this.exporting()) event.preventDefault();
+  }
+
   protected close(): void {
     if (!this.exporting()) {
-      this.closed.emit();
+      this.dialog().nativeElement.close();
     }
   }
 

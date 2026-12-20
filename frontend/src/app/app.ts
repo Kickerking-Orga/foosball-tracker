@@ -19,65 +19,7 @@ const NAV: { path: string; label: string; icon: IconName; exact: boolean }[] = [
 @Component({
              selector: 'app-root',
              imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, SceneClipDialog],
-             template: `
-               <div class="app">
-                 <header class="app-header">
-                   <a routerLink="/" class="brand">
-                     <span class="brand-mark"><app-icon name="ball" [size]="20"/></span>
-                     Kicker Tracker
-                   </a>
-                   <nav class="top-nav" aria-label="Hauptnavigation">
-                     @for (item of nav; track item.path) {
-                       <a
-                         [routerLink]="item.path"
-                         routerLinkActive="active"
-                         [routerLinkActiveOptions]="{ exact: item.exact }"
-                       >
-                         <app-icon [name]="item.icon" [size]="18"/>
-                         {{ item.label }}
-                       </a>
-                     }
-                   </nav>
-                   <span class="spacer"></span>
-                   <button
-                     type="button"
-                     class="icon-btn ghost"
-                     [attr.aria-label]="theme.theme() === 'dark' ? 'Helles Design' : 'Dunkles Design'"
-                     [title]="theme.theme() === 'dark' ? 'Helles Design' : 'Dunkles Design'"
-                     (click)="theme.toggle()"
-                   >
-                     <app-icon [name]="theme.theme() === 'dark' ? 'sun' : 'moon'" [size]="20"/>
-                   </button>
-                   <a routerLink="/account" class="sync-badge" [attr.data-state]="sync.state()">
-                     {{ syncLabel() }}
-                   </a>
-                 </header>
-
-                 <router-outlet/>
-
-                 @if (scenes.playing(); as playing) {
-                   <app-scene-clip-dialog
-                     [clip]="playing.clip"
-                     [time]="playing.time"
-                     [label]="playing.label"
-                     (closed)="scenes.playing.set(null)"
-                   />
-                 }
-
-                 <nav class="bottom-nav" aria-label="Hauptnavigation">
-                   @for (item of nav; track item.path) {
-                     <a
-                       [routerLink]="item.path"
-                       routerLinkActive="active"
-                       [routerLinkActiveOptions]="{ exact: item.exact }"
-                     >
-                       <app-icon [name]="item.icon"/>
-                       {{ item.label }}
-                     </a>
-                   }
-                 </nav>
-               </div>
-             `,
+             templateUrl: './app.html',
            })
 export class App {
   protected readonly sync = inject(SyncService);

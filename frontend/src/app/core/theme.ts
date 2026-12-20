@@ -6,7 +6,7 @@ export type Theme = 'light' | 'dark';
 /** Also read by the inline script in index.html, which sets the theme before Angular starts. */
 const THEME_KEY = 'kicker.theme';
 /** Browser bar colour per theme, matching the page background. */
-const BAR_COLORS: Record<Theme, string> = {dark: '#0a0f0c', light: '#f4f7f5'};
+const BAR_COLORS: Record<Theme, string> = {dark: '#0c0f11', light: '#f2f5f4'};
 
 /** Light or dark design; follows the system setting until the user picks one. */
 @Injectable({providedIn: 'root'})

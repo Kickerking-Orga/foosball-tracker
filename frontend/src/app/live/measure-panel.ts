@@ -12,8 +12,9 @@ import {rodLabel, type Rod, type TableProfile} from '../vision/table';
              template: `
                <section class="card stack">
                  <p class="small">
-                   Kamera von oben, sauber kalibriert. „Einmessen“ tippen, dann jede Stange langsam von
-                   Anschlag zu Anschlag schieben (2–3 Mal). Grün = Stange war ganz unterwegs.
+                   Richte die Kamera von oben aus und kalibriere den Tisch. Wähle „Einmessen“ und
+                   schiebe jede Stange zwei- bis dreimal langsam von Anschlag zu Anschlag.
+                   „Fertig“ markiert vollständig gemessene Stangen.
                  </p>
                  <div class="row">
                    @if (active()) {
@@ -34,7 +35,10 @@ import {rodLabel, type Rod, type TableProfile} from '../vision/table';
                    <tbody>
                      @for (m of results(); track m.rod.index) {
                        <tr [class.complete]="m.complete">
-                         <td>{{ label(m.rod) }}</td>
+                         <td>
+                           {{ label(m.rod) }}
+                           @if (m.complete) { <strong>Fertig</strong> }
+                         </td>
                          <td>
                            {{ m.stroke === null ? '–' : cm(m.stroke) }}
                            <span class="muted small">({{ cm(2 * m.rod.travel) }})</span>
@@ -47,8 +51,11 @@ import {rodLabel, type Rod, type TableProfile} from '../vision/table';
                      }
                    </tbody>
                  </table>
-                 <p class="muted small">In Klammern: aktuelle Werte aus table-config.ts. Angaben in cm.</p>
-                 <pre class="config-snippet">{{ snippet() }}</pre>
+                 <p class="muted small">In Klammern stehen die bisherigen Werte aus table-config.ts. Alle Angaben in cm.</p>
+                 <pre class="config-snippet" tabindex="0" aria-label="Messwerte für table-config.ts">{{ snippet() }}</pre>
+                 @if (copyError()) {
+                   <p class="error" role="alert">Kopieren nicht möglich. Markiere und kopiere die Werte oben von Hand.</p>
+                 }
                  <button type="button" (click)="copy()">
                    {{ copied() ? 'Kopiert' : 'Für table-config.ts kopieren' }}
                  </button>
@@ -64,6 +71,7 @@ export class MeasurePanel {
   readonly cleared = output<void>();
 
   protected readonly copied = signal(false);
+  protected readonly copyError = signal(false);
   protected readonly label = rodLabel;
   /** Measured in mm, shown in cm like in `table-config.ts`. */
   protected readonly cm = (mm: number) => formatNumber(mm / 10, 1);
@@ -78,8 +86,14 @@ export class MeasurePanel {
   }
 
   protected async copy(): Promise<void> {
-    await navigator.clipboard?.writeText(this.snippet());
-    this.copied.set(true);
-    setTimeout(() => this.copied.set(false), 2000);
+    this.copyError.set(false);
+    try {
+      await navigator.clipboard.writeText(this.snippet());
+      this.copied.set(true);
+      setTimeout(() => this.copied.set(false), 2000);
+    } catch {
+      this.copied.set(false);
+      this.copyError.set(true);
+    }
   }
 }

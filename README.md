@@ -200,9 +200,16 @@ Die lokale Datei `frontend/examples/README.md` beschreibt die Aufnahmen und die 
 
 ## Benutzung
 
-Beim ersten Start zeigt die Live-Seite eine Kurzanleitung in vier Schritten; „Verstanden“ blendet sie aus,
-„Kurzanleitung anzeigen“ holt sie zurück. Rechts (am Handy unter dem Bild) liegen die Tabs „Analyse“ (Linien), „Spiel aufnehmen“, „Simulator“ (nur im Simulator) und „Messen“; Seltenes steckt unter
-„Einstellungen“ bzw. in der Werkzeugleiste unter „Mehr“.
+Auf der Live-Seite startest du mit „Quelle wählen“. Die Tasten **1** (Kamera), **2** (Video),
+**3** (Foto), **4** (Simulator) und **5** (Stream) funktionieren, solange keine Quelle läuft.
+„Kurzanleitung“ oder **?** öffnet die Hilfe. Hier kannst du die Kürzel für Quellen und Hilfe
+abschalten. **Esc** schließt die Anleitung. Am Handy wechselt „Quelle“ bei laufender Analyse
+zur Quellenauswahl.
+
+Der Monitor zeigt unter dem Bild Balltempo, letzten Schuss und Bildrate. **S** steht für Schuss,
+**B** für Bande und **P** für Pass. Die Nummern an den Ringen entsprechen den Vorschlägen unter dem
+Bild. Rechts (am Handy unter dem Bild) liegen „Analyse“, „Spiel aufnehmen“, „Simulator“
+(nur im Simulator) und „Messen“. Weitere Funktionen findest du unter „Einstellungen“ und „Mehr“.
 
 **Original und 3D vergleichen**
 

@@ -21,17 +21,15 @@ const AT_MOMENT = 0.05;
 @Component({
              selector: 'app-scene-clip-dialog',
              imports: [Icon],
-             host: {'(document:keydown.escape)': 'closed.emit()'},
              template: `
-               <div class="dialog-backdrop" role="dialog" aria-modal="true" [attr.aria-label]="label()">
-                 <div class="dialog replay-dialog">
+               <dialog #dialog class="replay-dialog" [attr.aria-label]="label()" (close)="closed.emit()">
                    <div class="row spread">
                      <h2>{{ label() }}</h2>
                      <button
                        type="button"
                        class="icon-btn ghost"
                        aria-label="Schließen"
-                       (click)="closed.emit()"
+                       (click)="dialog.close()"
                      >
                        <app-icon name="close"/>
                      </button>
@@ -65,15 +63,15 @@ const AT_MOMENT = 0.05;
                      </div>
                      <div class="segmented">
                        @for (s of speeds; track s) {
-                         <button type="button" [class.active]="s === speed()" (click)="speed.set(s)">
+                         <button type="button" [class.active]="s === speed()"
+                           [attr.aria-pressed]="s === speed()" (click)="speed.set(s)">
                            {{ s === 1 ? '1×' : s === 0.5 ? '½×' : '¼×' }}
                          </button>
                        }
                      </div>
                    </div>
                    <p class="muted small">{{ relative() }} · Clip auf diesem Gerät</p>
-                 </div>
-               </div>
+               </dialog>
              `,
            })
 export class SceneClipDialog {
@@ -100,6 +98,7 @@ export class SceneClipDialog {
     return `${formatNumber(Math.abs(offset), 1)} s ${offset < 0 ? 'davor' : 'danach'}`;
   });
 
+  private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private images: ImageBitmap[] = [];
   private frame = 0;
@@ -107,7 +106,10 @@ export class SceneClipDialog {
   private destroyed = false;
 
   constructor() {
-    afterNextRender(() => void this.start());
+    afterNextRender(() => {
+      this.dialog().nativeElement.showModal();
+      void this.start();
+    });
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       cancelAnimationFrame(this.frame);

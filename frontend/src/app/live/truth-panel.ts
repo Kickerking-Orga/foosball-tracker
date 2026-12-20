@@ -38,14 +38,14 @@ const RODS: RodRole[] = ['goalie', 'defense', 'midfield', 'attack'];
                  </p>
                  <div class="segmented">
                    @for (t of teams; track t) {
-                     <button type="button" [class.active]="team() === t" (click)="team.set(t)">
+                     <button type="button" [class.active]="team() === t" [attr.aria-pressed]="team() === t" (click)="team.set(t)">
                        {{ teamLabels[t] }}
                      </button>
                    }
                  </div>
                  <div class="segmented">
                    @for (r of rods; track r) {
-                     <button type="button" [class.active]="rod() === r" (click)="rod.set(r)">
+                     <button type="button" [class.active]="rod() === r" [attr.aria-pressed]="rod() === r" (click)="rod.set(r)">
                        {{ rodNames[r] }}
                      </button>
                    }

@@ -24,12 +24,12 @@ const number = (value: number | null, unit = '') =>
              imports: [RouterLink, Icon],
              template: `
                <main class="page stack">
-                 <a routerLink="/players" class="link back-link"
-                 >
-                   <app-icon name="back" [size]="18"/>
-                   Spieler</a
-                 >
-                 <h1>Spieler vergleichen</h1>
+                 <header class="page-header">
+                   <h1>Spieler vergleichen</h1>
+                   <a routerLink="/players" class="link back-link">
+                     <app-icon name="back" [size]="18"/>Spieler
+                   </a>
+                 </header>
                  <section class="card stack">
                    <div class="lineup">
                      @for (slot of slots; track slot) {
@@ -44,18 +44,18 @@ const number = (value: number | null, unit = '') =>
                      }
                    </div>
                    @if (rows(); as rows) {
-                     <table class="stat-table">
+                     <table class="stat-table player-comparison">
                        <thead>
                        <tr>
-                         <th></th>
-                         <th>{{ names()[0] }}</th>
-                         <th>{{ names()[1] }}</th>
+                         <th scope="col">Merkmal</th>
+                         <th scope="col">{{ names()[0] }}</th>
+                         <th scope="col">{{ names()[1] }}</th>
                        </tr>
                        </thead>
                        <tbody>
                          @for (row of rows; track row.label) {
                            <tr>
-                             <td>{{ row.label }}</td>
+                             <th scope="row">{{ row.label }}</th>
                              <td>{{ row.values[0] }}</td>
                              <td>{{ row.values[1] }}</td>
                            </tr>
@@ -63,11 +63,18 @@ const number = (value: number | null, unit = '') =>
                        </tbody>
                      </table>
                      <p class="muted small">
-                       Torquote, Tempo und Wartezeiten von der 3er; Lücken und Gegentore aus den Spielen, in
-                       denen er hinten spielte.
+                       Torquote, Tempo und Wartezeit beim Schuss beziehen sich auf die 3er.
+                       Lücken und Gegentore stammen aus Spielen in der Abwehr.
                      </p>
                    } @else {
-                     <p class="muted small">Zwei Spieler wählen.</p>
+                     <p class="muted small" role="status">
+                       @if (store.players().length < 2) {
+                         Ein Vergleich braucht zwei Spieler.
+                         <a routerLink="/players">Weitere Spieler anlegen</a>
+                       } @else {
+                         Wähle zwei verschiedene Spieler aus, um ihre Statistik zu vergleichen.
+                       }
+                     </p>
                    }
                  </section>
                </main>
@@ -91,7 +98,7 @@ export class PlayersCompare {
 
   protected readonly rows = computed<Row[] | null>(() => {
     const [a, b] = this.selected();
-    if (!a || !b) {
+    if (!a || !b || a === b || !this.store.player(a) || !this.store.player(b)) {
       return null;
     }
     this.store.games();

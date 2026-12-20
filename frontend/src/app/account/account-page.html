@@ -1,81 +1,165 @@
-<main class="page narrow">
-  <h1>Konto & Daten</h1>
+<main class="page account">
+  <header class="page-header">
+    <h1>Konto & Daten</h1>
+  </header>
 
-  <section class="card">
-    <h2>Synchronisation</h2>
-    <p>{{ stateLabel() }}</p>
-    @if (sync.error()) {
-      <p class="error">{{ sync.error() }}</p>
-    }
-
-    @if (auth.user(); as user) {
-      <p class="muted">
-        Angemeldet als {{ user.displayName }} ({{ user.email }}).
+  <div class="account-grid">
+    <section class="card stack">
+      @if (auth.user(); as user) {
+        <h2>Angemeldet als {{ user.displayName }}</h2>
+        <p class="muted">{{ user.email }}</p>
+        <div class="row">
+          <button type="button" [disabled]="busy()" (click)="logout()">Abmelden</button>
+          <button type="button" class="ghost" [disabled]="busy()" (click)="logoutEverywhere()">
+            Auf allen Geräten abmelden
+          </button>
+        </div>
+        <h2>Synchronisation</h2>
+        <p class="sync-state" [attr.data-state]="sync.state()" role="status">{{ stateLabel() }}</p>
+        @if (sync.error()) {
+          <p class="error" role="alert">{{ sync.error() }}</p>
+        }
         @if (pendingCount() > 0) {
-          {{ pendingCount() }} Änderung(en) warten auf Übertragung.
+          <p class="muted small">
+            {{ pendingCount() }}
+            {{ pendingCount() === 1 ? 'Änderung wartet' : 'Änderungen warten' }} auf Übertragung.
+          </p>
         }
         @if (lastSynced()) {
-          Letzter Abgleich: {{ lastSynced() }}.
+          <p class="muted small">Letzter Abgleich um {{ lastSynced() }} Uhr</p>
         }
-      </p>
-      <div class="row">
         <button
           type="button"
           class="primary"
-          [disabled]="sync.state() === 'syncing'"
+          [disabled]="sync.state() === 'syncing' || busy()"
           (click)="syncNow()"
         >
           Jetzt synchronisieren
         </button>
-        <button type="button" (click)="logout()">Abmelden</button>
-        <button type="button" class="ghost" [disabled]="busy()" (click)="logoutEverywhere()">
-          Auf allen Geräten abmelden
+      } @else {
+        @let registering = mode() === 'register';
+        <h2>{{ registering ? 'Konto erstellen' : 'Anmeldung' }}</h2>
+        <p class="muted small">
+          Du kannst die App ohne Konto nutzen. Mit Konto synchronisierst du Spieler, Spiele und
+          Analysen auf allen Geräten, auch die bisher lokal gespeicherten.
+        </p>
+        <form #loginForm class="form" [formGroup]="form" (ngSubmit)="submit(loginForm)">
+          @let emailError = form.controls.email.touched && form.controls.email.invalid;
+          <div class="field">
+            <label for="account-email">E-Mail</label>
+            <input
+              id="account-email"
+              #emailField
+              type="email"
+              autocomplete="email"
+              formControlName="email"
+              required
+              [attr.aria-invalid]="emailError"
+              [attr.aria-describedby]="emailError ? 'email-error' : null"
+            />
+            @if (emailError) {
+              <span class="error" id="email-error">Gib eine gültige E-Mail-Adresse ein.</span>
+            }
+          </div>
+          @if (registering) {
+            @let nameError = form.controls.displayName.touched && form.controls.displayName.invalid;
+            <div class="field">
+              <label for="account-name">Anzeigename</label>
+              <input
+                id="account-name"
+                maxlength="60"
+                autocomplete="nickname"
+                formControlName="displayName"
+                aria-required="true"
+                [attr.aria-invalid]="nameError"
+                [attr.aria-describedby]="nameError ? 'name-error' : null"
+              />
+              @if (nameError) {
+                <span class="error" id="name-error">Gib einen Namen oder ein Kürzel ein.</span>
+              }
+            </div>
+          }
+          @let passwordError = form.controls.password.touched && form.controls.password.invalid;
+          <div class="field">
+            <label for="account-password">Passwort</label>
+            <input
+              id="account-password"
+              type="password"
+              formControlName="password"
+              required
+              [minlength]="registering ? 8 : 1"
+              [attr.autocomplete]="registering ? 'new-password' : 'current-password'"
+              [attr.aria-invalid]="passwordError"
+              [attr.aria-describedby]="registering || passwordError ? 'password-hint' : null"
+            />
+            @if (registering || passwordError) {
+              <span id="password-hint" [class]="passwordError ? 'error' : 'muted'">
+                {{ registering ? 'Verwende mindestens 8 Zeichen.' : 'Gib dein Passwort ein.' }}
+              </span>
+            }
+          </div>
+          @if (error()) {
+            <p class="error" role="alert">{{ error() }}</p>
+          }
+          <button type="submit" class="primary" [disabled]="busy()">
+            {{ busy() ? 'Bitte warten …' : registering ? 'Registrieren' : 'Anmelden' }}
+          </button>
+        </form>
+        <button
+          type="button"
+          class="link"
+          [disabled]="busy()"
+          (click)="toggleMode(); emailField.focus()"
+        >
+          {{ registering ? 'Schon registriert? Anmelden' : 'Noch kein Konto? Registrieren' }}
         </button>
-      </div>
-    } @else {
-      <p class="muted">
-        Die App funktioniert komplett ohne Konto. Mit Konto werden Spieler, Spiele und Analysen mit
-        dem Server abgeglichen und sind auf allen Geräten verfügbar – auch die bisher lokal
-        erfassten.
-      </p>
-      <form class="form" [formGroup]="form" (ngSubmit)="submit()">
-        <label>
-          E-Mail
-          <input type="email" autocomplete="email" formControlName="email"/>
-        </label>
-        @if (mode() === 'register') {
-          <label>
-            Anzeigename
-            <input maxlength="60" formControlName="displayName"/>
-          </label>
-        }
-        <label>
-          Passwort
-          <input
-            type="password"
-            formControlName="password"
-            [attr.autocomplete]="mode() === 'login' ? 'current-password' : 'new-password'"
-          />
-        </label>
-        @if (error()) {
-          <p class="error">{{ error() }}</p>
-        }
-        <button type="submit" class="primary" [disabled]="busy()">
-          {{ mode() === 'login' ? 'Anmelden' : 'Registrieren' }}
-        </button>
-      </form>
-      <button type="button" class="link" (click)="toggleMode()">
-        {{ mode() === 'login' ? 'Noch kein Konto? Registrieren' : 'Schon registriert? Anmelden' }}
-      </button>
-    }
-  </section>
+      }
+    </section>
+
+    <section class="card stack">
+      @if (!auth.user()) {
+        <h2>Synchronisation</h2>
+        <p class="sync-state" [attr.data-state]="sync.state()" role="status">{{ stateLabel() }}</p>
+      }
+      <h2>Lokale Daten</h2>
+      <dl class="device-data">
+        <dt>Spieler</dt>
+        <dd>{{ scouting.players().length }}</dd>
+        <dt>Spiele</dt>
+        <dd>{{ scouting.games().length }}</dd>
+        <dt>Szenen-Clips</dt>
+        <dd>{{ clipCount() }}</dd>
+      </dl>
+      @if (clipCount() > 0) {
+        <p class="muted small">
+          Die Clips belegen {{ clipMegabytes() }} MB und bleiben auf diesem Gerät.
+        </p>
+      }
+      <details>
+        <summary>Lokale Daten löschen</summary>
+        <div class="stack details-body">
+          <span class="muted small">
+            Noch nicht synchronisierte Änderungen gehen beim Löschen verloren.
+          </span>
+          @if (clipCount() > 0) {
+            <button type="button" class="danger" [disabled]="busy()" (click)="deleteClips()">
+              Szenen-Clips löschen
+            </button>
+          }
+          <button type="button" class="danger" [disabled]="busy()" (click)="clearLocalData()">
+            Alle lokalen Daten löschen
+          </button>
+        </div>
+      </details>
+    </section>
+  </div>
 
   @if (auth.user(); as me) {
     <section class="card stack">
       <h2>Team</h2>
       <p class="muted small">
-        Ein Team teilt Spieler, Spiele und Notizen: jedes Mitglied sieht und bearbeitet sie. Was
-        nicht im Team ist, sieht nur dieses Konto.
+        Alle Teammitglieder können geteilte Spieler, Spiele und Notizen sehen und bearbeiten. Alles
+        andere bleibt privat.
       </p>
       @for (team of teams.teams(); track team.id) {
         <div class="card stack team-card">
@@ -85,14 +169,14 @@
           </div>
           @if (team.joinCode) {
             <p class="small">
-              Beitrittscode: <code class="join-code">{{ team.joinCode }}</code>
+              Beitrittscode <code class="join-code">{{ team.joinCode }}</code>
               <button
                 type="button"
                 class="link small"
                 [disabled]="busy()"
                 (click)="newCode(team.id)"
               >
-                neuer Code
+                Neuer Code
               </button>
             </p>
           }
@@ -147,28 +231,28 @@
           </button>
         }
       }
-      <div class="row">
-        <input
-          type="text"
-          maxlength="60"
-          placeholder="Name des neuen Teams"
-          aria-label="Name des neuen Teams"
-          [value]="teamName()"
-          (input)="teamName.set(value($event))"
-        />
+      <div class="collection-filter">
+        <label class="field"
+          >Name des neuen Teams
+          <input
+            type="text"
+            maxlength="60"
+            [value]="teamName()"
+            (input)="teamName.set(value($event))"
+        /></label>
         <button type="button" [disabled]="busy() || !teamName().trim()" (click)="createTeam()">
           Team gründen
         </button>
       </div>
-      <div class="row">
-        <input
-          type="text"
-          maxlength="16"
-          placeholder="Beitrittscode"
-          aria-label="Beitrittscode"
-          [value]="joinCode()"
-          (input)="joinCode.set(value($event))"
-        />
+      <div class="collection-filter">
+        <label class="field"
+          >Beitrittscode
+          <input
+            type="text"
+            maxlength="16"
+            [value]="joinCode()"
+            (input)="joinCode.set(value($event))"
+        /></label>
         <button type="button" [disabled]="busy() || !joinCode().trim()" (click)="joinTeam()">
           Beitreten
         </button>
@@ -176,32 +260,10 @@
     </section>
   }
 
-  <section class="card">
-    <h2>Lokale Daten</h2>
-    <p class="muted">
-      {{ scouting.players().length }} Spieler und {{ scouting.games().length }} Spiel(e) auf diesem
-      Gerät.
-      @if (clipCount() > 0) {
-        Dazu {{ clipCount() }} Szenen-Clip(s) mit {{ clipMegabytes() }} MB – sie bleiben auf diesem
-          Gerät und werden nicht synchronisiert.
-      }
-    </p>
-    <div class="row">
-      @if (clipCount() > 0) {
-        <button type="button" [disabled]="busy()" (click)="deleteClips()">
-          Szenen-Clips löschen
-        </button>
-      }
-      <button type="button" class="danger" [disabled]="busy()" (click)="clearLocalData()">
-        Alle lokalen Daten löschen
-      </button>
-    </div>
-  </section>
-
   @if (message()) {
-    <p class="hint">{{ message() }}</p>
+    <p class="hint" role="status">{{ message() }}</p>
   }
   @if (error() && auth.user()) {
-    <p class="error">{{ error() }}</p>
+    <p class="error" role="alert">{{ error() }}</p>
   }
 </main>

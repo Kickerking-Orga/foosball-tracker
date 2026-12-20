@@ -1,0 +1,123 @@
+@let s = settings();
+<section class="line-controls">
+  <label class="switch master-switch">
+    <input
+      type="checkbox"
+      [checked]="s.lines"
+      (change)="changed.emit({ lines: checked($event) })"
+    />
+    <strong>Linien anzeigen</strong>
+  </label>
+  @for (line of lines; track line.key) {
+    <label class="switch" [class.muted]="line.key !== 'trail' && !s.lines">
+      <input
+        type="checkbox"
+        [checked]="s[line.key]"
+        [disabled]="line.key !== 'trail' && !s.lines"
+        (change)="showLine(line.key, checked($event))"
+      />
+      <span class="line-label">
+        <app-icon [name]="line.icon" [attr.data-line]="line.key" [size]="19" />
+        {{ line.label }}
+      </span>
+    </label>
+  }
+  <label for="best-count" class="position-count" [class.muted]="!s.bestPositions || !s.lines">
+    Beste Positionen je Spielzug
+    <span aria-hidden="true">{{ s.bestPositionCount }}</span>
+    <input
+      id="best-count"
+      type="range"
+      min="1"
+      max="5"
+      step="1"
+      [value]="s.bestPositionCount"
+      [disabled]="!s.bestPositions || !s.lines"
+      (input)="changed.emit({ bestPositionCount: numberValue($event) })"
+    />
+  </label>
+</section>
+<details class="analysis-info">
+  <summary>
+    <app-icon name="help" [size]="18" /> Was zeigen die Linien?
+    <app-icon name="down" [size]="16" />
+  </summary>
+  <div class="explanation">
+    <p>
+      Die Bahnen beginnen am Ball und werden zur freien Lücke hin breiter. Figuren beider Teams
+      können sie blockieren.
+    </p>
+    <p>
+      <strong>Schüsse</strong> laufen gerade zum Tor. <strong>Bandenschüsse</strong> knicken an der
+      Bande ab und sind vom Torwart und der 2er-Stange möglich.
+    </p>
+    <p>
+      <strong>Pässe</strong> haben eine gepunktete Mittellinie und führen zu eigenen Figuren. Von
+      der 2er-Stange siehst du nur Pässe zur 3er-Stange.
+    </p>
+    <p>
+      Auf dem Bild und in der Liste steht S für Schuss, B für Bande und P für Pass. Die Zahl gibt
+      die Reihenfolge der Vorschläge an.
+    </p>
+    <p>
+      Die weiße Linie zeigt, wie weit du den Ball verschieben kannst. Ringe markieren die besten
+      Startpunkte. Gestrichelte Bahnen zeigen die Wege von dort.
+    </p>
+    <p>
+      Die <strong>Ballspur</strong> zeigt den letzten Weg des Balls. Sie bleibt unabhängig von den
+      Linien sichtbar, solange sie eingeschaltet ist.
+    </p>
+  </div>
+</details>
+<details class="analysis-info settings">
+  <summary>
+    <app-icon name="sliders" [size]="18" /> Einstellungen
+    <app-icon name="down" [size]="16" />
+  </summary>
+  <div class="details-body stack">
+    @if (video()) {
+      <div class="field">
+        Zeitlupe der Aufnahme
+        <div class="segmented">
+          @for (factor of [1, 4, 8]; track factor) {
+            <button
+              type="button"
+              [attr.aria-pressed]="slowMotion() === factor"
+              [class.active]="slowMotion() === factor"
+              (click)="slowMotion.set(factor)"
+            >
+              {{ factor === 1 ? 'keine' : factor + '×' }}
+            </button>
+          }
+        </div>
+        <span class="muted small">
+          Für bereits verlangsamte Aufnahmen. Dieser Faktor korrigiert Messzeiten und
+          Ballgeschwindigkeit. Das Abspieltempo wählst du am Video.
+        </span>
+      </div>
+    }
+    <div class="field">
+      Analyse-Auflösung
+      <div class="segmented">
+        @for (width of [320, 480, 640]; track width) {
+          <button
+            type="button"
+            [attr.aria-pressed]="s.processingWidth === width"
+            [class.active]="s.processingWidth === width"
+            (click)="changed.emit({ processingWidth: width })"
+          >
+            {{ width }} px
+          </button>
+        }
+      </div>
+    </div>
+    <label class="switch">
+      <input
+        type="checkbox"
+        [checked]="s.gapSignal"
+        (change)="changed.emit({ gapSignal: checked($event) })"
+      />
+      <span class="line-label">Ton, wenn die gerade Lücke offen ist</span>
+    </label>
+  </div>
+</details>

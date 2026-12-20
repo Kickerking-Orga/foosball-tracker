@@ -5,7 +5,7 @@ const VIDEO_CALIBRATIONS_KEY = 'foosball.videoCalibrations';
 /** Calibrations of this many videos are kept, the least recently used are dropped. */
 const MAX_VIDEO_CALIBRATIONS = 50;
 const SETTINGS_KEY = 'foosball.liveSettings';
-const INTRO_KEY = 'foosball.introDone';
+const SHORTCUTS_KEY = 'foosball.shortcuts';
 
 /** Which lines are drawn, and the analysis resolution. */
 export interface LiveSettings {
@@ -94,13 +94,12 @@ export function saveSettings(settings: LiveSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-/** The short introduction on the live page is shown until it was dismissed once. */
-export function introDone(): boolean {
-  return read<boolean>(INTRO_KEY) === true;
+export function loadShortcuts(): boolean {
+  return read<boolean>(SHORTCUTS_KEY) !== false;
 }
 
-export function saveIntroDone(done: boolean): void {
-  localStorage.setItem(INTRO_KEY, JSON.stringify(done));
+export function saveShortcuts(enabled: boolean): void {
+  localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(enabled));
 }
 
 function read<T>(key: string): T | null {

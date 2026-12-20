@@ -2,7 +2,19 @@ import {Component, computed, input} from '@angular/core';
 
 /** Simple line icons on a 24 x 24 grid, drawn with the current text colour. */
 const ICONS = {
-  live: 'M3 7h18v10H3z M12 7v10 M3 10h2v4H3 M19 10h2v4h-2',
+  live: 'M2 12h5l3-8 4 16 3-8h5',
+  stream: 'M8 8a6 6 0 0 0 0 8 M16 8a6 6 0 0 1 0 8 M5 5a10 10 0 0 0 0 14 M19 5a10 10 0 0 1 0 14 M12 10a2 2 0 1 0 .01 0',
+  terminal: 'M4 5l7 7-7 7m9-1h7',
+  monitor: 'M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M7 12h10M12 7v10',
+  book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  help: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9.3 9a2.8 2.8 0 1 1 4.2 2.4Q12 12 12 13.5M12 16.5h.01',
+  sliders: 'M3 7h5m5 0h8M3 17h8m5 0h5M8 5h5v4H8zM11 15h5v4h-5z',
+  arrow: 'M4 19 20 5H10m10 0v10',
+  bank: 'M2 19 10 5l11 12m-7 0h7v-7M6 3h8',
+  pass: 'M3 12h2m4 0h2m4 0h6m-5-5 5 5-5 5',
+  trail: 'M18 8a4 4 0 1 0 .01 0M2 7h8M5 12h5M1 17h9',
+  down: 'M5 9l7 7 7-7',
+  warning: 'M12 3 2 20h20L12 3zM12 9v4m0 3h.01',
   diary: 'M5 4h11l3 3v13H5z M8 9h8 M8 13h8 M8 17h5',
   progress: 'M4 20V10 M10 20V4 M16 20v-7 M22 20H2',
   games: 'M3 6h18v12H3z M12 6v12 M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4 M3 10h2v4H3 M19 10h2v4h-2',

@@ -1,0 +1,164 @@
+/* Lists, status and controls on the games, players and account pages. */
+.collection .page-header,
+.account .page-header {
+  flex-wrap: wrap;
+}
+
+.entry-count {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+
+.collection .collection-empty {
+  padding: clamp(2rem, 7vw, 4.5rem) 1rem;
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.collection-empty .icon {
+  color: var(--accent-strong);
+}
+
+.collection-empty h2,
+.collection-empty p,
+.account .card > :is(h2, p) {
+  margin: 0;
+}
+
+.collection-empty p {
+  max-width: 56ch;
+  color: var(--text-secondary);
+}
+
+.collection-filter {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.collection-filter label {
+  flex: 1 1 14rem;
+}
+
+.collection .player-card {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.collection .player-card:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+}
+
+.collection .score-chip {
+  font-size: 1.15rem;
+  color: var(--accent-strong);
+}
+
+.collection .saved-list li,
+.account .saved-list li {
+  flex-wrap: wrap;
+}
+
+.collection .saved-list select {
+  flex: 1 1 12rem;
+  max-width: 18rem;
+}
+
+.collection .saved-list,
+.account,
+.page .back-link {
+  overflow-wrap: anywhere;
+}
+
+.account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  column-gap: 1rem;
+  align-items: start;
+}
+
+.account .sync-state {
+  color: var(--accent-strong);
+  font-size: 0.9rem;
+}
+
+.account .sync-state[data-state='offline'] {
+  color: var(--warning);
+}
+
+.account .sync-state[data-state='error'] {
+  color: var(--danger);
+}
+
+.account .device-data {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-size: 0.9rem;
+}
+
+.device-data > * {
+  padding: 0.6rem 0;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.device-data dt {
+  color: var(--text-secondary);
+}
+
+.device-data dd {
+  font-weight: 600;
+  text-align: right;
+}
+
+.account summary {
+  cursor: pointer;
+  min-height: var(--tap);
+  align-content: center;
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
+.account input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.page.stack .page-header {
+  flex-wrap: wrap;
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.page .back-link {
+  min-height: var(--tap);
+}
+
+.page .player-comparison {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+
+.player-comparison.stat-table td:not(:first-child) {
+  white-space: normal;
+}
+
+@media (max-width: 420px) {
+  .collection .page-header > :is(.button, .row) {
+    width: 100%;
+  }
+
+  .collection .page-header .row > * {
+    flex-grow: 1;
+  }
+
+  app-players-compare .lineup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

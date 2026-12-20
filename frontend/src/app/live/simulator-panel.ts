@@ -11,7 +11,7 @@ import {CAMERA_PRESETS, type CameraView, type TableSimulator} from './table-simu
              template: `
                @let sim = simulator();
                <section class="card stack">
-                 <div class="chips">
+                 <div class="chips wrap" role="group" aria-label="Kameraperspektive">
                    @for (preset of cameraPresets; track preset.label; let i = $index) {
                      <button type="button" class="chip" (click)="applyPreset(i)">
                        {{ preset.label }}
