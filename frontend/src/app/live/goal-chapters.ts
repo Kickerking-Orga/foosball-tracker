@@ -19,6 +19,9 @@ export interface Pose {
   outsideView?: boolean;
   speed?: number;
   holding?: FrameResult['holding'];
+  /** Original observation only. The replay's interpolated positions never add actions. */
+  controlRod?: number;
+  action?: Pick<FrameResult, 'event' | 'goal'>;
   /** First figure along each rod, visibility bits, foot direction. */
   rods: [number, number, number][];
 }
@@ -35,6 +38,9 @@ export interface GoalChapter {
 }
 
 export interface ScanRequest {
+  /** Training already has its footage and needs only the detected attempts. */
+  statsOnly?: boolean;
+  training?: boolean;
   /** Optional media time for a bounded, independent seek preview. */
   previewAt?: number;
   /** Local files or a same-origin URL from the development gallery. */
@@ -84,6 +90,8 @@ export function framePose(result: FrameResult, time: number): Pose {
     outsideView: result.outsideView,
     interrupted: !!(result.outsideView || result.goal || result.event || result.departure),
     speed: result.speed,
+    controlRod: result.lanes?.rod.index,
+    action: result.event || result.goal ? {event: result.event, goal: result.goal} : undefined,
     pin,
     holding: result.holding,
     rods: result.rods.map((r) => [

@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 import type {GameData} from '../core/models';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
 import {Scouting, type ShotRecord} from '../vision/scouting';
-import {editGameData, reviewItems} from './game-review';
+import {editGameData, reviewItems, reviewLink} from './game-review';
 
 const empty = (team: 'home' | 'away') => new Scouting(table, team).snapshot();
 
@@ -30,6 +30,17 @@ function data(): GameData {
 }
 
 describe('game review', () => {
+  it('keeps confirmations reversible and drops them when a linked event is removed', () => {
+    const link = {team: 'home', from: 4, to: 5} as const;
+    const save = (g: GameData) => reviewLink(g, {...link, confirmed: true});
+    const game = save(save(data()));
+    expect(game.reviewedLinks).toEqual([link]);
+    expect(reviewLink(game, {...link, confirmed: false}).reviewedLinks).toEqual([]);
+    const action = {kind: 'shot', team: 'home', time: 5} as const;
+    expect(editGameData(game, action, {action: 'goal', scored: true}).reviewedLinks).toEqual([link]);
+    expect(editGameData(game, action, {action: 'remove'}).reviewedLinks).toEqual([]);
+  });
+
   it('preserves the next goal when a nearby miss is removed',()=>{
     const g=data();
     g.teams.home.shots=[shot(1),shot(2,true)];

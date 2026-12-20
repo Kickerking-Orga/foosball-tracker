@@ -34,10 +34,10 @@ const AT_MOMENT = 0.05;
                        <app-icon name="close"/>
                      </button>
                    </div>
-                   <canvas #canvas class="replay-canvas"></canvas>
+                   <canvas #canvas class="replay-canvas" role="img" [attr.aria-label]="label()"></canvas>
                    <input
                      type="range"
-                     aria-label="Position"
+                     aria-label="Position" [attr.aria-valuetext]="relative()"
                      min="0"
                      [max]="duration()"
                      step="0.01"
@@ -61,7 +61,7 @@ const AT_MOMENT = 0.05;
                          <app-icon name="frame-forward" [size]="18"/>
                        </button>
                      </div>
-                     <div class="segmented">
+                     <div class="segmented" role="group" aria-label="Wiedergabetempo">
                        @for (s of speeds; track s) {
                          <button type="button" [class.active]="s === speed()"
                            [attr.aria-pressed]="s === speed()" (click)="speed.set(s)">
@@ -70,7 +70,10 @@ const AT_MOMENT = 0.05;
                        }
                      </div>
                    </div>
-                   <p class="muted small">{{ relative() }} · Clip auf diesem Gerät</p>
+                   <div class="row spread small">
+                     <span><strong>{{ playing() ? 'Wiedergabe' : 'Standbild' }}</strong> · {{ relative() }}</span>
+                     <span class="muted">Clip auf diesem Gerät</span>
+                   </div>
                </dialog>
              `,
            })
@@ -78,6 +81,7 @@ export class SceneClipDialog {
   readonly clip = input.required<SceneClip>();
   /** Stream time of the scene (s). */
   readonly time = input.required<number>();
+  readonly exact = input(false);
   readonly label = input.required<string>();
   readonly closed = output<void>();
 
@@ -146,6 +150,10 @@ export class SceneClipDialog {
       return;
     }
     this.images = images;
+    if (this.exact()) {
+      this.playing.set(false);
+      this.position.set(Math.max(0, Math.min(this.duration(), this.time() - this.clip().times[0]!)));
+    }
     const canvas = this.canvas().nativeElement;
     canvas.width = this.clip().width;
     canvas.height = this.clip().height;

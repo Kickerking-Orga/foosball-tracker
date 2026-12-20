@@ -9,7 +9,7 @@ import type {LiveSettings} from './live-storage';
 import {poseAt, type GoalChapter, type Pose} from './goal-chapters';
 import {LiveMotion} from './live-motion';
 
-function restoreRods(pose: Pose, profile: TableProfile): FrameResult['rods'] {
+export function restoreRods(pose: Pose, profile: TableProfile): FrameResult['rods'] {
   return profile.rods.map((rod, i) => {
     const [first, seen, tilt] = pose.rods[i]!;
     return {

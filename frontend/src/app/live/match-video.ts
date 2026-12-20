@@ -1,3 +1,4 @@
+import {SourceRecorder} from './source-recorder';
 import {signal} from '@angular/core';
 import type {GameData, GameFormat, GameLineup, GameVideo, StoredGame} from '../core/models';
 import type {ScoutingStore} from '../core/scouting-store';
@@ -61,15 +62,11 @@ export class MatchVideo {
   readonly saving = signal(false);
   readonly saved = signal<string | null>(null);
   readonly lastSaved = signal<string | null>(null);
-  readonly error = signal('');
+  private readonly capture = new SourceRecorder();
+  readonly error = this.capture.error;
   readonly retry = signal(false);
   private pending: Recording | null = null;
   private pendingSession = 0;
-  private recorder: MediaRecorder | null = null;
-  private started = 0;
-  private finished: Promise<File> | null = null;
-  private stopTracks: () => void = () => {};
-  private paint: (() => void) | null = null;
   private session = 0;
 
   constructor(
@@ -87,82 +84,26 @@ export class MatchVideo {
     if (this.recording() || this.saving() || this.pending) return;
     this.error.set('');
     this.saved.set(null);
-    try {
-      let stream: MediaStream;
-      if (video.srcObject instanceof MediaStream) {
-        stream = new MediaStream(video.srcObject.getVideoTracks().map((t) => t.clone()));
-      } else {
-        const canvas = document.createElement('canvas');
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        const context = canvas.getContext('2d')!;
-        this.paint = () => context.drawImage(video, 0, 0);
-        this.paint();
-        stream = canvas.captureStream(60);
-      }
-      this.stopTracks = () => {
-        this.paint = null;
-        stream.getTracks().forEach((t) => t.stop());
-      };
-      const mimeType = ['video/webm;codecs=vp8', 'video/mp4', 'video/webm'].find((t) =>
-        MediaRecorder.isTypeSupported(t),
-      );
-      if (!mimeType || !stream.getVideoTracks().length) throw new Error();
-      const recorder = new MediaRecorder(stream, {mimeType, videoBitsPerSecond: 6_000_000});
-      this.recorder = recorder;
-      const parts: Blob[] = [];
-      const name =
-        'Kicker-' +
-        new Date().toISOString().replaceAll(':', '-') +
-        (mimeType.startsWith('video/mp4') ? '.mp4' : '.webm');
-      this.finished = new Promise((resolve) => {
-        recorder.ondataavailable = (event) => {
-          if (event.data.size) parts.push(event.data);
-        };
-        recorder.onstop = () => {
-          resolve(new File(parts, name, {type: mimeType.split(';')[0]!}));
-          if (this.recorder === recorder && this.recording()) onEnd();
-        };
-        recorder.onerror = () => {
-          this.error.set('Aufnahme wurde unterbrochen. Die Datei kann unvollständig sein.');
-        };
-      });
-      this.lastSaved.set(null);
-      this.started = performance.now() / 1000;
-      recorder.start(1000);
-      index.startLive(this.profile, this.started);
-      this.recording.set(true);
-    } catch {
-      this.stopTracks();
-      this.paint = null;
-      this.recorder = null;
-      this.error.set('Videoaufnahme ist in diesem Browser für diese Quelle nicht verfügbar.');
-    }
+    if (!this.capture.start(video, onEnd)) return;
+    this.lastSaved.set(null);
+    index.startLive(this.profile, this.capture.started);
+    this.recording.set(true);
   }
 
   frame() {
-    this.paint?.();
+    this.capture.frame();
   }
 
   async stop(game: GameAnalysis, index: VideoIndex): Promise<void> {
-    const recorder = this.recorder;
-    if (!recorder || !this.recording()) return;
+    if (!this.recording()) return;
     const session = this.session;
-    const seconds = performance.now() / 1000 - this.started;
+    const seconds = performance.now() / 1000 - this.capture.started;
     const snapshot = videoSnapshot(game, index, 1, 'live', seconds);
     this.recording.set(false);
     this.saving.set(true);
-    this.recorder = null;
-    if (recorder.state !== 'inactive') recorder.stop();
-    this.stopTracks();
-    this.stopTracks = () => {};
-    const file = await this.finished!;
-    this.finished = null;
+    const file = await this.capture.stop();
     this.saving.set(false);
-    if (!file.size) {
-      this.error.set('Die Aufnahme hat keine Videobilder geliefert.');
-      return;
-    }
+    if (!file) return;
     await this.save({...snapshot, file}, session);
   }
 

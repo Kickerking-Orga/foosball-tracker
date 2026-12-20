@@ -1,5 +1,6 @@
 import {BallDetector, DEFAULT_BALL_OPTIONS} from './ball-detector';
 import {BallTransit} from './ball-transit';
+import {ShaftRelease} from './shaft-release';
 import {ShaftBall} from './shaft-ball';
 import {CoveredTrack} from './covered-track';
 import {PigmentPin} from './pigment-pin';
@@ -202,6 +203,7 @@ export class FrameAnalyzer {
   private readonly exposure: ExposureShot;
   private readonly flight: GoalFlight;
   private readonly cover: CoveredTrack;
+  private readonly release: ShaftRelease;
   private readonly shaft: ShaftBall;
   private lastRim: BallSample | null = null;
   private readonly transit: BallTransit;
@@ -250,6 +252,7 @@ export class FrameAnalyzer {
     this.flight = new GoalFlight(profile, (p) => this.projection.ballToImage(p));
     this.transit = new BallTransit(profile);
     this.cover = new CoveredTrack(profile, this.projection);
+    this.release = new ShaftRelease(profile, this.projection);
     this.shaft = new ShaftBall(profile, this.projection);
     this.pigmentPin = new PigmentPin(profile, this.projection, calibration.ballColor);
     this.occlusion = new OccludedBall(profile, this.projection);
@@ -284,6 +287,7 @@ export class FrameAnalyzer {
       this.reset();
     if (reference && !field) {
       this.exposure.reset();
+      this.release.reset();
       // A passing arm or a single exposure change need not cancel a shot.
       // A cut just before the confirmation deadline can consume the last
       // frame. Finish the timer only if we already observed the entire
@@ -391,6 +395,7 @@ export class FrameAnalyzer {
           }));
     if (!this.detector.warmPitch) this.exposure.reset();
     const exposure = this.detector.warmPitch ? this.exposure.observe(frame, ball, time, dt) : null;
+    const release = !ball && !this.detector.pigmented ? this.release.missing(frame, time) : null;
     const flight =
       this.flight.observe(
         ball,
@@ -398,7 +403,10 @@ export class FrameAnalyzer {
         time,
         this.detector.pigmented,
         this.detector.redBall ? frame : undefined,
-      ) ?? exposure;
+      ) ??
+      exposure ??
+      release?.event ??
+      null;
     const move =
       restarted && ball ? this.shots.startTrack(ball, time) : this.shots.push(ball, time);
     if (ball && !restarted) {
@@ -428,7 +436,10 @@ export class FrameAnalyzer {
       measure && colors ? this.figures.measure(frame, colors, field, MEASURE_MARGIN) : null;
 
     if (flight) {
-      flight.style = this.occlusion.style(flight);
+      flight.style =
+        flight === release?.event
+          ? (shotStyle(flight, this.history) ?? undefined)
+          : this.occlusion.style(flight);
       this.passage = null;
       const color = this.calibration.ballColor ?? this.detector.detectedColor;
       this.rail =
@@ -442,14 +453,16 @@ export class FrameAnalyzer {
             )
           : null;
       this.goalArmed = true;
-      const duration = time - flight.time;
+      // A shaft contour is confirmed one frame after its actual exposure.
+      const arrival = flight === release?.event ? release.time : time;
+      const duration = arrival - flight.time;
       this.lastBall = {
         p: flight.to,
         v: {
           x: (flight.to.x - flight.from.x) / duration,
           y: (flight.to.y - flight.from.y) / duration,
         },
-        time,
+        time: arrival,
         interval: dt,
       };
     }
@@ -542,8 +555,12 @@ export class FrameAnalyzer {
       state !== null &&
       state.lastSeen === this.lastBall?.time &&
       time - state.lastSeen <= LANE_MAX_LOST_TIME;
+    // A repeatable bright cap at the initial rod/line overlap can locate
+    // the attacking zone. It cannot seed a flight, pass or possession.
+    const edge = search && !this.lastBall && this.detector.restingEdge;
+    const resting = edge ? this.projection.ballToTable(edge) : null;
     const anchor =
-      ball ?? pin ?? covered ?? shaft ?? (!released && recentlySeen ? estimated : null);
+      ball ?? pin ?? covered ?? shaft ?? (!released && recentlySeen ? estimated : resting);
     // A rolling rim can cross the middle line repeatedly behind a shaft.
     // The nearest row is not necessarily in control of that ball.
     const playable =
@@ -556,6 +573,9 @@ export class FrameAnalyzer {
       : null;
     // Only a measured slow ball can assign a launch to a visible foot.
     // The fallback row used for a dead ball must not register a shot.
+    if (released || restarted || this.detector.pigmented || (ball && currentSpeed > RESTING_SPEED))
+      this.release.reset();
+    else if (ball) this.release.arm(frame, ball, time, contact);
     if (ball && contact && !released && currentSpeed <= RESTING_SPEED) {
       this.shots.setContact(contact, time);
       this.flight.setSetup(contact, time);
@@ -581,7 +601,7 @@ export class FrameAnalyzer {
       detectedColor: this.detector.detectedColor,
       tracked: ball ? (state?.position ?? ball) : anchor,
       estimatedPin: !!pin,
-      coveredBall: !!(covered || shaft) && !pin,
+      coveredBall: !!(covered || shaft || resting) && !pin && !ball,
       reconstructed: !!shaft,
       departure: moving ? this.transit.departure : undefined,
       holding,
@@ -762,6 +782,7 @@ export class FrameAnalyzer {
     this.detector.reset();
     this.tracker.reset();
     this.shots.reset();
+    this.release.reset();
     this.exposure.reset();
     this.flight.reset();
     this.occlusion.reset();

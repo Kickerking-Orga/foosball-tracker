@@ -183,7 +183,7 @@ export class AccountPage {
       pending > 0
       ? `${pending} Änderung(en) sind noch nicht synchronisiert und gehen verloren. `
       : '';
-    if (!window.confirm(`${warning}Alle Spieler, Spiele und Analysen auf diesem Gerät löschen?`)) {
+    if (!window.confirm(`${warning}Alle Spieler, Spiele, Trainingsserien mit Videos und Analysen auf diesem Gerät löschen?`)) {
       return;
     }
     await this.run(async () => {

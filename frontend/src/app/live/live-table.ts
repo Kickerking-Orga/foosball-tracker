@@ -200,6 +200,15 @@ export class LiveTable {
     } else if (!this.drawHandle) this.drawHandle = requestAnimationFrame(this.animate);
   }
 
+  /** A replay with a media clock but no live frame loop. */
+  drawAt(mediaTime: number): boolean {
+    const pose = this.recordedAt(mediaTime);
+    if (!pose) return false;
+    this.frozen.set(!!this.index()?.pose(mediaTime / this.factor())?.outsideView);
+    if (pose !== this.last) this.draw(pose);
+    return true;
+  }
+
   private recordedAt(mediaTime: number): Situation | null {
     const replay = this.playback();
     return replay ? replay(mediaTime) : (this.index()?.sample(mediaTime) ?? null);

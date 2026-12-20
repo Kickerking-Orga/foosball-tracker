@@ -44,6 +44,7 @@
     <app-scene-clip-dialog
       [clip]="playing.clip"
       [time]="playing.time"
+      [exact]="!!playing.exact"
       [label]="playing.label"
       (closed)="scenes.playing.set(null)"
     />

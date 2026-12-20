@@ -35,6 +35,57 @@ function review(team: Team, frames: FrameResult[]) {
 const x = (index: number) => TABLE.rods[index]!.x;
 
 describe('forward passes', () => {
+  it('can confirm a deflection from a continuous rim but not a stationary or reconstructed patch', () => {
+    const launch = [
+      frame(0, 475, 185),
+      frame(0.1, 481, 123),
+      frame(0.133, 515, 135, 940),
+      frame(0.16, 541, 151, 980),
+    ];
+    const nearOpponent = [covered(0.2, 588, 170), covered(0.22, 601, 157), covered(0.24, 605, 133)];
+    const returnBall = [0.26, 0.28, 0.3, 0.32].map((t, i) => covered(t, 543, 94 - 12 * i));
+    const end = [...nearOpponent, ...returnBall];
+    expect(review('home', [...launch, ...end]).passes).toMatchObject([
+      {time: 0.1, success: false, outcome: 'blocked'},
+    ]);
+    expect(
+      review('home', [...launch, ...end.map((f) => ({...f, reconstructed: true}))]).passes,
+    ).toEqual([]);
+    expect(
+      review('home', [
+        ...launch,
+        ...nearOpponent,
+        ...returnBall.map((f) => covered(f.time, 603, 120)),
+      ]).passes,
+    ).toEqual([]);
+    expect(
+      review('home', [
+        ...launch,
+        ...nearOpponent,
+        ...returnBall.map((f) => ({...f, time: f.time + 0.25})),
+      ]).passes,
+    ).toEqual([]);
+  });
+
+  it('dates the launch after a fast lateral pull and confirms the flight after a brief occlusion', () => {
+    const data = review('away', [
+      frame(0, 626, 310),
+      frame(0.1, 625, 297),
+      frame(0.15, 629, 245, 1050),
+      frame(0.2, 631, 209, 750),
+      covered(0.26, 634, 170),
+      frame(0.333, 502, 134),
+      frame(0.35, 482, 127, 642),
+      frame(0.38, 446, 111, 1180),
+      frame(0.47, 351, 71, 1100),
+      frame(0.52, 326, 50),
+      frame(0.62, 326, 55),
+      frame(0.69, 326, 55),
+    ]);
+    expect(data.passes).toMatchObject([{time: 0.2, success: true, line: 'angled'}]);
+    expect(confirmedPass(data.passes[0]!)).toBe(true);
+  });
+
   it('recognises a diagonal kick deflected behind the opposing five without inventing possession', () => {
     // Measured positions relative to release in the first exchange of the sample video.
     const data = review('home', [

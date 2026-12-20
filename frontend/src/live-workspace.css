@@ -101,7 +101,7 @@
   min-height: 3.35rem;
   border-bottom: 1px solid var(--border);
 }
-.monitor-bar h1,
+.monitor-bar :is(h1, h2),
 .console-heading h2,
 .guide h2 {
   display: flex;
@@ -112,7 +112,7 @@
   letter-spacing: -0.025em;
   margin: 0;
 }
-.monitor-bar h1 .icon,
+.monitor-bar :is(h1, h2) .icon,
 .console-heading h2 .icon,
 .guide h2 .icon {
   color: var(--accent-strong);
@@ -420,7 +420,7 @@ kbd {
     margin-bottom: 0.28rem;
   }
   .console-heading h2,
-  .monitor-bar h1 {
+  .monitor-bar :is(h1, h2) {
     font-size: 0.91rem;
     gap: 0.4rem;
   }
@@ -573,7 +573,7 @@ kbd {
   .monitor-bar {
     padding-inline: 0.5rem;
   }
-  .monitor-bar h1 {
+  .monitor-bar :is(h1, h2) {
     font-size: 0.84rem;
   }
   .monitor-status {
@@ -841,5 +841,120 @@ app-simulator-panel .chip {
   }
   .guide .facts dt {
     flex: 1 1 8rem;
+  }
+}
+
+/* The player stays mounted through the review so the next series can reuse it. */
+.live.training-hidden,
+.source-console[hidden] {
+  display: none;
+}
+.live.training-mode {
+  padding-top: clamp(0.65rem, 1.5vw, 1.2rem);
+  row-gap: 1rem;
+}
+.training-heading,
+.training-mode > .source-error,
+.training-diary {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.training-heading,
+.training-heading h1,
+.training-processing h1,
+.training-jumps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+.training-heading h1,
+.training-processing h1 {
+  margin: 0;
+  font-size: 1.3rem;
+  letter-spacing: -0.04em;
+}
+.training-heading .icon,
+.training-processing .icon {
+  color: var(--accent-strong);
+}
+.training-jumps {
+  margin-left: auto;
+  gap: 0.5rem;
+}
+.training-jumps button.link {
+  min-height: var(--tap);
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-decoration: none;
+  font-size: 0.86rem;
+  color: var(--text);
+}
+.training-jumps button:hover {
+  border-color: var(--accent);
+}
+.training-note {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  max-width: 78ch;
+}
+.training-mode .live-side > details.card {
+  padding: 0.45rem 1rem;
+  border-top: 1px solid var(--border);
+}
+.training-mode .live-side > details.card > summary {
+  font-size: 0.88rem;
+}
+.training-mode .standby p {
+  max-width: 48ch;
+}
+.training-processing progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+@media (min-width: 930px) {
+  .training-mode:not(.comparing) .setup-jump {
+    display: none;
+  }
+}
+@media (max-width: 929px) {
+  .training-heading h1 {
+    font-size: 1.05rem;
+    gap: 0.45rem;
+  }
+  .training-heading > [role='status'] {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .training-mode .standby {
+    min-height: auto;
+    padding-block: 1.4rem;
+  }
+  .training-mode .standby img {
+    width: min(56%, 245px);
+  }
+  .training-mode .training-note {
+    font-size: 0.78rem;
+    align-items: start;
+  }
+}
+@media (max-width: 26rem) {
+  .training-jumps button.link {
+    padding-inline: 0.53rem;
+    font-size: 0.8rem;
+  }
+  .training-heading,
+  .training-jumps {
+    gap: 0.38rem;
+  }
+}
+@media (max-width: 22rem) {
+  .training-jumps .icon {
+    display: none;
   }
 }

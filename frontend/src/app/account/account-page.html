@@ -129,7 +129,12 @@
         <dd>{{ scouting.games().length }}</dd>
         <dt>Szenen-Clips</dt>
         <dd>{{ clipCount() }}</dd>
+        <dt>Trainingsserien</dt>
+        <dd>{{ scouting.trainingSessions().length }}</dd>
       </dl>
+      <p class="muted small">
+        Trainingsserien und ihre Videos bleiben in diesem Browser, auch wenn du angemeldet bist.
+      </p>
       @if (clipCount() > 0) {
         <p class="muted small">
           Die Clips belegen {{ clipMegabytes() }} MB und bleiben auf diesem Gerät.

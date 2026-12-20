@@ -2,7 +2,7 @@ import {queueExampleScan} from './scan-queue';
 import type {GameData} from '../core/models';
 import type {TableProfile} from '../vision/table';
 import {MatchStats, relativeFrame} from './match-stats';
-import {indexedMotion} from './goal-review';
+import {indexedMotion, restoreRods} from './goal-review';
 import {PoseTrack} from './pose-track';
 import {signal} from '@angular/core';
 import type {FrameResult} from '../vision/frame-analyzer';
@@ -52,6 +52,43 @@ export class VideoIndex {
     if (!factor) return null;
     const mediaTime = time * factor;
     return this.track.at(mediaTime, factor) ?? poseAt({poses: this.context}, mediaTime, factor);
+  }
+
+  /** During continuous playback the observation panel can miss the only
+   * exposure of a shot. Feed it the intervening measured frames in order.
+   * A stalled UI can miss many frames even though the movie plays continuously.
+   * LivePage resets the lower bound on the actual seeking event.
+   * Times here are real seconds, as in GameAnalysis. */
+  played(previous: number | null, now: number): FrameResult[] | null {
+    const request = this.request;
+    if (!request || !this.hasScanned(now * request.factor)) return null;
+    const {profile, factor} = request;
+    const end = now * factor + 0.00001;
+    const from =
+      previous !== null && previous <= now ? previous * factor + 0.00001 : now * factor - 0.00001;
+    const poses = this.track.between(from, end);
+    if (poses.some((p) => p.rods.length !== profile.rods.length)) return null;
+    return poses.map((p) => {
+      const rod = p.controlRod === undefined ? null : profile.rods[p.controlRod];
+      return {
+        time: p.time / factor,
+        speed: p.speed ?? 0,
+        rods: restoreRods(p, profile),
+        outsideView: p.outsideView,
+        estimatedPin: p.pin,
+        coveredBall: p.covered,
+        reconstructed: p.reconstructed,
+        holding: p.holding,
+        ball: p.pin || p.covered ? null : p.ball,
+        tracked: p.ball,
+        lanes: rod ? {rod, lanes: []} : null,
+        positions: null,
+        measured: null,
+        straightOpen: false,
+        goal: p.action?.goal ?? null,
+        event: p.action?.event ?? null,
+      };
+    });
   }
 
   fullPlay(goal: GoalChapter): GoalChapter {
@@ -138,7 +175,7 @@ export class VideoIndex {
   start(data: ScanRequest): void {
     this.reset();
     this.collector = new GoalCollector(data.factor, data.profile);
-    this.stats = new MatchStats(data.profile);
+    this.stats = new MatchStats(data.profile, data.training);
     if (
       typeof Worker === 'undefined' ||
       typeof VideoDecoder === 'undefined' ||

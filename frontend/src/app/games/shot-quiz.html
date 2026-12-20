@@ -1,0 +1,104 @@
+<section class="details-body stack">
+  @if (error()) {
+    <p role="alert" class="error"><app-icon name="warning" [size]="18" /> {{ error() }}</p>
+  } @else if (!shooters().length) {
+    <p class="muted small">
+      Für dieses Quiz brauchen wir einen Schuss mit erkannter Zielrichtung und genügend Vorlauf.
+      Wähle ein anderes Spiel mit lokaler Videokopie.
+    </p>
+  } @else {
+    @if (url(); as source) {
+      <video
+        hidden
+        #video
+        muted
+        playsinline
+        preload="auto"
+        [src]="source"
+        (loadedmetadata)="ready(video)"
+        (error)="failed()"
+      ></video>
+    }
+    @if (question(); as q) {
+      <div class="row spread settings">
+        <label class="field"
+          >Wer schießt?
+          <select #player (change)="reset(+player.value)">
+            @for (shooter of shooters(); track $index) {
+              <option [value]="$index" [selected]="picked() === $index">
+                {{ teams[shooter.team] }}
+                @if (shooter.playerId) {
+                  · {{ store.player(shooter.playerId)?.name ?? 'Offen' }}
+                }
+                · {{ shooter.shots.length }} {{ shooter.shots.length === 1 ? 'Schuss' : 'Schüsse' }}
+              </option>
+            }
+          </select>
+        </label>
+        <div class="score">
+          <span class="small muted">Diese Runde</span>
+          <strong aria-live="polite"
+            >{{ score() }} von {{ index() + (answer() ? 1 : 0) }} richtig</strong
+          >
+        </div>
+      </div>
+      <p class="hint small">
+        Du verteidigst für {{ opponent().team === 'home' ? 'Gast' : 'Heim' }}. „Nah“ ist deine
+        Griffseite. Die Wertung gilt nur für diese Runde.
+      </p>
+      <div class="scene">
+        <div class="row spread scene-title small">
+          <strong>Szene {{ index() + 1 }} von {{ round().length }} · {{ rods[q.role] }}</strong>
+          @if (answer()) {
+            <span class="muted">Schuss bei {{ clock(q.release, true) }}</span>
+          } @else if (stage() === 'guess') {
+            <span class="stopped">Standbild</span>
+          }
+        </div>
+        <canvas
+          #picture
+          [hidden]="stage() === 'ready'"
+          aria-label="Schussvorbereitung im Spielvideo"
+        ></canvas>
+        @if (stage() === 'ready') {
+          <div class="prelude">
+            <p>Das Video stoppt kurz vor dem Schuss. Tippe dann auf die vermutete Richtung.</p>
+            <button type="button" class="primary" (click)="play()">
+              <app-icon name="play" [size]="17" />Vorlauf ansehen
+            </button>
+          </div>
+        }
+      </div>
+      @if (answer(); as tip) {
+        <p class="feedback" role="status" [class.correct]="tip === q.zone">
+          <strong>{{
+            tip === q.zone ? 'Richtig!' : 'Dein Tipp war „' + labels[tip] + '“.'
+          }}</strong>
+          Erkannte Schussrichtung „{{ labels[q.zone] }}“.
+        </p>
+        <div class="row replay">
+          <button type="button" (click)="play()">
+            <app-icon name="replay" [size]="17" />Auflösung wiederholen
+          </button>
+          @if (index() + 1 < round().length) {
+            <button type="button" class="primary" (click)="next()">Nächste Szene</button>
+          } @else {
+            <button type="button" class="primary" (click)="reset(picked())">Neue Runde</button>
+          }
+        </div>
+      } @else if (stage() === 'guess') {
+        <strong role="status">Wohin geht der Schuss?</strong>
+        <div class="choices" role="group" aria-label="Schussrichtung vorhersagen">
+          @for (zone of zones; track zone) {
+            <button type="button" (click)="guess(zone)">{{ labels[zone] }}</button>
+          }
+        </div>
+        <button type="button" class="link" (click)="play()">Vorlauf wiederholen</button>
+      } @else if (stage() === 'watching') {
+        <span class="hint" role="status">Die Szene stoppt kurz vor dem Schuss.</span>
+      }
+    } @else {
+      <p role="status" class="muted small">Spielvideo wird geladen …</p>
+    }
+  }
+</section>

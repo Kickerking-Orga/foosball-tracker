@@ -1,0 +1,81 @@
+.field {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+p {
+  margin: 0;
+}
+.settings {
+  gap: 0.8rem 1.5rem;
+  align-items: flex-end;
+}
+.score strong {
+  display: block;
+  color: var(--accent-strong);
+  font-size: 1.05rem;
+  line-height: var(--tap);
+}
+.scene {
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.scene-title {
+  padding: 0.65rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+}
+.prelude {
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  text-align: center;
+}
+.prelude p {
+  max-width: 46ch;
+}
+canvas:not([hidden]) {
+  display: block;
+  width: 100%;
+  max-height: 44dvh;
+  aspect-ratio: 16/9;
+  object-fit: contain;
+}
+.feedback {
+  --state-color: var(--warning);
+  padding: 0.65rem 0.85rem;
+  border-inline-start: 3px solid var(--state-color);
+  background: var(--surface-sunken);
+}
+.feedback.correct {
+  --state-color: var(--accent-strong);
+}
+.feedback strong {
+  color: var(--state-color);
+}
+.stopped {
+  color: var(--warning);
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.choices button {
+  min-height: 3.5rem;
+  padding-inline: 0.35rem;
+}
+.replay > button {
+  flex: 1 1 12rem;
+}
+@media (max-width: 520px) {
+  .score {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .score strong {
+    line-height: inherit;
+  }
+}

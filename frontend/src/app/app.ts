@@ -1,26 +1,27 @@
-import {Component, computed, effect, inject, untracked} from '@angular/core';
-import {RouterLink, RouterLinkActive, RouterOutlet} from '@angular/router';
-import {AuthStore} from './core/auth';
-import {SceneService} from './core/scene-service';
-import {ScoutingStore} from './core/scouting-store';
-import {SyncService} from './core/sync';
-import {TeamService} from './core/teams';
-import {ThemeService} from './core/theme';
-import {SceneClipDialog} from './games/scene-clip-dialog';
-import {Icon, type IconName} from './shared/icon';
+import { Component, computed, effect, inject, untracked } from '@angular/core';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { AuthStore } from './core/auth';
+import { SceneService } from './core/scene-service';
+import { ScoutingStore } from './core/scouting-store';
+import { SyncService } from './core/sync';
+import { TeamService } from './core/teams';
+import { ThemeService } from './core/theme';
+import { SceneClipDialog } from './games/scene-clip-dialog';
+import { Icon, type IconName } from './shared/icon';
 
 const NAV: { path: string; label: string; icon: IconName; exact: boolean }[] = [
-  {path: '/', label: 'Live', icon: 'live', exact: true},
-  {path: '/games', label: 'Spiele', icon: 'games', exact: false},
-  {path: '/players', label: 'Spieler', icon: 'users', exact: false},
-  {path: '/account', label: 'Konto', icon: 'account', exact: false},
+  { path: '/', label: 'Live', icon: 'live', exact: true },
+  { path: '/training', label: 'Training', icon: 'target', exact: false },
+  { path: '/games', label: 'Spiele', icon: 'games', exact: false },
+  { path: '/players', label: 'Spieler', icon: 'users', exact: false },
+  { path: '/account', label: 'Konto', icon: 'account', exact: false },
 ];
 
 @Component({
-             selector: 'app-root',
-             imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, SceneClipDialog],
-             templateUrl: './app.html',
-           })
+  selector: 'app-root',
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, SceneClipDialog],
+  templateUrl: './app.html',
+})
 export class App {
   protected readonly sync = inject(SyncService);
   protected readonly theme = inject(ThemeService);

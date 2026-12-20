@@ -12,7 +12,7 @@ function render() {
     providers: [
       {provide: AuthStore, useValue: auth},
       {provide: SyncService, useValue: {state: () => 'local'}},
-      {provide: ScoutingStore, useValue: {players: () => [], games: () => [], clips: () => []}},
+      {provide: ScoutingStore, useValue: {players: () => [], games: () => [], clips: () => [], trainingSessions: () => []}},
       {provide: TeamService, useValue: {}},
     ],
   });

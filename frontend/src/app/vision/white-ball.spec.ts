@@ -15,6 +15,33 @@ describe('white balls on a bright pitch', () => {
     return {width, height, data};
   }
 
+  it('locates an initial cap at a rod and a painted line only after repeated observations', () => {
+    for (const rotate of [true, false]) {
+      const axes = (x: number, y: number) => (rotate ? ([y, x] as const) : ([x, y] as const));
+      const depth = (i: number) => axes((i % width) - 32, Math.floor(i / width) - 24)[1];
+      const mask = field.map((_, i) => (depth(i) >= 1 && depth(i) <= 7 ? 0 : 1));
+      const paint = field.map((_, i) => (Math.abs(depth(i) + 2) <= 3 ? 1 : 0));
+      const detector = new BallDetector(width, height, mask, undefined, paint);
+      const view = (withBall: boolean) =>
+        frame((x, y) => {
+          const [u, v] = axes(x, y);
+          if (v >= 3 && v <= 5) return 203;
+          if (withBall && u * u + (v - 1.5) ** 2 <= 15) return 235;
+          return v === -3 ? 235 : 85;
+        });
+      const read = (ball: boolean) => detector.detectCandidates(view(ball), () => 4, null);
+      for (let i = 0; i < 6; i++) expect(read(true)).toEqual([]);
+      expect(detector.restingEdge).toBeNull();
+      expect(read(true)).toEqual([]);
+      expect(detector.restingEdge).toBeTruthy();
+      read(false);
+      expect(detector.restingEdge).toBeNull();
+      detector.reset();
+      for (let i = 0; i < 12; i++) read(false);
+      expect(detector.restingEdge).toBeNull();
+    }
+  });
+
   it('distinguishes an exposed patch of light turf from a rolling ball', () => {
     const detector = new BallDetector(width, height, field);
     const shadow = frame((x, y) => (Math.hypot(x, y) <= 4 ? 55 : 138));

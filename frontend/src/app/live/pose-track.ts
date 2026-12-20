@@ -11,6 +11,7 @@ interface Batch {
 
 export class PoseTrack {
   private batches: Batch[] = [];
+  private readonly actions = new Map<number, NonNullable<Pose['action']>>();
   // Keep the display clock separate from the observed poses. A seek into a
   // long cut needs the same smoothed frame as playing through it in order.
   private readonly cuts: {start: number; end: number; previous: number | null}[] = [];
@@ -21,6 +22,7 @@ export class PoseTrack {
 
   clear() {
     this.batches = [];
+    this.actions.clear();
     this.cuts.length = 0;
   }
 
@@ -41,10 +43,11 @@ export class PoseTrack {
     const count = poses[0]!.rods.length;
     const times = new Float64Array(poses.length);
     const positions = new Float32Array(poses.length * (count + 4));
-    const directions = new Int8Array(poses.length * (count * 2 + 2));
+    const directions = new Int8Array(poses.length * (count * 2 + 3));
     let previous = this.end;
     for (const [i, pose] of poses.entries()) {
       times[i] = pose.time;
+      if (pose.action) this.actions.set(pose.time, pose.action);
       const cut = this.cuts.at(-1);
       if (pose.outsideView && cut?.end !== Infinity) {
         this.cuts.push({
@@ -57,11 +60,12 @@ export class PoseTrack {
       }
       previous = pose.time;
       let p = i * (count + 4),
-        d = i * (2 * count + 2);
+        d = i * (2 * count + 3);
       positions[p++] = pose.ball?.x ?? NaN;
       positions[p++] = pose.ball?.y ?? NaN;
       positions[p++] = pose.holding?.tilt ?? 0;
       positions[p++] = pose.speed ?? 0;
+      directions[d++] = pose.controlRod ?? -1;
       directions[d++] = pose.holding?.rod ?? -1;
       directions[d++] = pose.outsideView
         ? 4
@@ -83,18 +87,21 @@ export class PoseTrack {
 
   private read({times, positions, directions, count}: Batch, i: number): Pose {
     let p = i * (count + 4),
-      d = i * (2 * count + 2);
+      d = i * (2 * count + 3);
     const x = positions[p++]!,
       y = positions[p++]!,
       tilt = positions[p++]!,
       speed = positions[p++]!;
-    const rod = directions[d++]!,
+    const control = directions[d++]!,
+      rod = directions[d++]!,
       kind = directions[d++]!;
     const rods: Pose['rods'] = [];
     for (let j = 0; j < count; j++)
       rods.push([positions[p++]!, directions[d++]!, directions[d++]! / 100]);
     return {
       time: times[i]!,
+      controlRod: control >= 0 ? control : undefined,
+      action: this.actions.get(times[i]!),
       ball: Number.isFinite(x) ? {x, y} : null,
       rods,
       speed,

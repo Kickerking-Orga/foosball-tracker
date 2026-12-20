@@ -1,0 +1,96 @@
+/* Each report can be scanned from its summary or opened with the keyboard. */
+.page .report-control {
+  margin: 0;
+  padding-block: 0;
+  overflow-wrap: anywhere;
+}
+details.report-control > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: calc(var(--tap) + 0.8rem);
+  padding-block: 0.6rem;
+}
+.report-control > summary::-webkit-details-marker {
+  display: none;
+}
+.report-control > summary .icon,
+.report-control[open] > summary {
+  color: var(--accent-strong);
+}
+.report-control > summary::after {
+  content: '';
+  margin-left: auto;
+  flex: none;
+  width: 0.48rem;
+  height: 0.48rem;
+  border: solid var(--text-secondary);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.report-control[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.report-control[open] > summary::after {
+  transform: rotate(225deg);
+}
+.report-control .details-body {
+  padding-bottom: 1rem;
+}
+.report-control .team-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}
+.report-control .team-picker .segmented {
+  flex: 1 1 14rem;
+  max-width: 28rem;
+}
+.report-control .team-picker button {
+  white-space: normal;
+  padding-inline: 0.4rem;
+}
+.report-control .readout {
+  display: grid;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+.report-control .readout > div {
+  padding: 0.75rem;
+  background: var(--surface-sunken);
+}
+.report-control .readout strong {
+  color: var(--accent-strong);
+}
+.report-control .readout small {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  display: block;
+}
+.match-scenes .scene-actions {
+  display: flex;
+  gap: 0 1rem;
+  align-items: center;
+}
+.match-scenes .scene-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
+@media (max-width: 620px) {
+  .scene-list.match-scenes li {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.15rem 0.6rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+  .match-scenes .scene-actions {
+    grid-column: 2;
+    flex-wrap: wrap;
+  }
+}

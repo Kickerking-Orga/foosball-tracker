@@ -95,6 +95,39 @@ function startIndex(factor: number) {
 }
 
 describe('goal chapters', () => {
+  it('recovers measured actions skipped during playback without repeating a frame or filling a seek', () => {
+    try {
+      const { index, send } = startIndex(2);
+      const rod = TABLE.rods[2]!;
+      const frames = [
+        frame(8, { ball: point(290), lanes: { rod, lanes: [] } }),
+        frame(8.06, { event: shot }),
+        frame(8.1),
+        frame(8.46, { goal: 'away' }),
+        frame(8.5),
+        frame(9),
+      ];
+      send({
+        type: 'progress',
+        time: 18,
+        frames: frames.length,
+        poses: frames.map((f) => framePose(f, 2 * f.time)),
+      });
+      expect(index.played(null, 8)?.[0].lanes?.rod).toBe(rod);
+      expect(index.played(8, 8.1)?.map((f) => f.event)).toEqual([shot, null]);
+      expect(index.played(8.1, 8.1)).toEqual([]);
+      // A slow redraw spans the goal. An explicit seek resets the lower bound.
+      expect(index.played(8.1, 8.5)?.map((f) => f.goal)).toEqual(['away', null]);
+      expect(index.played(null, 8.5)?.map((f) => f.goal)).toEqual([null]);
+      expect(index.played(8.4, 8.5)?.map((f) => f.goal)).toEqual(['away', null]);
+      expect(index.played(9, 9.1)).toBeNull();
+      index.reset();
+      expect(index.played(8, 8.1)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uses the last filtered 3D pose when seeking into a cut in another scan block', () => {
     try {
       const { index, send } = startIndex(2);

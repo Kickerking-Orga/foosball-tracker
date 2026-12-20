@@ -74,9 +74,17 @@ export interface GameLineup {
   awayDefenseId: string | null;
 }
 
+/** An explicitly reviewed continuation between two events of one team, in stream time. */
+export interface ReviewedLink {
+  team: Team;
+  from: number;
+  to: number;
+}
+
 /** Raw counts of both teams of a game, each like a scouting recording of that team. */
 export interface GameData {
   teams: Record<Team, ScoutingData>;
+  reviewedLinks?: ReviewedLink[];
   /** The video the game was analysed from, to show its scenes again; missing for live games. */
   video?: GameVideo;
   /** Recognised goals, at stream time (s). */
