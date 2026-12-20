@@ -816,16 +816,22 @@ input[type='range'] {
   width: 100%;
 }
 
-.frame-controls,
+/* Keep the line switch next to the playback controls, independent of the timecode. */
+.frame-controls {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  grid-template-areas:
+    'track track info info'
+    'transport speed speed lines';
+  align-items: center;
+  gap: 0.2rem 0.8rem;
+}
+
 .transport {
+  grid-area: transport;
   display: flex;
   align-items: center;
   gap: 0.4rem;
-}
-
-.frame-controls {
-  flex-wrap: wrap;
-  gap: 0.4rem 0.8rem;
 }
 
 .transport button:not(.icon-btn) {
@@ -833,29 +839,58 @@ input[type='range'] {
   font-variant-numeric: tabular-nums;
 }
 
-@container (max-width: 35rem) {
-  .frame-controls .transport,
-  .frame-controls app-playback-speed {
-    flex-basis: 100%;
-  }
-  .frame-controls .transport button {
-    flex: 1;
-  }
-  .frame-controls .transport button:not(.icon-btn) {
-    padding: 0.25rem;
-  }
+.frame-controls app-playback-speed {
+  grid-area: speed;
+  justify-self: start;
 }
 
 .frame-info {
+  grid-area: info;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 0.6ch;
   font-size: 0.85rem;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .switch.frame-lines {
-  margin-left: auto;
-  justify-content: flex-start;
+  grid-area: lines;
+  justify-self: end;
+}
+
+@container (max-width: 43rem) {
+  .frame-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'track track'
+      'transport speed'
+      'info lines';
+    row-gap: 0.4rem;
+  }
+  .frame-info {
+    justify-content: flex-start;
+  }
+}
+
+@container (max-width: 36rem) {
+  .frame-controls {
+    grid-template-areas:
+      'track track'
+      'transport transport'
+      'speed speed'
+      'info lines';
+  }
+  .frame-controls app-playback-speed {
+    justify-self: stretch;
+  }
+  .transport button {
+    flex: 1;
+  }
+  .transport button:not(.icon-btn) {
+    padding: 0.25rem;
+  }
 }
 
 .calibration-callout,
@@ -1981,6 +2016,7 @@ span.note-weakness::before {
   grid-template-columns: minmax(0, 1fr);
 }
 .scrub-track {
+  grid-area: track;
   position: relative;
   display: flex;
   align-items: center;

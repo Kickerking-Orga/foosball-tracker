@@ -350,12 +350,21 @@ Auf der Live-Seite „Simulator“ wählen. Der virtuelle Tisch speist einen aut
 Videostrom in die Erkennung ein. Ein Blick von oben hilft beim Platzieren vor dem Tor.
 Der Ball prallt an Banden, Pfosten und Figurenfüßen ab. Verschiebst du eine Stange, kann ein Fuß
 den Ball mitnehmen oder wegstoßen.
-Für die Kamera gibt es im Tab „Simulator“ Voreinstellungen (von oben, hinter jedem Tor, an der Seite jedes Spielers) oder Regler für Drehung,
-Neigung (10°–90°) und Zoom; alternativ „Kamera bewegen“ in der Werkzeugleiste und direkt im Bild ziehen (Zwei-Finger-Zoom bzw. Mausrad). Mit der Maus geht das auch im Modus „Ball spielen“: mit rechter
-oder
-mittlerer Taste (oder Alt) ziehen dreht und neigt den Tisch; Shift gedrückt halten für Feineinstellung (¼ Tempo), die Regler laufen in 0,5°-Schritten. Das Bildformat bleibt fest (Handy hochkant:
-quadratisch,
-sonst 4:3), und Drehen ändert den Maßstab nicht; nur die Neigung verändert ihn stetig. Im Modus „Ball spielen“ setzt Klicken den Ball, Ziehen bewegt ihn, schnell
+
+Im Tab „Simulator“ wählst du unter „Kameraperspektive“ die Sicht von oben, hinter einem Tor
+oder von einer Spielerposition. „Übersicht“ stellt die Startansicht wieder her. Sobald du
+Drehung, Neigung (10°–90°) oder Zoom selbst einstellst, zeigt die Liste „Freie Ansicht“ an,
+bis die Kamera wieder einer Vorgabe entspricht.
+
+Wähle „Kamera bewegen“ und ziehe direkt im Bild, um den Tisch zu drehen und zu neigen.
+Mit zwei Fingern oder dem Mausrad kannst du zoomen. Im Modus „Ball spielen“ hältst du zum
+Drehen und Neigen die rechte oder mittlere Maustaste oder die Alt-Taste gedrückt.
+Mit der Umschalttaste bewegst du die Kamera mit einem Viertel der Geschwindigkeit.
+Die Regler für Drehung und Neigung arbeiten in 0,5°-Schritten. Das Bild bleibt auf dem Handy
+im Hochformat quadratisch und hat sonst das Format 4:3. Beim Drehen bleibt der Maßstab
+gleich, beim Neigen passt er sich stufenlos an.
+
+Im Modus „Ball spielen“ setzt Klicken den Ball, Ziehen bewegt ihn, schnell
 wischen und loslassen schießt; einfach loslassen (oder langsam) legt ihn ab, er bleibt liegen. Eine Figur
 ziehen verschiebt die Stange (Torwart nur bis vor den Pfosten). Eine Stange antippen – die Stange selbst
 oder eine ihrer Figuren, ohne zu ziehen – klappt sie hoch oder wieder runter; dasselbe geht mit „Stangen

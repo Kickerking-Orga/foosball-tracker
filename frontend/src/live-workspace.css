@@ -40,12 +40,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
-.monitor:has(.standby) {
-  order: -2;
-}
-.source-error.before-sources {
-  order: -1;
-}
 .monitor-bar .guide-trigger {
   margin-left: auto;
   width: var(--tap);

@@ -195,11 +195,7 @@
         }
       }
       @if (error()) {
-        <div
-          class="error source-error"
-          [class.before-sources]="!source() && !streamOpen()"
-          role="alert"
-        >
+        <div class="error source-error" role="alert">
           <app-icon name="warning" [size]="20" />
           <span>{{ error() }}</span>
           <button
@@ -381,33 +377,33 @@
       @if (source(); as src) {
         @if (src.kind === 'file') {
           <div class="frame-bar" [style.--aspect]="aspect()">
-            <div class="scrub-track">
-              <input
-                type="range"
-                class="timeline"
-                min="0"
-                step="any"
-                [max]="frames.duration()"
-                [value]="frames.time()"
-                (input)="scrub($event)"
-                aria-label="Position im Video"
-                [attr.aria-valuetext]="clock(frames.time(), true)"
-              />
-              @if (frames.duration() > 0 && !calibrating()) {
-                @for (goal of index.goals(); track goal.at; let i = $index) {
-                  <button
-                    class="goal-tick"
-                    type="button"
-                    [class.selected]="reviewing()?.at === goal.at"
-                    [style.left.%]="(100 * goal.at) / frames.duration()"
-                    (click)="openGoal(goal)"
-                    [title]="'Tor ' + (i + 1) + ' · ' + clock(goal.at, true)"
-                    [attr.aria-label]="'Tor ' + (i + 1) + ' bei ' + clock(goal.at, true)"
-                  ></button>
-                }
-              }
-            </div>
             <div class="frame-controls">
+              <div class="scrub-track">
+                <input
+                  type="range"
+                  class="timeline"
+                  min="0"
+                  step="any"
+                  [max]="frames.duration()"
+                  [value]="frames.time()"
+                  (input)="scrub($event)"
+                  aria-label="Position im Video"
+                  [attr.aria-valuetext]="clock(frames.time(), true)"
+                />
+                @if (frames.duration() > 0 && !calibrating()) {
+                  @for (goal of index.goals(); track goal.at; let i = $index) {
+                    <button
+                      class="goal-tick"
+                      type="button"
+                      [class.selected]="reviewing()?.at === goal.at"
+                      [style.left.%]="(100 * goal.at) / frames.duration()"
+                      (click)="openGoal(goal)"
+                      [title]="'Tor ' + (i + 1) + ' · ' + clock(goal.at, true)"
+                      [attr.aria-label]="'Tor ' + (i + 1) + ' bei ' + clock(goal.at, true)"
+                    ></button>
+                  }
+                }
+              </div>
               <div class="transport" role="group" aria-label="Wiedergabe und Einzelbilder">
                 <button
                   type="button"
@@ -456,9 +452,9 @@
               <app-playback-speed [rate]="playbackRate()" (changed)="changePlaybackRate($event)" />
               <span class="frame-info">
                 @if (frameNumber() !== null) {
-                  Bild {{ frameNumber() }} ·
+                  <span>Bild {{ frameNumber() }} ·</span>
                 }
-                {{ clock(frames.time(), true) }} / {{ clock(frames.duration()) }}
+                <span>{{ clock(frames.time(), true) }} / {{ clock(frames.duration()) }}</span>
               </span>
               <label class="switch frame-lines" title="Schuss-, Banden- und Passlinien">
                 <input

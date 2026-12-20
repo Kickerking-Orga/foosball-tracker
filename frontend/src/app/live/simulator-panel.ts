@@ -1,4 +1,4 @@
-import {Component, input} from '@angular/core';
+import {Component, computed, input} from '@angular/core';
 import {formatNumber} from '../core/format';
 import {Icon} from '../shared/icon';
 import {rodLabel, type TableProfile} from '../vision/table';
@@ -11,13 +11,15 @@ import {CAMERA_PRESETS, type CameraView, type TableSimulator} from './table-simu
              template: `
                @let sim = simulator();
                <section class="card stack">
-                 <div class="chips wrap" role="group" aria-label="Kameraperspektive">
-                   @for (preset of cameraPresets; track preset.label; let i = $index) {
-                     <button type="button" class="chip" (click)="applyPreset(i)">
-                       {{ preset.label }}
-                     </button>
-                   }
-                 </div>
+                 <label class="field">
+                   Kameraperspektive
+                   <select #camera (change)="applyPreset(+camera.value)">
+                     <option value="-1" disabled [selected]="!activePreset()">Freie Ansicht</option>
+                     @for (preset of cameraPresets; track preset.label; let i = $index) {
+                       <option [value]="i" [selected]="activePreset() === preset">{{ preset.label }}</option>
+                     }
+                   </select>
+                 </label>
                  <label class="slider-field">
                    Drehung
                    <input
@@ -104,6 +106,7 @@ export class SimulatorPanel {
   readonly profile = input.required<TableProfile>();
 
   protected readonly cameraPresets = CAMERA_PRESETS;
+  protected readonly activePreset = computed(() => this.simulator().matchingPreset());
   protected readonly rodLabel = rodLabel;
   protected readonly formatNumber = formatNumber;
 
