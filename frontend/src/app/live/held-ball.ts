@@ -1,3 +1,4 @@
+import {RAISED_TILT} from '../vision/figure-detector';
 import {distance} from '../vision/geometry';
 import type {TableProfile} from '../vision/table';
 import type {Pose} from './goal-chapters';
@@ -15,6 +16,25 @@ function anchor(poses: Pose[], from: number, factor: number) {
     i--;
   }
   if (i < 0 || poses[i]!.interrupted || poses[i]!.reconstructed) return -1;
+  // A contact shadow may fade while the foot is moving. Its last inferred
+  // centre can sit beside the foot. Keep the preceding measured contact as
+  // the anchor for this short run, including across worker batch boundaries.
+  if (poses[i]!.pin && !poses[i]!.holding) {
+    let k = i;
+    while (k > 0 && poses[k]!.pin && poses[i]!.time - poses[k - 1]!.time <= PASS_BUFFER * factor)
+      k--;
+    const measured = poses[k]!;
+    if (
+      measured.ball &&
+      measured.holding &&
+      !measured.pin &&
+      !measured.covered &&
+      !measured.reconstructed &&
+      !measured.interrupted &&
+      poses[k + 1]?.holding?.rod === measured.holding.rod
+    )
+      return k;
+  }
   let j = i;
   while (
     j > 0 &&
@@ -36,7 +56,7 @@ function adjacent(pose: Pose, profile: TableProfile) {
     const row = pose.rods[rod.index];
     if (
       !row ||
-      row[2] ||
+      Math.abs(row[2]) >= RAISED_TILT ||
       Math.abs(ball.x - rod.x) > 1.5 * d ||
       (pose.holding && pose.holding.rod !== rod.index)
     )
@@ -170,13 +190,24 @@ export function bridgeHeldBall(poses: Pose[], factor: number, profile: TableProf
     const p = poses[k]!;
     const dt = (p.time - previous.time) / factor;
     const row = p.rods[rod.index];
+    if (p !== end && (p.holding || p.pin)) {
+      if (
+        !p.pin ||
+        !p.ball ||
+        !start.holding ||
+        p.time - start.time > PASS_BUFFER * factor ||
+        (p.holding && p.holding.rod !== rod.index) ||
+        (p.ball.x - rod.x) * (a.x - rod.x) < 0 ||
+        distance(p.ball, a) > d
+      )
+        return 0;
+    }
     if (
       p.interrupted ||
-      (p !== end && (p.holding || p.pin)) ||
       dt <= 0 ||
       dt > 0.100001 ||
       !row ||
-      row[2] ||
+      Math.abs(row[2]) >= RAISED_TILT ||
       !(row[1] & (1 << j)) ||
       Math.abs(row[0] - previous.rods[rod.index]![0]) > 4 + 1800 * dt
     )
@@ -209,10 +240,9 @@ export function bridgeHeldBall(poses: Pose[], factor: number, profile: TableProf
       if (!p.ball || distance(p.ball, {x, y}) > d / 2) return 0;
       continue;
     }
-    fills.push({x, y});
+    if (!p.pin) fills.push({p, ball: {x, y}});
   }
-  fills.forEach((ball, k) => {
-    const p = poses[i + k + 1]!;
+  fills.forEach(({p, ball}) => {
     p.ball = ball;
     p.covered = true;
     p.reconstructed = true;

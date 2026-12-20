@@ -271,6 +271,37 @@ describe('partially occluded white ball', () => {
     }
   });
 
+  it('can finish confirming a shot across a late cut, but never scores from a cut alone', () => {
+    const o = observation(2);
+    vi.spyOn(FigureLocator.prototype, 'locate').mockReturnValue([o]);
+    const raw = vi.spyOn(BallDetector.prototype, 'detectCandidates');
+    const streaks = vi.spyOn(BallDetector.prototype, 'streaks').mockReturnValue([]);
+    const frame = picture(overhead, pin(o), 'covered');
+    const cut = {...frame, data: frame.data.map(() => 235)};
+    for (const seen of [0.12, 0.38]) {
+      const analyzer = new FrameAnalyzer(
+        table,
+        {...calibration, surfaceColor: {r: 80, g: 80, b: 80}},
+        overhead.width,
+        overhead.height,
+      );
+      raw.mockReturnValue([{...overhead.ballToImage(pin(o)), area: 40, strong: true, sizeCost: 0}]);
+      for (let i = 0; i < 4; i++) analyzer.process(frame, i / 60);
+      raw.mockReturnValue([]);
+      for (const [i, x] of [205, 45].entries()) {
+        streaks.mockReturnValueOnce([{...overhead.ballToImage({x, y: 340}), area: 12}]);
+        analyzer.process(frame, (4 + i) / 60);
+      }
+      const at = 5 / 60;
+      analyzer.process(frame, at + seen);
+      const result = analyzer.process(cut, at + 0.41);
+      expect(result.outsideView).toBe(true);
+      expect(result.goal).toBe(seen > 0.3 ? 'away' : null);
+      expect(result.ball).toBeNull();
+      expect(analyzer.process(cut, at + 0.43).goal).toBeNull();
+    }
+  });
+
   it('waits for extra rebound observations with sparse input and still scores a real shot', () => {
     const o = observation(2);
     vi.spyOn(FigureLocator.prototype, 'locate').mockReturnValue([o]);

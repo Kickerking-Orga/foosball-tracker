@@ -6,10 +6,11 @@ import {
   effect,
   inject,
   input,
+  signal,
   viewChild,
 } from '@angular/core';
 import {Icon} from '../shared/icon';
-import {TABLE} from '../vision/active-table';
+import {LIVE_PROFILE} from './examples';
 import type {Calibration} from '../vision/calibration';
 import type {FrameResult} from '../vision/frame-analyzer';
 import {DEFAULT_APPEARANCE} from './table-renderer';
@@ -40,7 +41,10 @@ import {CAMERA_PRESETS, TableSimulator} from './table-simulator';
       (contextmenu)="$event.preventDefault()"
     ></div>
     <div class="view-controls">
-      <span><app-icon name="cube" [size]="16" /> 3D</span>
+      <span
+        ><app-icon name="cube" [size]="16" />
+        {{ frozen() ? 'Standbild · Tisch außer Sicht' : '3D' }}</span
+      >
       <select
         aria-label="3D-Perspektive"
         #view
@@ -107,12 +111,15 @@ import {CAMERA_PRESETS, TableSimulator} from './table-simulator';
   `,
 })
 export class LiveTable {
+  private readonly profile = inject(LIVE_PROFILE);
   readonly calibration = input.required<Calibration>();
   readonly aspect = input.required<number>();
   private readonly surface = viewChild.required<ElementRef<HTMLElement>>('surface');
   protected readonly gestures = new StageGestures(() => true);
-  protected readonly table = new TableSimulator(TABLE, OVERVIEW, 'landscape');
-  private readonly aligned = computed(() => sourceView(TABLE, this.calibration(), this.aspect()));
+  protected readonly table = new TableSimulator(this.profile, OVERVIEW, 'landscape');
+  private readonly aligned = computed(() =>
+    sourceView(this.profile, this.calibration(), this.aspect()),
+  );
   protected readonly presets = [
     {label: 'Wie im Bild ausrichten', view: () => this.aligned()},
     {label: 'Übersicht', view: () => OVERVIEW},
@@ -126,9 +133,11 @@ export class LiveTable {
   readonly factor = input(1);
   private readonly playback = computed(() => {
     const goal = this.goal();
-    return goal ? replayMotion(goal, TABLE, this.factor()) : null;
+    return goal ? replayMotion(goal, this.profile, this.factor()) : null;
   });
-  private readonly motion = new LiveMotion(TABLE);
+  private readonly motion = new LiveMotion(this.profile);
+  protected readonly frozen = signal(false);
+  private ballColor?: Calibration['ballColor'];
   private last: Situation | null = null;
   private drawHandle = 0;
   private arrival = 0;
@@ -151,7 +160,7 @@ export class LiveTable {
     });
     effect(() => {
       this.table.view();
-      if (this.last) this.table.renderSituation(this.last, this.calibration());
+      if (this.last) this.table.renderSituation(this.last, this.renderColors());
     });
     inject(DestroyRef).onDestroy(() => {
       this.reset();
@@ -163,6 +172,8 @@ export class LiveTable {
     cancelAnimationFrame(this.drawHandle);
     this.drawHandle = 0;
     this.last = null;
+    this.ballColor = undefined;
+    this.frozen.set(false);
     this.motion.reset();
   }
 
@@ -170,6 +181,17 @@ export class LiveTable {
     this.time = result.time;
     this.arrival = performance.now();
     const pose = this.motion.update(result);
+    this.frozen.set(!!result.outsideView);
+    if (result.outsideView) {
+      // Stop any pending animation too. Seeking into a cut may recover the
+      // last table observation from the index even without live history.
+      cancelAnimationFrame(this.drawHandle);
+      this.drawHandle = 0;
+      const last = this.recordedAt(result.time * this.factor()) ?? this.motion.sample(result.time);
+      if (last && last !== this.last) this.draw(last);
+      return;
+    }
+    this.ballColor = result.detectedColor;
     if (!this.clockRate()) {
       cancelAnimationFrame(this.drawHandle);
       this.drawHandle = 0;
@@ -200,16 +222,20 @@ export class LiveTable {
     }
   };
 
+  private renderColors(): Calibration {
+    const cal = this.calibration();
+    return cal.ballColor || !this.ballColor ? cal : {...cal, ballColor: this.ballColor};
+  }
   private draw(pose: Situation): void {
     this.last = pose;
-    this.table.renderSituation(pose, this.calibration());
+    this.table.renderSituation(pose, this.renderColors());
   }
 
   protected viewName(): string {
     const current = this.table.view();
     return (
       this.presets.find((p) => {
-        const v = p.view(TABLE);
+        const v = p.view(this.profile);
         return (
           Math.abs(v.azimuth - current.azimuth) < 0.001 &&
           v.elevation === current.elevation &&
@@ -221,6 +247,6 @@ export class LiveTable {
 
   protected changeView(name: string): void {
     const preset = this.presets.find((p) => p.label === name);
-    if (preset) this.table.setView(preset.view(TABLE), true);
+    if (preset) this.table.setView(preset.view(this.profile), true);
   }
 }

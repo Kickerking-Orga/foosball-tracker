@@ -1,12 +1,12 @@
-import {SHAFT_WINDOW, type ShaftHold} from './shaft-hold';
-import {restoreDeparture} from './departure';
-import {bridgeHeldBall, PASS_BUFFER} from './held-ball';
-import type {GameData} from '../core/models';
-import type {Calibration} from '../vision/calibration';
-import type {FrameResult} from '../vision/frame-analyzer';
-import {distance, type Point} from '../vision/geometry';
-import type {ShotEvent} from '../vision/shot-detector';
-import {TEAM_LABELS, type TableProfile, type Team} from '../vision/table';
+import { SHAFT_WINDOW, type ShaftHold } from './shaft-hold';
+import { restoreDeparture } from './departure';
+import { bridgeHeldBall, PASS_BUFFER } from './held-ball';
+import type { GameData } from '../core/models';
+import type { Calibration } from '../vision/calibration';
+import type { FrameResult } from '../vision/frame-analyzer';
+import { distance, type Point } from '../vision/geometry';
+import type { ShotEvent } from '../vision/shot-detector';
+import { TEAM_LABELS, type TableProfile, type Team } from '../vision/table';
 
 /** Media seconds throughout this index, even for clips filmed in slow motion. */
 export interface Pose {
@@ -16,6 +16,7 @@ export interface Pose {
   covered?: boolean;
   reconstructed?: boolean;
   interrupted?: boolean;
+  outsideView?: boolean;
   speed?: number;
   holding?: FrameResult['holding'];
   /** First figure along each rod, visibility bits, foot direction. */
@@ -36,7 +37,8 @@ export interface GoalChapter {
 export interface ScanRequest {
   /** Optional media time for a bounded, independent seek preview. */
   previewAt?: number;
-  file: File;
+  /** Local files or a same-origin URL from the development gallery. */
+  file: File | string;
   profile: TableProfile;
   calibration: Calibration;
   width: number;
@@ -45,11 +47,11 @@ export interface ScanRequest {
 }
 
 export type ScanMessage =
-  | {type: 'preview'; poses: Pose[]}
-  | {type: 'progress'; time: number; frames: number; poses?: Pose[]; teams?: GameData['teams']}
-  | {type: 'goal'; goal: GoalChapter}
-  | {type: 'done'; frames: number; teams: GameData['teams']}
-  | {type: 'unavailable'};
+  | { type: 'preview'; poses: Pose[] }
+  | { type: 'progress'; time: number; frames: number; poses?: Pose[]; teams?: GameData['teams'] }
+  | { type: 'goal'; goal: GoalChapter }
+  | { type: 'done'; frames: number; teams: GameData['teams'] }
+  | { type: 'unavailable' };
 
 export function clockLabel(time: number, precise = false): string {
   const ticks = precise ? Math.round(time * 100) : Math.floor(time) * 100;
@@ -79,14 +81,15 @@ export function framePose(result: FrameResult, time: number): Pose {
     ball: result.ball ?? (pin || result.coveredBall ? result.tracked : null),
     covered: result.coveredBall,
     reconstructed: result.reconstructed,
-    interrupted: !!(result.goal || result.event || result.departure),
+    outsideView: result.outsideView,
+    interrupted: !!(result.outsideView || result.goal || result.event || result.departure),
     speed: result.speed,
     pin,
     holding: result.holding,
     rods: result.rods.map((r) => [
       r.figures[0] ?? r.rod.figures[0]!,
       r.seen.reduce((bits, yes, i) => bits | (Number(yes) << i), 0),
-      !r.raised ? 0 : r.raisedForward ? 1 : -1,
+      r.tilt ?? (!r.raised ? 0 : r.raisedForward ? 1 : -1),
     ]),
   };
 }
@@ -137,9 +140,16 @@ export function bridgePass(poses: Pose[], factor: number, diameter: number): voi
   }
 }
 
+interface GoalSignature extends Pick<GoalChapter, 'at' | 'team' | 'shot'> {
+  rods?: Pose['rods'];
+  arrival?: { p: Point; t: number }[];
+}
+
 /** A rolling buffer of coordinates only. The video itself stays in the source file. */
 export class GoalCollector {
   private poses: Pose[] = [];
+  private cutSinceGoal = false;
+  private readonly prior: GoalSignature[] = [];
   private shot: ShotEvent | null = null;
   private approach: number | null = null;
 
@@ -151,9 +161,12 @@ export class GoalCollector {
 
   push(result: FrameResult): GoalChapter | null {
     const time = result.time * this.factor;
+    if (result.outsideView) this.cutSinceGoal = true;
     const previous = this.poses.at(-1);
     if (previous && (time < previous.time || time - previous.time > this.factor)) {
       this.poses = [];
+      this.prior.length = 0;
+      this.cutSinceGoal = false;
       this.shot = null;
       this.approach = null;
     } else if (time === previous?.time) return null;
@@ -206,6 +219,41 @@ export class GoalCollector {
     this.shot = null;
     this.approach = null;
     this.poses = [];
+    // Retain a shot and one row of measurements per score. This also covers
+    // highlight compilations after a set, without retaining chapter buffers.
+    const arrival = poses
+      .filter(
+        (p) =>
+          p.time >= at - 0.3 * this.factor &&
+          p.time <= at &&
+          p.ball &&
+          !p.covered &&
+          !p.pin &&
+          !p.reconstructed,
+      )
+      .map((p) => ({ p: p.ball!, t: p.time }));
+    const chapter = {
+      at,
+      team: result.goal,
+      shot,
+      rods: poses.find((p) => p.time === at)?.rods,
+      arrival,
+    };
+    if (
+      this.prior.some((previous) =>
+        replayOf(
+          previous,
+          chapter,
+          this.factor,
+          this.profile?.ballDiameter ?? 35,
+          this.cutSinceGoal && previous === this.prior.at(-1),
+        ),
+      )
+    )
+      return null;
+    this.cutSinceGoal = !!result.outsideView;
+    this.prior.push(chapter);
+    if (this.prior.length > 48) this.prior.shift();
     return {
       team: result.goal,
       at,
@@ -236,4 +284,106 @@ export function poseAt(
   }
   const pose = list[lo - 1];
   return pose && Math.abs(pose.time - time) < 0.05 * factor ? pose : null;
+}
+
+/** A televised slow-motion repeat reuses the actual decoded ball centres.
+ * Similar direction or a second score for the same team is insufficient. */
+export function replayOf(
+  previous: GoalSignature,
+  current: GoalSignature,
+  factor: number,
+  diameter: number,
+  afterCut = false,
+): boolean {
+  const prior = previous.shot,
+    next = current.shot;
+  const dt = (current.at - previous.at) / factor;
+  if (previous.team !== current.team || dt <= 0) return false;
+  const sameRods =
+    previous.rods?.length === 8 &&
+    current.rods?.length === 8 &&
+    previous.rods.every(([offset, seen], i) => {
+      const row = current.rods![i]!;
+      return seen && row[1] && Math.abs(offset - row[0]) < diameter * 0.15;
+    });
+  // An uninterrupted track can score without a distinct shot event.
+  if (sameRods && dt < 15 && repeatedArrival(previous, current, diameter)) return true;
+  if (!prior?.trail || !next?.trail || next.speedKmh > prior.speedKmh * 0.82) return false;
+  // A later montage may repeat only part of the flight. Demand the same
+  // releasing rod, at least one common measured centre, the same lane and
+  // an independently observed match of all eight rod offsets at arrival.
+  if (
+    sameRods &&
+    prior.rod &&
+    prior.rod.index === next.rod?.index &&
+    next.speedKmh < prior.speedKmh * 0.75 &&
+    prior.trail.length >= 3 &&
+    next.trail.length >= 3 &&
+    next.trail.some((s) => prior.trail!.some((p) => distance(s.p, p.p) < diameter * 0.2))
+  ) {
+    const dx = prior.to.x - prior.from.x;
+    if (
+      Math.abs(dx) > 3 * diameter &&
+      (next.to.x - next.from.x) * dx > 0 &&
+      [next.from, next.to].every(
+        (p) =>
+          Math.abs(p.y - prior.from.y - ((p.x - prior.from.x) * (prior.to.y - prior.from.y)) / dx) <
+          diameter * 0.4,
+      )
+    )
+      return true;
+  }
+  if (dt > 15) return false;
+  // Short releases may comprise two frames only. Across a broadcast
+  // cut require the exact same decoded terminal blob, not a close shot.
+  if (
+    afterCut &&
+    dt < 8 &&
+    prior.rod?.index === next.rod?.index &&
+    next.speedKmh < prior.speedKmh * 0.75 &&
+    prior.trail.length >= 2 &&
+    next.trail.length >= 2 &&
+    distance(prior.to, next.to) < 0.01 &&
+    distance(prior.from, prior.to) > diameter * 3
+  )
+    return true;
+  const shared = next.trail.filter((s) =>
+    prior.trail!.some((p) => distance(s.p, p.p) < diameter * 0.25),
+  );
+  return (
+    shared.length >= 4 &&
+    shared.length >= next.trail.length * 0.55 &&
+    distance(shared[0]!.p, shared.at(-1)!.p) > diameter * 7
+  );
+}
+
+/** Compare measurements backwards from the goal. Ignore duplicated frames
+ * and require four distinct matching locations over a slower approach. */
+function repeatedArrival(first: GoalSignature, repeat: GoalSignature, diameter: number): boolean {
+  const a = first.arrival,
+    b = repeat.arrival;
+  if (!a || !b || a.length < 4 || b.length < 4) return false;
+  const end = a.at(-1)!;
+  if (distance(end.p, b.at(-1)!.p) > diameter * 0.12) return false;
+  let previous = end.p,
+    count = 1,
+    limit = a.length - 1;
+  for (let j = b.length - 2; j >= 0; j--) {
+    const sample = b[j]!;
+    if (distance(previous, sample.p) < diameter) continue;
+    for (let i = limit - 1; i >= 0; i--) {
+      const match = a[i]!;
+      if (distance(match.p, sample.p) > diameter * 0.22) continue;
+      limit = i;
+      previous = match.p;
+      if (
+        ++count >= 4 &&
+        Math.abs(end.p.x - match.p.x) > 5 * diameter &&
+        repeat.at - sample.t > 1.3 * (first.at - match.t)
+      )
+        return true;
+      break;
+    }
+  }
+  return false;
 }

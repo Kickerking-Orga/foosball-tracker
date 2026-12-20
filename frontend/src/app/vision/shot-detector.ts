@@ -50,6 +50,7 @@ export const DEFAULT_SHOT_OPTIONS: ShotDetectorOptions = {
 interface Sample {
   p: Point;
   t: number;
+  contact?: Rod;
 }
 
 interface ActiveMove {
@@ -122,6 +123,11 @@ export class ShotDetector {
     this.reset();
     this.last = {p: position, t: time};
     return event;
+  }
+
+  /** Associate the visible foot with this exact launch sample, never a later track. */
+  setContact(rod: Rod, time: number): void {
+    if (this.last?.t === time) this.last.contact = rod;
   }
 
   push(position: Point | null, time: number): ShotEvent | null {
@@ -228,7 +234,7 @@ export class ShotDetector {
     if (!move) {
       return null;
     }
-    const rod = controllingRod(this.profile, move.from.p.x, this.options.reach);
+    const rod = move.from.contact ?? controllingRod(this.profile, move.from.p.x, this.options.reach);
     const event: ShotEvent = {
       time: move.from.t,
       speedKmh: releaseSpeed(move) * 0.0036,

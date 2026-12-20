@@ -227,7 +227,11 @@ export class FrameStepper {
   };
 
   private readonly onTime = () => {
-    if (this.video && !HAS_FRAME_CALLBACK) {
+    if (
+      this.video &&
+      (!HAS_FRAME_CALLBACK ||
+        (this.video.paused && Math.abs(this.time() - this.video.currentTime) > 0.1))
+    ) {
       this.time.set(this.video.currentTime);
     }
   };

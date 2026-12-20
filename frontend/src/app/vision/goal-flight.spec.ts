@@ -4,6 +4,88 @@ import { GoalFlight } from './goal-flight';
 
 describe('motion-blurred goal approaches', () => {
   const shot = (x: number, y = 340) => ({ x, y });
+  it('requires a sustained lateral roll before accepting an isolated coloured arrival', () => {
+    for (const rod of TABLE.rods.filter((r) => r.role === 'attack')) {
+      const direction = rod.team === 'home' ? 1 : -1;
+      const goalX = direction === 1 ? TABLE.length : 0;
+      const release = (ys: number[], arrivalY = 298) => {
+        const flight = new GoalFlight(TABLE);
+        for (const [i, y] of ys.entries()) {
+          const point = { ...shot(rod.x + direction * 24, y), coverage: 0.45 };
+          flight.observe(null, [point], 1 + i * 0.016, true);
+        }
+        const end = { ...shot(goalX - direction * 18, arrivalY), coverage: 0.8 };
+        return flight.observe(null, [end], 1.112, true);
+      };
+      expect(release([350, 334, 322, 310, 302])?.rod).toBe(rod);
+      expect(release([350, 334, 322, 310, 302], 370)).toBeNull();
+      expect(release([350, 334, 342, 310, 302])).toBeNull();
+      expect(release([318, 321, 324, 328, 330])).toBeNull();
+      expect(release([350, 326, 302])).toBeNull();
+    }
+  });
+
+  it('rejects two aligned glints on white markings but accepts a ball-sized arrival', () => {
+    for (const rod of TABLE.rods.filter((r) => r.role === 'attack')) {
+      const direction = rod.team === 'home' ? 1 : -1;
+      const goalX = direction === 1 ? TABLE.length : 0;
+      for (const coverage of [0.25, 1]) {
+        const flight = new GoalFlight(TABLE);
+        flight.setSetup(rod, 1);
+        const start = { ...shot(rod.x + direction * 80), coverage: 0.3 };
+        const end = { ...shot(goalX - direction * 12), coverage };
+        flight.observe(null, [start], 1.02);
+        const event = flight.observe(null, [end], 1.05);
+        if (coverage === 1) expect(event?.kind).toBe('shot');
+        else expect(event).toBeNull();
+      }
+    }
+  });
+
+  it('requires a second aligned fragment when a coloured ball leaves a hidden pin', () => {
+    for (const split of [true, false]) {
+      const flight = new GoalFlight(TABLE);
+      flight.observe(null, split ? [shot(205), shot(125)] : [shot(205)], 1, true);
+      const event = flight.observe(null, [shot(41)], 1 + 1 / 60, true);
+      if (split) expect(event?.kind).toBe('shot');
+      else expect(event).toBeNull();
+    }
+  });
+
+  it('follows a measured release to a ball-sized coloured streak on either end', () => {
+    for (const reverse of [true, false]) {
+      const flight = new GoalFlight(TABLE);
+      const at = (x: number) => shot(reverse ? TABLE.length - x : x);
+      flight.observe(at(310), [], 1, true);
+      flight.observe(at(222), [], 1.016, true);
+      flight.observe(null, [at(144)], 1.032, true);
+      const event = flight.observe(null, [{ ...at(65), coverage: 0.9 }], 1.048, true);
+      expect(event?.rod?.team).toBe(reverse ? 'home' : 'away');
+      expect(event?.trail?.map((s) => s.t)).toEqual([1, 1.016, 1.032, 1.048]);
+    }
+  });
+
+  it('rejects stale, small, misaligned and unconfirmed patches by a keeper', () => {
+    for (const [confirmed, coverage, y, dt] of [
+      [true, 0.35, 340, 0.033],
+      [true, 1, 405, 0.033],
+      [true, 1, 340, 0.15],
+      [false, 1, 340, 0.033],
+    ] as const) {
+      const flight = new GoalFlight(TABLE);
+      if (confirmed) flight.observe(shot(306), [], 1, true);
+      flight.observe(shot(304), [], 1.016, true);
+      expect(flight.observe(null, [{ ...shot(74, y), coverage }], 1 + dt, true)).toBeNull();
+    }
+  });
+
+  it('rejects a lateral keeper flash paired with stale possession', () => {
+    const flight = new GoalFlight(TABLE);
+    flight.observe(shot(318), [], 1, true);
+    flight.observe(null, [shot(251, 323)], 3, true);
+    expect(flight.observe(null, [shot(64, 262)], 3 + 1 / 60, true)).toBeNull();
+  });
+
   it('does not pair a flash at a pinned foot with a goal reflection one frame later', () => {
     for (const reverse of [false, true]) {
       const at = (x: number) => shot(reverse ? TABLE.length - x : x);
@@ -54,6 +136,24 @@ describe('motion-blurred goal approaches', () => {
       const result = flight.observe(null, [shot(70)], 1.17);
       if (complete) expect(result?.rod?.team).toBe('away');
       else expect(result).toBeNull();
+    }
+  });
+
+  it('keeps the release of a long coloured clearance only with a continuous trail', () => {
+    for (const complete of [true, false]) {
+      const flight = new GoalFlight(TABLE);
+      flight.setSetup(TABLE.rods[7]!, 1);
+      const points = [920, 770, 620, 470, 320, 170];
+      for (const [i, x] of points.entries()) {
+        if (!complete && (i === 2 || i === 3)) continue;
+        expect(flight.observe(null, [shot(x)], 1 + i * 0.045, true)).toBeNull();
+      }
+      const result = flight.observe(null, [shot(50)], 1.27, true);
+      if (!complete) expect(result).toBeNull();
+      else {
+        expect(result?.rod?.index).toBe(7);
+        expect(result?.trail?.[0]?.p.x).toBe(920);
+      }
     }
   });
 

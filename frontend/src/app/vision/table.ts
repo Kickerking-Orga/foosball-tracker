@@ -68,7 +68,7 @@ export interface TableProfile {
 }
 
 export type FieldMarking =
-  | { kind: 'line'; points: Point[] }
+  | { kind: 'line'; points: Point[]; area?: 'penalty' | 'goal' }
   | { kind: 'circle'; center: Point; radius: number }
   /** Angles in degrees, counter-clockwise from +x. */
   | { kind: 'arc'; center: Point; radius: number; from: number; to: number }
@@ -107,13 +107,14 @@ export interface RodConfig {
 /** Field lines; a size of 0 leaves the element out. Distances are measured from the goal line. */
 export interface MarkingsConfig {
   lineWidth: number;
+  centerLine?: boolean;
   centerCircleRadius: number;
   kickOffSpotRadius: number;
   penaltyArea: { depth: number; width: number };
   goalArea: { depth: number; width: number };
   /** Arc in front of the penalty area; only the part outside the area is drawn. */
   penaltyArc: { center: number; radius: number };
-  spot: { distance: number; radius: number };
+  spot: { distance: number; radius: number; sideDots?: {offset: number; radius: number}[] };
 }
 
 /**
@@ -184,11 +185,15 @@ function fieldMarkings(m: MarkingsConfig, L: number, W: number): FieldMarking[] 
   const axis = W / 2;
   const end = (far: boolean): FieldMarking[] => {
     const at = (x: number, y: number): Point => (far ? {x: L - x, y: W - y} : {x, y});
-    const box = ({depth, width}: { depth: number; width: number }): FieldMarking[] =>
+    const box = (
+      {depth, width}: {depth: number; width: number},
+      area: 'penalty' | 'goal',
+    ): FieldMarking[] =>
       depth > 0 && width > 0
       ? [
           {
             kind: 'line',
+            area,
             points: [
               at(0, axis - width / 2),
               at(depth, axis - width / 2),
@@ -198,7 +203,7 @@ function fieldMarkings(m: MarkingsConfig, L: number, W: number): FieldMarking[] 
           },
         ]
       : [];
-    const marks = [...box(m.penaltyArea), ...box(m.goalArea)];
+    const marks = [...box(m.penaltyArea, 'penalty'), ...box(m.goalArea, 'goal')];
     const {center, radius} = m.penaltyArc;
     // Only the part outside the penalty area is drawn.
     const inside = (m.penaltyArea.depth - center) / radius;
@@ -216,18 +221,24 @@ function fieldMarkings(m: MarkingsConfig, L: number, W: number): FieldMarking[] 
     if (m.spot.radius > 0) {
       marks.push({kind: 'dot', center: at(m.spot.distance, axis), radius: m.spot.radius});
     }
+    for (const {offset, radius} of m.spot.sideDots ?? []) {
+      for (const y of [axis - offset, axis + offset]) {
+        marks.push({kind: 'dot', center: at(m.spot.distance, y), radius});
+      }
+    }
     return marks;
   };
 
-  const center: FieldMarking[] = [
-    {
+  const center: FieldMarking[] = [];
+  if (m.centerLine !== false) {
+    center.push({
       kind: 'line',
       points: [
         {x: L / 2, y: 0},
         {x: L / 2, y: W},
       ],
-    },
-  ];
+    });
+  }
   if (m.centerCircleRadius > 0) {
     center.push({kind: 'circle', center: {x: L / 2, y: axis}, radius: m.centerCircleRadius});
   }
@@ -294,6 +305,12 @@ export function targetGoalX(profile: TableProfile, team: Team): number {
 export function goalMouth(profile: TableProfile): { min: number; max: number } {
   const center = profile.width / 2;
   return {min: center - profile.goalWidth / 2, max: center + profile.goalWidth / 2};
+}
+
+/** Outer toe arc plus the ball radius and 10% of its diameter for projection uncertainty. */
+export function maxContactReach(profile: TableProfile): number {
+  const {pivotToFoot, footDepth} = profile.figure;
+  return Math.hypot(pivotToFoot, footDepth / 2) + 0.6 * profile.ballDiameter;
 }
 
 /** Nearest rod whose figures can play a ball at position x, or null if the ball is between rods. */

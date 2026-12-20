@@ -1,5 +1,6 @@
-import {colorDistance, isWhitish, luminance, type FrameData, type Rgb} from './color';
-import type {Point} from './geometry';
+import { BallPigment } from './ball-pigment';
+import { colorDistance, isWhitish, luminance, type FrameData, type Rgb } from './color';
+import type { Point } from './geometry';
 
 export interface BallDetectorOptions {
   /** White ball: every RGB channel must reach this value. */
@@ -8,6 +9,8 @@ export interface BallDetectorOptions {
   maxSpread: number;
   /** Calibrated ball colour; replaces the white test when set. */
   ballColor?: Rgb;
+  /** A known pitch is more reliable than an introductory broadcast frame. */
+  surfaceColor?: Rgb;
   colorTolerance: number;
   /** Minimum brightness change against the learned background. */
   minContrast: number;
@@ -32,7 +35,7 @@ const MIN_CORE_FILL = 0.7;
 const STRONG_CANDIDATE = 1;
 const WEAK_CANDIDATE = 2;
 const VISITED = 4;
-const DIRECTIONS = Array.from({length: 12}, (_, i) => {
+const DIRECTIONS = Array.from({ length: 12 }, (_, i) => {
   const angle = (i * Math.PI) / 6;
   return [Math.cos(angle), Math.sin(angle)] as const;
 });
@@ -80,8 +83,28 @@ export interface BlobGroup<T extends Blob> extends Blob {
  * The background model hides static white things such as field markings or rod reflections.
  */
 export class BallDetector {
+  private readonly pigment: BallPigment;
+
+  get detectedColor() {
+    return this.pigment.detectedColor;
+  }
+  get warmPitch(): boolean {
+    return this.pigment.warmPitch;
+  }
+  get redBall(): boolean {
+    return this.pigment.red;
+  }
+
+  get pigmented(): boolean {
+    return this.pigment.active;
+  }
+
   private background: Float32Array | null = null;
   private skipped = 0;
+  private lightPitch = false;
+  private previousRim: Point | null = null;
+  /** Confirmed partial outline in image coordinates, for rendering only. */
+  partial: Point | null = null;
   private readonly candidates: Uint8Array;
   private readonly previous: Uint8Array;
   private readonly motion: Uint8Array;
@@ -98,7 +121,9 @@ export class BallDetector {
     private readonly options: BallDetectorOptions = DEFAULT_BALL_OPTIONS,
     /** 1 at printed lines, 2 at dots, including the tolerance for calibration offsets. */
     private readonly fieldLines?: Uint8Array,
+    private readonly teams?: readonly Rgb[],
   ) {
+    this.pigment = new BallPigment(fieldMask, options.ballColor, teams);
     this.candidates = new Uint8Array(width * height);
     this.previous = new Uint8Array(width * height);
     this.motion = new Uint8Array(width * height);
@@ -108,6 +133,8 @@ export class BallDetector {
 
   reset(): void {
     this.background = null;
+    this.pigment.reset();
+    this.partial = this.previousRim = null;
     this.skipped = 0;
     this.previous.fill(0);
     this.movingPixels = 0;
@@ -127,7 +154,7 @@ export class BallDetector {
   ): Blob | null {
     let best: Blob | null = null;
     let bestScore = Infinity;
-    for (const {x, y, area, sizeCost, strong} of this.detectCandidates(
+    for (const { x, y, area, sizeCost, strong } of this.detectCandidates(
       frame,
       expectedRadiusAt,
       predicted,
@@ -138,7 +165,7 @@ export class BallDetector {
       const score = sizeCost + (strong ? 0 : 1) + proximity;
       if (score < bestScore) {
         bestScore = score;
-        best = {x, y, area};
+        best = { x, y, area };
       }
     }
     return best;
@@ -150,7 +177,9 @@ export class BallDetector {
     expectedRadiusAt: (x: number, y: number) => number,
     predicted: Point | null,
   ): BallCandidate[] {
-    const {data} = frame;
+    const previous = this.previousRim;
+    this.previousRim = this.partial = null;
+    const { data } = frame;
     const n = this.width * this.height;
     if (!this.background) {
       if (this.skipped++ < this.options.warmupFrames) {
@@ -162,8 +191,13 @@ export class BallDetector {
       return [];
     }
 
+    const colored = this.pigment.find(frame, expectedRadiusAt, predicted, this.motion);
+    if (colored) {
+      this.movingPixels = this.pigment.movingPixels;
+      return colored;
+    }
     const bg = this.background;
-    const {ballColor, minContrast, backgroundRate, candidateRate} = this.options;
+    const { ballColor, minContrast, backgroundRate, candidateRate } = this.options;
     // Printed lines can swallow a whole resting ball in the initial background.
     // Test the footprint independently wherever the print mask overlaps white pixels.
     let disc: BallCandidate | null = null;
@@ -187,10 +221,19 @@ export class BallDetector {
       this.motion[i] = moving ? STRONG_CANDIDATE : 0;
       if (moving) this.movingPixels++;
       this.previous[i] = min;
-      if (!ballColor && this.fieldLines?.[i] && isWhitish(r, g, b, 150, 40)) {
+      if (!ballColor && (this.fieldLines?.[i] || min > 200) && isWhitish(r, g, b, 150, 40)) {
         const x = i % this.width;
         const y = (i - x) / this.width;
         const radius = expectedRadiusAt(x, y);
+        if (this.lightPitch && !this.previousRim && min > 200 && !this.fieldLines?.[i]) {
+          const rim = this.crescent(data, x, y, radius);
+          if (rim) {
+            this.previousRim = rim;
+            if (previous && Math.hypot(previous.x - rim.x, previous.y - rim.y) < 2 * radius) {
+              this.partial = rim;
+            }
+          }
+        }
         const cost = this.discCost(data, x, y, radius);
         if (cost < (disc?.sizeCost ?? Infinity)) {
           disc = {
@@ -239,6 +282,24 @@ export class BallDetector {
       // When a figure uncovers a printed dot, its bright edge can extend beyond
       // the marking mask. Such a small patch may support an existing track only.
       const onDot = this.fieldLines?.[Math.floor(group.y) * this.width + Math.floor(group.x)] === 2;
+      if (!ballColor && radius >= 2.4 && (!onDot || group.area >= expectedArea / 3)) {
+        const near =
+          predicted && Math.hypot(group.x - predicted.x, group.y - predicted.y) < 2 * radius;
+        // A blurred shot spreads light over a larger footprint. Preserve it
+        // only if a moving foreground was already being tracked.
+        const streak =
+          !!predicted &&
+          group.area > expectedArea * 1.1 &&
+          group.parts.some((part) => {
+            if (part.area < expectedArea / 2) return false;
+            let moving = 0;
+            for (let i = part.start; i < part.end; i++) {
+              if (this.motion[this.pixels[i]!]) moving++;
+            }
+            return moving > part.area / 2;
+          });
+        if (!this.whiteRim(data, group, radius, !!near, onDot, streak)) continue;
+      }
       matches.push({
         x: group.x,
         y: group.y,
@@ -283,6 +344,97 @@ export class BallDetector {
     return warm >= DIRECTIONS.length / 3;
   }
 
+  /** Green turf can be bright enough to pass an absolute white threshold.
+   * Check support around the candidate against the local pitch brightness.
+   * A narrow line or spot cannot fill both sides of the projected disk. */
+  private whiteRim(
+    data: Uint8ClampedArray,
+    p: Point,
+    radius: number,
+    near: boolean,
+    dot: boolean,
+    streak: boolean,
+  ): boolean {
+    let rim = 0;
+    let bright = 0;
+    let surrounding = 0;
+    let print = false;
+    for (const [dx, dy] of DIRECTIONS) {
+      const x = Math.floor(p.x + dx * radius * (dot ? 0.87 : 0.76));
+      const y = Math.floor(p.y + dy * radius * (dot ? 0.87 : 0.76));
+      if (x < 0 || y < 0 || x >= this.width || y >= this.height) continue;
+      if (this.fieldLines?.[y * this.width + x]) print = true;
+      const j = 4 * (y * this.width + x);
+      const min = Math.min(data[j]!, data[j + 1]!, data[j + 2]!);
+      if (isWhitish(data[j]!, data[j + 1]!, data[j + 2]!, 140, 50)) {
+        rim++;
+        if (min >= 170) bright++;
+      }
+      const u = Math.floor(p.x + dx * radius * 1.5);
+      const v = Math.floor(p.y + dy * radius * 1.5);
+      if (u < 0 || v < 0 || u >= this.width || v >= this.height) continue;
+      const k = 4 * (v * this.width + u);
+      if (Math.min(data[k]!, data[k + 1]!, data[k + 2]!) >= 110) surrounding++;
+    }
+    // A cross or an arc can extend beyond the calibrated mask. A single
+    // unmarked centre pixel doesn't make the rim independent of the paint.
+    if (dot || (this.lightPitch && print && !streak)) return bright >= 8;
+    const support = this.lightPitch && !streak && surrounding >= 4 ? bright : rim;
+    return support >= (near || !this.lightPitch ? 5 : 7);
+  }
+
+  /** A white crescent beside a coloured figure is only evidence for the
+   * display. Require a compact bright patch away from the printed lines. */
+  private crescent(data: Uint8ClampedArray, x: number, y: number, radius: number): Point | null {
+    if (!this.teams?.length || radius < 2.5) return null;
+    const margin = Math.ceil(2 * radius);
+    if (x < margin || y < margin || x >= this.width - margin || y >= this.height - margin)
+      return null;
+    let white = 0,
+      figure = 0,
+      sumX = 0,
+      sumY = 0,
+      fx = 0,
+      fy = 0;
+    for (let dy = -margin; dy <= margin; dy++) {
+      for (let dx = -margin; dx <= margin; dx++) {
+        const d = dx * dx + dy * dy;
+        if (d > 4 * radius * radius) continue;
+        const i = (y + dy) * this.width + x + dx;
+        const j = i * 4;
+        const r = data[j]!,
+          g = data[j + 1]!,
+          b = data[j + 2]!;
+        if (isWhitish(r, g, b, 180, 48)) {
+          if (this.fieldLines?.[i] || !this.fieldMask[i]) return null;
+          white++;
+          sumX += dx;
+          sumY += dy;
+        } else if (
+          d <= radius * radius &&
+          Math.max(r, g, b) - Math.min(r, g, b) > 40 &&
+          this.teams.some((c) => colorDistance(r, g, b, c) < 36)
+        ) {
+          figure++;
+          fx += dx;
+          fy += dy;
+        }
+      }
+    }
+    const area = Math.PI * radius * radius;
+    if (white < area * 0.16 || white > area * 0.66 || figure < area * 0.18) return null;
+    const cx = x + 0.5 + (sumX / white + fx / figure) / 2;
+    const cy = y + 0.5 + (sumY / white + fy / figure) / 2;
+    for (const [dx, dy] of DIRECTIONS) {
+      const u = Math.floor(cx + dx * radius * 1.52);
+      const v = Math.floor(cy + dy * radius * 1.52);
+      if (u < 0 || v < 0 || u >= this.width || v >= this.height) return null;
+      const j = 4 * (v * this.width + u);
+      if (isWhitish(data[j]!, data[j + 1]!, data[j + 2]!, 170, 45)) return null;
+    }
+    return { x: cx, y: cy };
+  }
+
   /** Sample two concentric rings in units of the local projected radius. Lines
    * are too narrow to fill the inner ring, larger white surfaces fill both. */
   private discCost(data: Uint8ClampedArray, x: number, y: number, radius: number): number {
@@ -305,11 +457,13 @@ export class BallDetector {
     }
     // A round spot can also have a solid centre. Require evidence closer
     // to the perimeter than on narrow lines where the ball blends into print.
-    const innerRadius = radius * (this.fieldLines?.[y * this.width + x] === 2 ? 0.84 : 0.66);
+    const innerRadius = radius * (this.fieldLines?.[y * this.width + x] === 2 ? 0.84 : 0.77);
     let hits = 0,
       clear = 0,
       spill = 0,
-      contrast = 0;
+      contrast = 0,
+      bright = 0,
+      lightPitch = 0;
     for (const [dx, dy] of DIRECTIONS) {
       const inner =
         (y + Math.round(innerRadius * dy)) * this.width + x + Math.round(innerRadius * dx);
@@ -321,17 +475,22 @@ export class BallDetector {
       // Keep the centre on the field and require most of the disk in clear view.
       if (isWhitish(data[j]!, data[j + 1]!, data[j + 2]!, 135, 40)) {
         hits++;
+        if (Math.min(data[j]!, data[j + 1]!, data[j + 2]!) >= 168) bright++;
         if (this.fieldMask[inner]) clear++;
       }
       if (isWhitish(data[k]!, data[k + 1]!, data[k + 2]!, 140, 50)) spill++;
+      if (Math.min(data[k]!, data[k + 1]!, data[k + 2]!) >= 110) lightPitch++;
       contrast += data[j + 1]! - data[k + 1]!;
     }
     if (
       hits < 11 ||
+      (this.lightPitch &&
+        (lightPitch >= 4 || this.fieldLines?.[y * this.width + x]) &&
+        bright < 10) ||
       clear < 7 ||
       spill > 4 ||
       contrast < 12 * 32 ||
-      this.onWarmSurface(data, {x, y}, radius)
+      this.onWarmSurface(data, { x, y }, radius)
     )
       return Infinity;
     return 0.15 + (12 - hits + spill) / 16;
@@ -362,6 +521,11 @@ export class BallDetector {
       }
     }
     const field = median(histogram);
+    // On a shaded pitch a real ball near a light post can be much dimmer
+    // than the post itself. Reserve the bright-rim test for light turf.
+    const c = this.options.surfaceColor;
+    const surface = c ? luminance(c.r, c.g, c.b) : field;
+    this.lightPitch = surface + this.options.minContrast >= this.options.minBrightness;
     for (let i = 0; i < n; i++) {
       if (ball[i]) {
         background[i] = field;
@@ -371,7 +535,7 @@ export class BallDetector {
   }
 
   private ballColored(r: number, g: number, b: number): boolean {
-    const {ballColor, colorTolerance, minBrightness, maxSpread} = this.options;
+    const { ballColor, colorTolerance, minBrightness, maxSpread } = this.options;
     return ballColor
       ? colorDistance(r, g, b, ballColor) <= colorTolerance
       : isWhitish(r, g, b, minBrightness, maxSpread);
@@ -459,7 +623,7 @@ export class BallDetector {
     }
 
     let filled = 0;
-    for (const {start, end} of group.parts) {
+    for (const { start, end } of group.parts) {
       for (let k = start; k < end; k++) {
         const i = this.pixels[k]!;
         if (inCore(i % this.width, Math.floor(i / this.width))) {
@@ -503,7 +667,7 @@ export class BallDetector {
 
   private learn(parts: Fragment[], frame: FrameData): void {
     const bg = this.background!;
-    const {data} = frame;
+    const { data } = frame;
     const rate = this.options.backgroundRate;
     for (const part of parts) {
       for (let k = part.start; k < part.end; k++) {
@@ -516,7 +680,7 @@ export class BallDetector {
 
   /** 4-connected components of the candidate mask. Consumes the mask. */
   private *fragments(candidates = this.candidates): Generator<Fragment> {
-    const {width, height, stack, pixels, fieldLines} = this;
+    const { width, height, stack, pixels, fieldLines } = this;
     const unvisited = (i: number) => candidates[i]! > 0 && candidates[i]! < VISITED;
     let stored = 0;
     for (let seed = 0; seed < candidates.length; seed++) {
@@ -607,7 +771,7 @@ export function mergeFragments<T extends Blob>(
     const reach = 1.6 * expectedRadiusAt(blob.x, blob.y);
     const group = groups.find((g) => Math.hypot(g.x - blob.x, g.y - blob.y) < reach);
     if (!group) {
-      groups.push({x: blob.x, y: blob.y, area: blob.area, parts: [blob]});
+      groups.push({ x: blob.x, y: blob.y, area: blob.area, parts: [blob] });
       continue;
     }
     const area = group.area + blob.area;

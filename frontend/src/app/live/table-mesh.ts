@@ -17,7 +17,7 @@ import {
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {FigureShape, Rod, TableProfile, Team} from '../vision/table';
-import {bumperSeat, shaft} from './simulator-camera';
+import {bumperSeat, counterDepth, recessedGoal, shaft} from './simulator-camera';
 import type {TableStyle} from './table-styles';
 
 export interface Materials {
@@ -160,6 +160,34 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
       }
       parts.box(m.trim, L / 2, outer, H * 0.1, length, 2, 27);
       parts.box(m.accent, L / 2, outer, -F * 0.05, length, 2, 5);
+    } else if (style === 'garlando') {
+      // Satin alloy corner guards, two thin reveals and a colour-matched centre panel.
+      parts.box(m.wood, L / 2, y + side * t * 0.42, H + 4, length - 10, t * 0.7, 2);
+      parts.box(m.accent, L / 2, outer, -F * 0.18, length, 3, 21);
+      parts.box(m.trim, L / 2, outer, -F * 0.32, length, 3, 5);
+      for (const x of [-d + 15, L + d - 15]) {
+        parts.box(m.steel, x, outer, (H - F) / 2, 30, 7, H + F, 3);
+      }
+      for (let i = -2; i <= 2; i++) {
+        const fin = new BoxGeometry(17, 3, 54).rotateY(-0.48 * side);
+        parts.add(
+          m.team[side < 0 ? 'home' : 'away'],
+          fin,
+          L / 2 + i * 27,
+          outer + side * 2,
+          -F * 0.18,
+        );
+      }
+    } else if (style === 'tornado') {
+      // Deep two-part case with a metal seam and rubber guards at the black top edge.
+      parts.box(m.trim, L / 2, outer, H - 9, length, 4, 22, 2);
+      parts.box(m.trim, L / 2, outer, -F * 0.22, length, 5, 28, 2);
+      parts.box(m.steel, L / 2, outer + side * 3, -F * 0.22, length, 2, 5);
+      for (const x of [0.12 * L, 0.88 * L]) {
+        parts.box(m.rubber, x, outer + side * 5, -F * 0.22, 46, 10, 70, 5);
+        parts.box(m.steel, x, outer + side * 12, -F * 0.22, 30, 8, 52, 4);
+        parts.box(m.dark, x, outer + side * 16, -F * 0.22, 23, 3, 6);
+      }
     } else {
       parts.box(m.steel, L / 2, y + side * t * 0.8, H + 3.6, length - 14, 1.8, 0.7);
     }
@@ -223,6 +251,12 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
       } else if (style === 'ullrich') {
         parts.box(m.wood, middle, cy, H + 4, d * 0.79, cheek * 0.9, 3, 1);
         parts.box(m.accent, x + side * d * 0.82, cy, H + 6, 6, cheek * 0.83, 1);
+      } else if (style === 'garlando') {
+        parts.box(m.wood, middle, cy, H + 4, d, cheek, 4, 2);
+        parts.box(m.accent, x + side * d, cy, H - 8, 3, cheek, 9);
+      } else if (style === 'tornado') {
+        parts.box(m.trim, x + side * d, cy, -F * 0.22, 4, cheek, 28);
+        parts.box(m.steel, x + side * (d + 2), cy, -F * 0.22, 2, cheek, 5);
       }
       parts.box(
         m.team[team],
@@ -237,22 +271,35 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
       parts.box(m.liner, x - side, cy, H / 2, 2, cheek, H);
       parts.box(m.trim, x - side * 2, W / 2 + dir * (G / 2 + 3), h / 2, 5, 6, h);
     }
-    // A clear guard above the goal lets the keeper rotate into the recess. The counter
-    // and solid cap stay behind the travel of its foot, even from a low camera.
-    parts.box(m.glazing, x + side * d * 0.275, W / 2, h + 2, d * 0.55, G, 4);
-    parts.box(m.trim, x + side * d * 0.775, W / 2, (h + H) / 2, d * 0.45, G, H - h);
-    parts.box(m.trim, x + side * d * 0.775, W / 2, H + 1, d * 0.45, G, 5, 2);
-    parts.box(m.team[team], x + side * d * 0.55, W / 2, H + 4, 10, G + 18, 3, 1);
-    const counterX = x + side * d * 0.74;
+    // Keep the recessed keeper's swing clear. Conventional goal walls instead have a
+    // solid lintel and a continuous cap above the mouth.
+    if (recessedGoal(profile)) {
+      parts.box(m.glazing, x + side * d * 0.275, W / 2, h + 2, d * 0.55, G, 4);
+      parts.box(m.trim, x + side * d * 0.775, W / 2, (h + H) / 2, d * 0.45, G, H - h);
+      parts.box(m.trim, x + side * d * 0.775, W / 2, H + 1, d * 0.45, G, 5, 2);
+      parts.box(m.team[team], x + side * d * 0.55, W / 2, H + 4, 10, G + 18, 3, 1);
+    } else {
+      parts.box(m.liner, middle, W / 2, (h + H) / 2, d, G, H - h);
+      parts.box(style === 'garlando' ? m.wood : m.trim, middle, W / 2, H + 1, d, G, 5, 2);
+    }
+    const counterX = x + side * d * counterDepth(profile);
     parts.cylinder(m.steel, counterX, W / 2, H + 18, 3.8, 246);
     for (const dir of [-1, 1])
       parts.box(m.rubber, counterX, W / 2 + dir * 124, H + 15, 28, 12, 30, 3);
+    if (style === 'tornado') {
+      const setsY = W / 2 - side * 262;
+      parts.cylinder(m.steel, counterX, setsY, H + 18, 3.5, 86);
+      for (const dir of [-1, 1])
+        parts.box(m.dark, counterX, setsY + dir * 43, H + 15, 23, 13, 30, 4);
+      for (let i = 0; i < 3; i++)
+        parts.cylinder(m.team[team], counterX, setsY + side * (i * 13 + 4), H + 18, 15, 9);
+    }
   }
   return parts.group('Cabinet');
 }
 
 /** A continuous moulded shell with rounded rectangular sections from toe to collar. */
-export function playerBody(shape: FigureShape): BufferGeometry {
+export function playerBody(shape: FigureShape, style: TableStyle = 'classic'): BufferGeometry {
   const {chestWidth: w, footWidth: f, footDepth: d, pivotToFoot: h, headAbovePivot: head} = shape;
   const rings = [
     [-h, f * 0.87, d * 0.87],
@@ -272,11 +319,25 @@ export function playerBody(shape: FigureShape): BufferGeometry {
     [head * 0.45, w * 0.46, d * 0.52],
     [head * 0.53, w * 0.46, d * 0.52],
   ];
+  if (style === 'tornado') {
+    // Flat striking face, square shoulders and the narrow stem above the boot.
+    rings[3] = [-h * 0.72, f, d * 0.83];
+    rings[4] = [-h * 0.68, f * 0.71, d * 0.59];
+    rings[5] = [-h * 0.35, f * 0.71, d * 0.59];
+    rings[7] = [-h * 0.22, w, d];
+    rings[8] = [-h * 0.17, w, d];
+    rings[9] = [-h * 0.07, w, d];
+  } else if (style === 'garlando') {
+    rings[4] = [-h * 0.69, f * 0.73, d * 0.57];
+    rings[5] = [-h * 0.44, w * 0.7, d * 0.63];
+    rings[6] = [-h * 0.3, w * 0.78, d * 0.79];
+  }
   const points: number[] = [],
     indices: number[] = [],
     uv: number[] = [];
   const sides = 16;
-  const round = (n: number) => Math.sign(n) * Math.abs(n) ** 0.55;
+  const exponent = style === 'tornado' ? 0.36 : 0.55;
+  const round = (n: number) => Math.sign(n) * Math.abs(n) ** exponent;
   rings.forEach(([z, width, depth], j) => {
     for (let i = 0; i < sides; i++) {
       const a = (i * 2 * Math.PI) / sides;
@@ -313,7 +374,18 @@ export function playingRod(
   const gripStart = handle.y - side * grip;
   parts.cylinder(m.steel, 0, (far.y + gripStart) / 2, 0, D / 2, rod.length - grip);
   parts.cylinder(m.rubber, 0, far.y + side * 4.5, 0, D * 0.55, 9);
-  if (style === 'ullrich') {
+  if (style === 'tornado') {
+    // A tapered octagonal grip, with fine seams and the exposed steel end cap.
+    const handleShape = new CylinderGeometry(D * 1.14, D * 1.01, grip, 8).toNonIndexed();
+    if (side < 0) handleShape.rotateX(Math.PI);
+    handleShape.computeVertexNormals();
+    parts.add(m.accent, handleShape, 0, gripStart + side * grip * 0.5, 0);
+    for (const u of [0.04, 0.11, 0.88, 0.95]) {
+      const seam = new TorusGeometry(D * (1.01 + u * 0.13), 1.1, 4, 8).rotateX(Math.PI / 2);
+      parts.add(m.trim, seam, 0, gripStart + side * grip * u, 0);
+    }
+    parts.cylinder(m.steel, 0, gripStart + side * (grip - 0.9), 0, D * 0.4, 2);
+  } else if (style === 'ullrich') {
     // A removable faceted handle with a screw cap and two collars.
     const handleShape = new CylinderGeometry(D * 1.08, D * 0.99, grip * 0.88, 10);
     if (side < 0) handleShape.rotateX(Math.PI);
@@ -346,10 +418,10 @@ export function playingRod(
       24,
     );
     if (side < 0) geometry.rotateX(Math.PI);
-    parts.add(m.rubber, geometry, 0, gripStart, 0);
+    parts.add(style === 'garlando' ? m.team[rod.team] : m.rubber, geometry, 0, gripStart, 0);
     for (const u of [0.07, 0.9])
       parts.cylinder(
-        style === 'leonhart' ? m.accent : m.team[rod.team],
+        style === 'leonhart' ? m.accent : style === 'garlando' ? m.liner : m.team[rod.team],
         0,
         gripStart + side * grip * u,
         0,
@@ -368,16 +440,16 @@ export function playingRod(
     parts.cylinder(m.rubber, 0, y + sign * 7.5, 0, D * 0.92, 15);
     parts.cylinder(m.steel, 0, y + sign * 16, 0, D * 0.84, 2);
   }
-  const body = playerBody(f);
+  const body = playerBody(f, style);
   for (const y of rod.figures) {
     parts.add(paint, body.clone(), 0, y, 0);
     const head = new SphereGeometry(f.headAbovePivot * 0.29, 16, 12).scale(1, 0.95, 1);
     parts.add(paint, head, 0, y, f.headAbovePivot * 0.71);
     for (const sign of [-1, 1]) {
-      if (style === 'ullrich') {
+      if (style === 'ullrich' || style === 'tornado') {
         const pin = new TorusGeometry(2.4, 0.85, 5, 12).rotateY(Math.PI / 2);
         parts.add(m.dark, pin, sign * f.footDepth * 0.51, y, 0);
-      } else {
+      } else if (style !== 'garlando') {
         const bolt = new CylinderGeometry(4.5, 4.5, 2, 12).rotateZ(Math.PI / 2);
         parts.add(m.steel, bolt, sign * f.footDepth * 0.51, y, 0);
         parts.box(m.trim, sign * (f.footDepth * 0.51 + 1), y, 0, 0.4, 5, 1.2);

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {FigureLocator} from './figure-detector';
+import {distinctTeamColors, FigureLocator} from './figure-detector';
 import {LEONHART_PRO_TOURNAMENT as table} from './leonhart';
 import type {Rgb} from './color';
 import type {Point} from './geometry';
@@ -43,6 +43,27 @@ function scene(project: (point: Point, z: number) => Point) {
 }
 
 describe('figure positions against difficult backgrounds', () => {
+  it('distinguishes opposing kits from a single kit in sun and shade', () => {
+    const blue = {r: 12, g: 66, b: 164};
+    expect(distinctTeamColors({home: blue, away: {r: 72, g: 126, b: 224}})).toBe(false);
+    expect(distinctTeamColors({home: blue, away: colors.home})).toBe(true);
+    expect(distinctTeamColors(colors)).toBe(true);
+  });
+
+  it.each([30, 40, -30, -40])('measures a partial %i° turn in each attack direction', (angle) => {
+    for (const index of [2, 5]) {
+      const project = ({x, y}: Point, z: number) => ({
+        x: y + 20,
+        y: 55 + x * 0.51 - 0.06 * (z - table.rodHeight),
+      });
+      const {drawRod, locate} = scene(project);
+      drawRod(table.rods[index]!, index === 2 ? -angle : angle);
+      const observation = locate()[index]!;
+      expect(observation.raised).toBe(false);
+      expect(Math.abs(observation.tilt! * 90 - angle)).toBeLessThan(12);
+    }
+  });
+
   it('finds a dark goalie in front of a dark goal by the interruption of the silver rod', () => {
     // Camera behind the opposite goal. At rod height the goalie is above the field outline.
     const project = ({x, y}: Point, z: number) => ({x: y, y: 120 + 0.5 * x - z * 0.8});
@@ -208,6 +229,29 @@ describe('figure positions against difficult backgrounds', () => {
     },
   );
 
+  it.each([1, -1])('keeps dark defenders facing the lens past horizontal from end %i', (end) => {
+    const rod = table.rods[1]!;
+    const project = ({x, y}: Point, z: number) => {
+      const along = end * (x - rod.x);
+      const above = z - table.rodHeight;
+      return {
+        x: 360 + end * (y - table.width / 2) * (1 + (along + above) / 1000),
+        y: 360 + along * 0.5 - above * 0.4,
+      };
+    };
+    const {drawRod, rectangle, locate} = scene(project);
+    const turn = (angle: number) => {
+      rectangle(360, 360, 720, 720, field);
+      drawRod(rod, end * angle);
+      return locate()[rod.index]!;
+    };
+    expect(turn(0).raised).toBe(false);
+    expect(turn(-60)).toMatchObject({raised: true, raisedForward: end === -1});
+    for (const angle of [100, 110]) {
+      expect(turn(angle)).toMatchObject({raised: true, raisedForward: end === 1});
+    }
+  });
+
   it.each([1, -1])('finds a compact, dark figure with an indistinct toe from end %i', (end) => {
     const project = ({x, y}: Point, z: number) => ({
       x: 360 + end * (y - table.width / 2),
@@ -286,6 +330,57 @@ describe('figure positions against difficult backgrounds', () => {
     expect(result.seen).toEqual([true, true, true]);
     expect(result.raised).toBe(false);
   });
+
+  it.each([1, -1])('recognises repeated coloured boots beyond white shorts from end %i', (end) => {
+    const rod = table.rods[2]!;
+    const project = ({x, y}: Point) => ({x: y, y: 360 + (end * (x - rod.x)) / 2});
+    const {rectangle, locate} = scene(project);
+    for (const y of rod.figures) {
+      rectangle(y, 360, 28, 16, colors.away);
+      rectangle(y, 360 - end * 17, 22, 20, {r: 230, g: 230, b: 230});
+      rectangle(y, 360 - end * 32, 22, 12, colors.away);
+    }
+    expect(locate()[rod.index]).toMatchObject({raised: true, raisedForward: true});
+  });
+
+  it('rejects a painted line across a row and a single isolated boot', () => {
+    const rod = table.rods[2]!;
+    const {rectangle, locate} = scene(({x, y}) => ({x: y, y: 360 + (x - rod.x) / 2}));
+    const white = {r: 230, g: 230, b: 230};
+    for (const y of rod.figures) {
+      rectangle(y, 360, 28, 16, colors.away);
+      rectangle(y, 328, 22, 12, colors.away);
+    }
+    rectangle(340, 343, table.width, 20, white);
+    expect(locate()[rod.index]!.raised).toBe(false);
+    rectangle(340, 343, table.width, 20, field);
+    rectangle(rod.figures[0]!, 343, 22, 20, white);
+    expect(locate()[rod.index]!.raised).toBe(false);
+  });
+
+  it('keeps the direction when overhead light changes the saturation of the boots', () => {
+    const rod = table.rods[2]!;
+    const {rectangle, locate} = scene(({x, y}) => ({x: y, y: 360 + (x - rod.x) / 2}));
+    for (const y of rod.figures) {
+      rectangle(y, 360, 24, 42, colors.away);
+      rectangle(y, 388, 22, 18, {r: 206, g: 253, b: 43});
+    }
+    expect(locate()[rod.index]).toMatchObject({raised: true, raisedForward: false});
+  });
+
+  it.each([1, -1])(
+    'uses an inclined dark leg when a flat boot overlaps the body from end %i',
+    (end) => {
+      const rod = table.rods[1]!;
+      const project = ({x, y}: Point, z: number) => ({
+        x: y,
+        y: 360 + end * (x - rod.x) * 0.5 - (z - table.rodHeight) * 0.45,
+      });
+      const {drawRod, locate} = scene(project);
+      drawRod(rod, end * 60);
+      expect(locate()[rod.index]).toMatchObject({raised: true, raisedForward: end === 1});
+    },
+  );
 
   it('recognises raised feet pointing towards either goal', () => {
     const {rectangle, locate} = scene(({x, y}) => ({x: x / 2 + 20, y}));

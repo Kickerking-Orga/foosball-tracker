@@ -4,10 +4,12 @@ import {mediaUrl, playStream} from './stream-source';
 import {PlayPanel} from './play-panel';
 import {PlaybackSpeed} from './playback-speed';
 import {PlayerSides} from './player-sides';
-import {suggestTableStyle, type TableStyle} from './table-styles';
-import {TEAM_LABELS} from '../vision/table';
+import {suggestTableStyle, TABLE_STYLES, type TableStyle} from './table-styles';
+import {rodLabel, TEAM_LABELS} from '../vision/table';
 import {
   Component,
+  afterNextRender,
+  isDevMode,
   computed,
   DestroyRef,
   effect,
@@ -20,22 +22,21 @@ import {
 import {formatNumber} from '../core/format';
 import {Icon} from '../shared/icon';
 import {TableMaterials} from './table-materials';
-import {DEFAULT_APPEARANCE} from './table-renderer';
+
 import {GoalPath} from './goal-path';
 import {GoalPanel} from './goal-panel';
 import {VideoIndex} from './video-index';
 import {clockLabel, type GoalChapter} from './goal-chapters';
 import {forStatistics} from '../vision/scouting';
 import {restorePose, reviewFrame} from './goal-review';
-import type {FrameResult} from '../vision/frame-analyzer';
+import {pitchColor, TableProjection, type FrameResult} from '../vision/frame-analyzer';
 import {rodAlignment} from '../vision/rod-calibration';
 import {autoCalibrate} from '../vision/auto-calibration';
 import {isComplete, swapSides, type Calibration} from '../vision/calibration';
 import {sampleColor, type Rgb} from '../vision/color';
 import {distance, type Point} from '../vision/geometry';
 import {TABLE_CONFIG} from '../../table-config';
-import {TABLE} from '../vision/active-table';
-import {rodLabel} from '../vision/table';
+import {EXAMPLES, exampleFrom, initialStyle, LIVE_PROFILE, type Example} from './examples';
 import {TableMeasurement, type RodMeasurement} from '../vision/table-measurement';
 import {AnalysisLoop, type LoopConfig} from './analysis-loop';
 import {AnalysisPanel} from './analysis-panel';
@@ -72,9 +73,8 @@ import {inSimulatorColors, situationFrom} from './situation';
 import {GapSignal, Sound} from './sound';
 import {LiveTable} from './live-table';
 import {OVERVIEW} from './simulator-camera';
-import {SIMULATOR_TEAM_COLORS, TableSimulator} from './table-simulator';
+import {simulatorColors, TableSimulator} from './table-simulator';
 
-const PROFILE = TABLE;
 /** A scene starts this long before its moment, so the play leading to it is seen (s). */
 const SCENE_LEAD = 1.5;
 /** A photo is painted into its stream this often, so the analysis keeps getting frames (ms). */
@@ -89,7 +89,7 @@ const CLIP_NAME = 'kicker-clip';
 type Source =
   | {kind: 'stream'; stream: MediaStream | null; controller: AbortController}
   | {kind: 'camera'; stream: MediaStream; deviceId: string | undefined}
-  | {kind: 'file'; url: string; file: File}
+  | {kind: 'file'; url: string; file: File | null}
   /** A still picture, painted again and again into a stream so the analysis runs as for a camera. */
   | {kind: 'photo'; stream: MediaStream; repaint: number}
   | {kind: 'simulator'; stream: MediaStream; simulator: TableSimulator};
@@ -121,13 +121,60 @@ export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
   templateUrl: './live-page.html',
 })
 export class LivePage {
+  protected readonly profile = inject(LIVE_PROFILE);
+  protected readonly examples = EXAMPLES;
+  // Align the YouTube link with the displayed frame time at whole-second boundaries.
+  protected readonly seconds = (time: number) => Math.floor(time + 0.005);
+
+  private nextTableCheck = 0;
+
+  // Continue beyond short opening titles. Only sample a new, playing frame and
+  // stop immediately once the user or the detector has calibrated this source.
+  protected onTimeUpdate(): void {
+    const source = this.source();
+    if (
+      !source ||
+      source.kind === 'photo' ||
+      source.kind === 'simulator' ||
+      this.calibration() ||
+      this.calibrating() ||
+      this.autoCalibrating() ||
+      this.paused()
+    )
+      return;
+    if (performance.now() < this.nextTableCheck) return;
+    this.nextTableCheck = performance.now() + 1500;
+    this.tryCalibration();
+  }
+
+  private tryCalibration(): boolean {
+    const frame = this.grabFrame();
+    const proposal = frame && autoCalibrate(frame, this.profile);
+    if (!proposal) return false;
+    const calibration = this.withPitch(proposal);
+    if (this.calibrationKey) saveVideoCalibration(this.calibrationKey, calibration);
+    this.unsavedCalibration.set(!this.calibrationKey);
+    this.calibration.set(calibration);
+    this.autoCalibrated.set(true);
+    this.error.set(null);
+    return true;
+  }
+
+  protected onPlay() {
+    this.paused.set(false);
+    if (this.index.status() === 'queued') this.index.resume();
+  }
+  protected readonly library = signal(false);
+  protected readonly selectedExample = signal<Example | null>(null);
+  protected readonly preparingFile = signal(false);
+  private exampleRequest?: AbortController;
+
   private readonly videoRef = viewChild.required<ElementRef<HTMLVideoElement>>('video');
   private readonly overlayRef = viewChild.required<ElementRef<HTMLCanvasElement>>('overlay');
   private readonly frameCanvas = document.createElement('canvas');
   /** The frame analysis, in a worker where possible. */
-  private readonly analysis = new AnalysisClient(PROFILE);
+  private readonly analysis = new AnalysisClient(this.profile);
 
-  protected readonly profile = PROFILE;
   protected readonly source = signal<Source | null>(null);
   protected readonly videoSize = signal<{width: number; height: number} | null>(null);
   protected readonly cameras = signal<MediaDeviceInfo[]>([]);
@@ -178,12 +225,12 @@ export class LivePage {
   protected readonly introOpen = signal(!introDone());
 
   /** The last seconds of the picture, for the replay of the last shot and the scene clips. */
-  protected readonly replay = new ReplayRecorder(PROFILE);
+  protected readonly replay = new ReplayRecorder(this.profile);
 
   /** The game being analysed; saved into the player database, with clips of its scenes. */
-  protected readonly game = new GameAnalysis(PROFILE, new SceneClipper(this.replay));
+  protected readonly game = new GameAnalysis(this.profile, new SceneClipper(this.replay));
   private readonly store = inject(ScoutingStore);
-  protected readonly match = new MatchVideo(this.store);
+  protected readonly match = new MatchVideo(this.store, this.profile);
   protected readonly streamOpen = signal(false);
   protected readonly showSides = signal(false);
   protected readonly styleSuggestion = signal<TableStyle | null>(null);
@@ -213,7 +260,7 @@ export class LivePage {
   private readonly gapSignal = new GapSignal(this.sound);
 
   // Replay of the last shot and recording of the picture
-  protected readonly materials = signal(DEFAULT_APPEARANCE);
+  protected readonly materials = signal(TABLE_STYLES[initialStyle(location.search)]);
   protected readonly index = new VideoIndex();
   protected readonly clock = clockLabel;
   private readonly shortGoal = signal<GoalChapter | null>(null);
@@ -236,13 +283,13 @@ export class LivePage {
   protected readonly clip = new PictureRecorder();
 
   // Measuring the table
-  private readonly measurement = new TableMeasurement(PROFILE);
+  private readonly measurement = new TableMeasurement(this.profile);
   protected readonly measuring = signal(false);
   protected readonly measurements = signal<RodMeasurement[]>(this.measurement.results());
   protected readonly measureSnippet = signal(this.measurement.configSnippet(TABLE_CONFIG.rods));
 
   /** Analysis of every frame, the lines over the picture and the heads-up display. */
-  protected readonly loop = new AnalysisLoop(PROFILE, this.analysis, this.replay, {
+  protected readonly loop = new AnalysisLoop(this.profile, this.analysis, this.replay, {
     lanes: () => this.settings().lines,
     review: (result) => {
       const review = this.reviewing();
@@ -251,10 +298,10 @@ export class LivePage {
         const pose =
           this.source()?.kind === 'file' && !this.measuring() ? this.index.pose(result.time) : null;
         return pose
-          ? restorePose(result, pose, this.slowMotion(), PROFILE, this.settings())
+          ? restorePose(result, pose, this.slowMotion(), this.profile, this.settings())
           : result;
       }
-      const frame = reviewFrame(result, goal, this.slowMotion(), PROFILE, this.settings());
+      const frame = reviewFrame(result, goal, this.slowMotion(), this.profile, this.settings());
       // An indexed flight can fill a skipped frame in the live display. Only real
       // playback events belong in the game and shot recorder.
       return review ? frame : {...frame, event: result.event, goal: result.goal};
@@ -307,6 +354,20 @@ export class LivePage {
   protected readonly formatNumber = formatNumber;
 
   constructor() {
+    if (isDevMode())
+      afterNextRender(() => {
+        const current = exampleFrom(location.search);
+        if (current) {
+          this.library.set(true);
+          this.openExample(current);
+        } else {
+          void fetch('/examples/calibrations/index.json')
+            .then((response) => response.json())
+            .then((manifest) => this.library.set(manifest?.local === true))
+            .catch(() => {});
+        }
+      });
+
     effect(() => {
       const sim = this.simulator(),
         appearance = this.materials();
@@ -354,7 +415,14 @@ export class LivePage {
         factor = this.slowMotion();
       if (source?.kind !== 'file' || !width || !height || !isComplete(calibration)) return;
       untracked(() =>
-        this.index.start({file: source.file, profile: PROFILE, calibration, width, height, factor}),
+        this.index.start({
+          file: source.file ?? source.url,
+          profile: this.profile,
+          calibration,
+          width,
+          height,
+          factor,
+        }),
       );
       onCleanup(() => {
         this.index.reset();
@@ -383,7 +451,7 @@ export class LivePage {
     effect(() => {
       const source = this.source();
       if (source?.kind === 'camera' || source?.kind === 'stream') {
-        untracked(() => this.index.startLive(PROFILE));
+        untracked(() => this.index.startLive(this.profile));
       }
     });
     effect((onCleanup) => {
@@ -394,7 +462,7 @@ export class LivePage {
       let tries = 0;
       const timer = setInterval(() => {
         const frame = this.grabFrame();
-        if (frame) this.styleSuggestion.set(suggestTableStyle(frame, cal, PROFILE));
+        if (frame) this.styleSuggestion.set(suggestTableStyle(frame, cal, this.profile));
         if (frame || ++tries > 8) clearInterval(timer);
       }, 250);
       onCleanup(() => clearInterval(timer));
@@ -612,6 +680,101 @@ export class LivePage {
     }
   }
 
+  protected chooseExample(id: string) {
+    if (EXAMPLES.some((item) => item.id === id))
+      location.assign('/?example=' + encodeURIComponent(id));
+  }
+
+  private openExample(item: Example): void {
+    this.stopSource();
+    this.introOpen.set(false);
+    const controller = new AbortController();
+    this.exampleRequest = controller;
+    const {signal} = controller;
+    this.selectedExample.set(item);
+    document.title = item.title + ' · Kicker Tracker';
+    const video = this.videoRef().nativeElement;
+    const name = item.id + '.mp4';
+    const url = new URL('/examples/' + name, location.origin).href;
+    const key = 'example|' + name;
+    this.calibrationKey = key;
+    this.videoFile.set({key, name});
+    this.game.newSource(item.title, {key, name});
+    this.frames.attach(video);
+    this.paused.set(true);
+    this.compare.set(true);
+    this.calibration.set(null);
+    this.source.set({kind: 'file', url, file: null});
+    video.addEventListener(
+      'error',
+      () => {
+        this.error.set(
+          'Beispiel nicht verfügbar. Lokale Dateien in frontend/examples/videos/ und Beispielserver prüfen.',
+        );
+      },
+      {signal},
+    );
+    video.addEventListener(
+      'loadedmetadata',
+      () => {
+        video.currentTime = Math.min(item.start, Math.max(0, video.duration - 0.1));
+      },
+      {once: true, signal},
+    );
+    video.addEventListener(
+      'seeked',
+      async () => {
+        const stored = loadVideoCalibration(key);
+        if (stored) {
+          this.calibration.set(stored);
+        } else {
+          // The example library can supply ordinary, editable measurements.
+          // They are never applied to a different upload, even one with the same name.
+          const preset = (await fetch('/examples/calibrations/' + item.id + '.json', {signal})
+            .then((response) => (response.ok ? response.json() : null))
+            .catch(() => null)) as Calibration | null;
+          if (signal.aborted) return;
+          if (isComplete(preset)) this.calibration.set(this.withPitch(preset));
+          else this.detectTable();
+        }
+        if (!signal.aborted) this.loop.refreshStill?.();
+      },
+      {once: true, signal},
+    );
+    video.loop = true;
+    video.src = url;
+    video.load();
+  }
+
+  protected async saveOpenedVideo(): Promise<void> {
+    const source = this.source();
+    if (source?.kind !== 'file' || this.preparingFile()) return;
+    this.preparingFile.set(true);
+    try {
+      let file = source.file;
+      if (!file) {
+        const response = await fetch(source.url, {signal: this.exampleRequest?.signal});
+        if (!response.ok) throw new Error();
+        const blob = await response.blob();
+        const video = this.videoFile();
+        if (this.source() !== source || !video) return;
+        file = new File([blob], video.name, {type: 'video/mp4'});
+      }
+      if (this.source() === source)
+        await this.match.saveFile(
+          file,
+          this.game,
+          this.index,
+          this.slowMotion(),
+          this.frames.duration(),
+        );
+    } catch {
+      if (this.source() === source) this.error.set('Video konnte nicht geladen werden.');
+    } finally {
+      this.preparingFile.set(false);
+    }
+  }
+
   protected async openFile(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -669,10 +832,13 @@ export class LivePage {
   private checkSavedTable(saved: Calibration): void {
     const frame = this.grabFrame();
     if (!frame || !saved.rodEnds || saved.rodEnds.length !== 4) return;
-    const previous = rodAlignment(frame, PROFILE, saved.rodEnds);
+    const previous = rodAlignment(frame, this.profile, saved.rodEnds);
     if (previous > 12) return;
-    const fresh = autoCalibrate(frame, PROFILE);
-    if (!fresh?.rodEnds || rodAlignment(frame, PROFILE, fresh.rodEnds) < Math.max(14, previous * 2))
+    const fresh = autoCalibrate(frame, this.profile);
+    if (
+      !fresh?.rodEnds ||
+      rodAlignment(frame, this.profile, fresh.rodEnds) < Math.max(14, previous * 2)
+    )
       return;
     const opposite =
       distance(fresh.corners[2]!, saved.corners[0]!) <
@@ -773,15 +939,20 @@ export class LivePage {
       return;
     }
     const {homeColor, awayColor} = this.activeCalibration() ?? {};
-    let situation = situationFrom(result, PROFILE);
+    let situation = situationFrom(result, this.profile);
     if (homeColor && awayColor) {
       const picture = {home: homeColor, away: awayColor};
-      situation = inSimulatorColors(situation, picture, SIMULATOR_TEAM_COLORS, PROFILE);
+      situation = inSimulatorColors(
+        situation,
+        picture,
+        simulatorColors(this.materials().style),
+        this.profile,
+      );
     }
     await this.startSimulator();
     this.simulator()?.setSituation(situation);
     const missing = [
-      ...situation.unknown.map((index) => rodLabel(PROFILE.rods[index]!)),
+      ...situation.unknown.map((index) => rodLabel(this.profile.rods[index]!)),
       ...(situation.ball ? [] : ['Ball']),
     ];
     if (missing.length > 0) {
@@ -807,15 +978,7 @@ export class LivePage {
         ) {
           return;
         }
-        const frame = this.grabFrame();
-        const calibration = frame ? autoCalibrate(frame, PROFILE) : null;
-        if (calibration) {
-          if (key) saveVideoCalibration(key, calibration);
-          this.unsavedCalibration.set(!key);
-          this.calibration.set(calibration);
-          this.autoCalibrated.set(true);
-          return;
-        }
+        if (this.tryCalibration()) return;
       }
     } finally {
       if (this.source() === source) {
@@ -828,7 +991,7 @@ export class LivePage {
     this.error.set(null);
     this.stopSource();
     const upright = window.innerHeight > window.innerWidth;
-    const simulator = new TableSimulator(PROFILE, OVERVIEW, upright ? 'upright' : 'wide');
+    const simulator = new TableSimulator(this.profile, OVERVIEW, upright ? 'upright' : 'wide');
     simulator.start();
     const stream = simulator.canvas.captureStream(60);
     const video = this.videoRef().nativeElement;
@@ -856,7 +1019,7 @@ export class LivePage {
     void this.clip.stop(CLIP_NAME);
     // Changing the camera of a live game should not end that game.
     if (!keepGame && this.game.hasData()) {
-      void saveAnalysedGame(this.game, this.store, PROFILE);
+      void saveAnalysedGame(this.game, this.store, this.profile);
     }
     const current = this.source();
     if (current?.kind === 'stream') {
@@ -873,7 +1036,12 @@ export class LivePage {
     if (current?.kind === 'camera' || current?.kind === 'simulator' || current?.kind === 'photo') {
       current.stream.getTracks().forEach((track) => track.stop());
     }
-    if (current?.kind === 'file') {
+    this.exampleRequest?.abort();
+    this.exampleRequest = undefined;
+    this.nextTableCheck = 0;
+    if (this.selectedExample()) document.title = 'Kicker Tracker';
+    this.selectedExample.set(null);
+    if (current?.kind === 'file' && current.file) {
       URL.revokeObjectURL(current.url);
     }
     this.exitReview();
@@ -1066,9 +1234,17 @@ export class LivePage {
   // ---------- calibration ----------
 
   /** Try the current camera angle without overwriting a saved manual calibration. */
+  private withPitch(calibration: Calibration): Calibration {
+    if (calibration.surfaceColor) return calibration;
+    const frame = this.grabFrame();
+    if (!frame) return calibration;
+    const projection = new TableProjection(this.profile, calibration, frame.width, frame.height);
+    return {...calibration, surfaceColor: pitchColor(frame, this.profile, projection) ?? undefined};
+  }
+
   protected detectTable(): void {
     const frame = this.grabFrame();
-    const calibration = frame && autoCalibrate(frame, PROFILE);
+    const calibration = frame && autoCalibrate(frame, this.profile);
     if (!calibration) {
       this.error.set(
         'Tisch nicht vollständig erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
@@ -1077,7 +1253,7 @@ export class LivePage {
     }
     this.error.set(null);
     if (!this.unsavedCalibration()) this.originalCalibration.set(this.calibration());
-    this.calibration.set(calibration);
+    this.calibration.set(this.withPitch(calibration));
     this.unsavedCalibration.set(true);
     this.autoCalibrated.set(true);
   }
@@ -1094,12 +1270,13 @@ export class LivePage {
         (p) => this.sampleColorAt(p),
         (calibration) => this.finishCalibration(calibration),
         () => this.grabFrame(),
-        PROFILE,
+        this.profile,
       ),
     );
   }
 
   private finishCalibration(calibration: Calibration): void {
+    calibration = this.withPitch(calibration);
     const source = this.source();
     if (this.calibrationKey) {
       saveVideoCalibration(this.calibrationKey, calibration);

@@ -4,6 +4,14 @@ import type {Point} from '../vision/geometry';
 import type {TableProfile, Team} from '../vision/table';
 import {tilt} from './simulator-camera';
 
+/** Detection and the video index use forward relative to the team. The
+ * renderer instead turns the head around the world-space rod axis. */
+export function observedTilt(row: FrameResult['rods'][number]): number {
+  return row.tilt === undefined
+    ? tilt(row.rod, !!row.raised, row.raisedForward)
+    : row.tilt && row.tilt * tilt(row.rod, true, true);
+}
+
 /** A game situation as the simulator can set it up: where rods, raised rods and ball are. */
 export interface Situation {
   /** Per rod: shift of its figures from the middle position (mm). */
@@ -58,8 +66,8 @@ export function situationFrom(
     raised,
     raisedForward,
     heldRod: holding?.rod,
-    tilts: profile.rods.map((rod, i) =>
-      holding?.rod === i ? holding.tilt : tilt(rod, raised[i]!, raisedForward[i]),
+    tilts: observed.map((row, i) =>
+      holding?.rod === i ? holding.tilt : row ? observedTilt(row) : 0,
     ),
     ball,
     unknown: profile.rods

@@ -16,6 +16,7 @@ const MAX_TRACK = 6;
  * These are display estimates only, never new measurements.
  */
 export class ShaftBall {
+  private pairedAt = -Infinity;
   private seed: {p: Point; time: number} | null = null;
   private rim: {p: Point; time: number; rod: number; foot: number; y: number} | null = null;
 
@@ -24,11 +25,19 @@ export class ShaftBall {
     private readonly projection: TableProjection,
   ) {}
 
+  /** A current rim plus a recent pair can outweigh a passing highlight.
+   * A position carried by the foot alone can never block a departure. */
+  visibleAt(time: number): boolean {
+    return this.rim?.time === time && time - this.pairedAt <= 0.35;
+  }
+
   reset(): void {
+    this.pairedAt = -Infinity;
     this.seed = this.rim = null;
   }
 
   observe(p: Point, time: number): void {
+    this.pairedAt = -Infinity;
     this.seed = {p, time};
     this.rim = null;
   }
@@ -66,7 +75,9 @@ export class ShaftBall {
       const dy = (end.y - axis.y) / length;
       const offset = (centre.x - axis.x) * dx + (centre.y - axis.y) * dy;
       const anchor = {x: axis.x + offset * dx, y: axis.y + offset * dy};
-      if (distance(anchor, centre) > r) continue;
+      // A quick pass can enter the shaft from more than one radius
+      // away. Only two bright edges can acquire it at that distance.
+      const far = distance(anchor, centre) > r;
       const {data, width, height} = frame;
       const light = (along: number, across: number) => {
         const x = Math.floor(anchor.x + dx * along - dy * across);
@@ -83,6 +94,7 @@ export class ShaftBall {
       const step = Math.max(1, Math.round(r / 5));
       let best = -Infinity;
       let shift = 0;
+      let both = false;
       for (let u = -Math.floor(1.7 * r); u <= 1.7 * r; u += step) {
         for (const side of [-1, 1]) {
           const bright = light(u, side * near);
@@ -94,7 +106,7 @@ export class ShaftBall {
           const beyond = light(u, -side * r * 2.12);
           const paired = opposite > 143 && opposite - beyond > 25;
           const shaded = shadow < 78 && beyond - shadow > 34;
-          if (!paired && !shaded) continue;
+          if (!paired && (!shaded || far)) continue;
           // A transverse painted stripe continues beyond the ball's diameter.
           const left = light(u - 1.35 * r, side * near);
           const right = light(u + 1.35 * r, side * near);
@@ -103,6 +115,7 @@ export class ShaftBall {
           if (score > best) {
             best = score;
             shift = u;
+            both = paired;
           }
         }
       }
@@ -112,6 +125,7 @@ export class ShaftBall {
         const foot = row.raised
           ? -1
           : row.figures.findIndex((y, i) => row.seen[i] && Math.abs(y - p.y) < 1.65 * radius);
+        if (both) this.pairedAt = time;
         this.rim = {p, time, rod: rod.index, foot, y: row.figures[foot] ?? 0};
         return p;
       }

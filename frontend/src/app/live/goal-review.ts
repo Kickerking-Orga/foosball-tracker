@@ -1,4 +1,5 @@
 import {LANE_MAX_BALL_SPEED, type FrameResult} from '../vision/frame-analyzer';
+import {RAISED_TILT} from '../vision/figure-detector';
 import type {Point} from '../vision/geometry';
 import {findLanes, DEFAULT_LANE_OPTIONS, straightShotGaps} from '../vision/lanes';
 import {findBestPositions} from '../vision/positions';
@@ -15,7 +16,8 @@ function restoreRods(pose: Pose, profile: TableProfile): FrameResult['rods'] {
       rod,
       figures: rod.figures.map((y) => first + y - rod.figures[0]!),
       seen: rod.figures.map((_, k) => !!(seen & (1 << k))),
-      raised: !!tilt,
+      tilt,
+      raised: Math.abs(tilt) >= RAISED_TILT,
       raisedForward: tilt > 0,
     };
   });
@@ -40,6 +42,7 @@ export function indexedMotion(
     .filter((p) => p.rods.length === profile.rods.length)
     .map((p): FrameResult => ({
       time: p.time / factor,
+      outsideView: p.outsideView,
       rods: restoreRods(p, profile),
       ball: p.pin || p.covered ? null : p.ball,
       coveredBall: p.covered,
@@ -105,13 +108,15 @@ export function restorePose(
     flightKmh === undefined &&
     speed <= LANE_MAX_BALL_SPEED &&
     (!pose.covered || pose.holding);
-  const lanes = ball && controlled ? findLanes(ball, rods, profile, options) : null;
+  const holder = pose.holding && profile.rods[pose.holding.rod];
+  const lanes = ball && controlled ? findLanes(ball, rods, profile, options, holder) : null;
   const positions =
     lanes && ball && settings.bestPositions
-      ? findBestPositions(ball, rods, profile, options)
+      ? findBestPositions(ball, rods, profile, options, lanes.rod)
       : null;
   return {
     ...original,
+    outsideView: pose.outsideView,
     time: pose.time / factor,
     rods,
     ball: pose.pin || pose.covered ? null : ball,

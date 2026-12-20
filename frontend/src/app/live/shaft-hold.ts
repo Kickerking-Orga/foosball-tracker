@@ -1,3 +1,4 @@
+import {RAISED_TILT} from '../vision/figure-detector';
 import type {TableProjection} from '../vision/frame-analyzer';
 import {distance} from '../vision/geometry';
 import {contactTilt} from '../vision/occluded-ball';
@@ -92,7 +93,12 @@ export class ShaftHold {
       return;
     for (const rod of this.profile.rods) {
       const row = start.rods[rod.index];
-      if (!row || row[2] || rod.role === 'goalie' || Math.abs(start.ball!.x - rod.x) > 2.4 * d)
+      if (
+        !row ||
+        Math.abs(row[2]) >= RAISED_TILT ||
+        rod.role === 'goalie' ||
+        Math.abs(start.ball!.x - rod.x) > 2.4 * d
+      )
         continue;
       const j = rod.figures.findIndex(
         (y, k) => row[1] & (1 << k) && Math.abs(start.ball!.y - row[0] - y + rod.figures[0]!) <= d,
@@ -111,7 +117,10 @@ export class ShaftHold {
         continue;
       for (let k = i; k >= first; k--) {
         const p = poses[k]!;
-        if (p.rods[rod.index]?.[2] === 0 && Math.abs(p.ball!.x - axis(p.ball!.y)) <= 0.4 * d)
+        if (
+          Math.abs(p.rods[rod.index]?.[2] ?? 1) < RAISED_TILT &&
+          Math.abs(p.ball!.x - axis(p.ball!.y)) <= 0.4 * d
+        )
           return {start, back, rod, offset, mask: 1 << j, axis, k};
       }
     }
@@ -162,10 +171,15 @@ export class ShaftHold {
         Math.abs(row[0] - prev.rods[rod.index]![0]) > 4 + 1800 * dt
       )
         return 0;
-      if (i >= back && (row[2] || distance(p.ball!, b) > 0.4 * d || (p.speed ?? 0) > 16 * d))
+      if (
+        i >= back &&
+        (Math.abs(row[2]) >= RAISED_TILT ||
+          distance(p.ball!, b) > 0.4 * d ||
+          (p.speed ?? 0) > 16 * d)
+      )
         return 0;
       // Ignore isolated tilt noise only, never a sustained turn or repeated spins.
-      if (row[2]) {
+      if (Math.abs(row[2]) >= RAISED_TILT) {
         raised += dt;
         totalRaised += dt;
         if (raised > 0.055 || totalRaised > Math.min(0.12, duration * 0.05)) return 0;

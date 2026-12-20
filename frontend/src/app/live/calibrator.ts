@@ -1,5 +1,5 @@
 import {Component, computed, input} from '@angular/core';
-import {tableCorners} from '../vision/calibration';
+import {penaltyFronts, tableCorners} from '../vision/calibration';
 import {applyHomography, computeHomography, type Point} from '../vision/geometry';
 import {goalMouth, markingPath, type TableProfile} from '../vision/table';
 import type {CalibrationSession} from './calibration-session';
@@ -23,13 +23,15 @@ export class Calibrator {
                                                .map((p) => this.toView(p)),
   );
   protected readonly preview = computed(() => {
-    const corners = this.session().draft().corners;
+    const session = this.session();
+    const corners = session.draft().corners;
     return corners
-           ? tablePreview(
-        this.profile(),
-        corners.map((p) => this.toView(p)),
-      )
-           : null;
+      ? tablePreview(
+          this.profile(),
+          corners.map((p) => this.toView(p)),
+          session.usingPenaltyAreas(),
+        )
+      : null;
   });
 
   protected handleTap(event: PointerEvent): void {
@@ -45,11 +47,13 @@ export class Calibrator {
   }
 }
 
-function tablePreview(profile: TableProfile, cornersInView: Point[]) {
+function tablePreview(profile: TableProfile, cornersInView: Point[], penaltyAreas: boolean) {
   const h = computeHomography(tableCorners(profile), cornersInView);
   const v = (x: number, y: number) => applyHomography(h, {x, y});
   const segment = (a: Point, b: Point) => ({x1: a.x, y1: a.y, x2: b.x, y2: b.y});
   const mouth = goalMouth(profile);
+  // With cropped goals, keep the team labels on the visible front lines.
+  const fronts = penaltyAreas ? penaltyFronts(profile) : null;
   return {
     outline: cornersInView.map((p) => `${p.x},${p.y}`).join(' '),
     // Field lines projected onto the video: if they sit on the printed lines, the corners are right.
@@ -62,7 +66,7 @@ function tablePreview(profile: TableProfile, cornersInView: Point[]) {
     })),
     homeGoal: segment(v(0, mouth.min), v(0, mouth.max)),
     awayGoal: segment(v(profile.length, mouth.min), v(profile.length, mouth.max)),
-    homeLabel: v(profile.length * 0.08, profile.width / 2),
-    awayLabel: v(profile.length * 0.92, profile.width / 2),
+    homeLabel: v(fronts?.[0]?.x ?? profile.length * 0.08, profile.width / 2),
+    awayLabel: v(fronts?.[2]?.x ?? profile.length * 0.92, profile.width / 2),
   };
 }

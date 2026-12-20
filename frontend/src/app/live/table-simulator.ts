@@ -1,8 +1,9 @@
-import {signal, type WritableSignal} from '@angular/core';
+import {signal, untracked, type WritableSignal} from '@angular/core';
 import {rodEndPoints, type Calibration} from '../vision/calibration';
 import type {Rgb} from '../vision/color';
 import type {Point} from '../vision/geometry';
 import type {Rod, TableProfile} from '../vision/table';
+import {contactPoint} from '../vision/pigment-pin';
 import type {FrameResult} from '../vision/frame-analyzer';
 import {situationFrom, type Situation} from './situation';
 import {
@@ -16,7 +17,7 @@ import {
   type Vec3,
 } from './simulator-camera';
 import {TableRenderer, DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
-import {TABLE_STYLES} from './table-styles';
+import {TABLE_STYLES, type TableStyle} from './table-styles';
 export {DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
 import {stepBall, type Ball} from './simulator-physics';
 export type {CameraView} from './simulator-camera';
@@ -47,10 +48,27 @@ const CALIBRATION_DELAY_MS = 250;
 const CANVAS_SIZES = {wide: [960, 720], upright: [840, 840], landscape: [1280, 720]} as const;
 export type SimulatorFormat = keyof typeof CANVAS_SIZES;
 
-// Classic lime and charcoal tournament figures.
-const HOME: Rgb = {r: 151, g: 204, b: 55};
-const AWAY: Rgb = {r: 28, g: 28, b: 30};
-export const SIMULATOR_TEAM_COLORS: Record<'home' | 'away', Rgb> = {home: HOME, away: AWAY};
+// Simulator palettes are used both by the renderer and by its synthetic camera calibration.
+export const SIMULATOR_TEAM_COLORS = {
+  home: {r: 151, g: 204, b: 55},
+  away: {r: 28, g: 28, b: 30},
+};
+const GARLANDO = {
+  home: {r: 25, g: 76, b: 177},
+  away: {r: 199, g: 37, b: 45},
+  ball: {r: 242, g: 207, b: 60},
+};
+const TORNADO = {
+  home: SIMULATOR_TEAM_COLORS.away,
+  away: {r: 243, g: 177, b: 18},
+  ball: {r: 224, g: 117, b: 84},
+};
+
+export function simulatorColors(style: TableStyle): {home: Rgb; away: Rgb; ball?: Rgb} {
+  if (style === 'garlando') return GARLANDO;
+  if (style === 'tornado') return TORNADO;
+  return SIMULATOR_TEAM_COLORS;
+}
 
 const MAX_THROW_SPEED = 25000;
 /** Slower releases put the ball down where it is instead of throwing it (mm/s). */
@@ -71,7 +89,7 @@ type Drag =
   | {kind: 'rod'; rod: number; grab: number; from: number; moved: boolean};
 
 /**
- * A virtual Leonhart Pro Tournament rendered in 3D into a canvas. Its `captureStream()` feeds the
+ * A virtual table rendered in 3D into a canvas. Its `captureStream()` feeds the
  * normal analysis pipeline, so the vision code can be tried without a table and from any
  * standpoint and tilt. Pointer input (normalised to the canvas) places and flicks the ball,
  * shifts rods, and a click on a rod turns it up or down.
@@ -129,6 +147,7 @@ export class TableSimulator {
       azimuth: ((view.azimuth % 360) + 360) % 360,
       elevation: Math.min(90, Math.max(10, view.elevation)),
       zoom: Math.min(3, Math.max(1, view.zoom)),
+      distance: view.distance,
     };
     this.view.set(normalized);
     const {length: L, width: W} = this.profile;
@@ -154,6 +173,7 @@ export class TableSimulator {
 
   private updateCalibration(): void {
     const {length: L, width: W, rodHeight} = this.profile;
+    const colors = simulatorColors(this.appearance().style);
     const {width, height} = this.canvas;
     const normalised = (p: Vec3) => {
       const q = this.camera.project(p);
@@ -162,8 +182,9 @@ export class TableSimulator {
     this.calibration.set({
       corners: rectangle(0, 0, L, W, 0).map(normalised),
       rodEnds: rodEndPoints(this.profile).map((p) => normalised({...p, z: rodHeight})),
-      homeColor: HOME,
-      awayColor: AWAY,
+      homeColor: colors.home,
+      awayColor: colors.away,
+      ballColor: colors.ball,
     });
     this.calibrationTimer = null;
     this.cameraMoving.set(false);
@@ -184,11 +205,18 @@ export class TableSimulator {
 
   /** Material changes preserve the measured geometry, camera and the current game. */
   setAppearance(patch: Partial<TableAppearance>): void {
-    this.appearance.update((current) => ({
+    const current = untracked(this.appearance);
+    const next = {
       ...(patch.style && patch.style !== current.style ? TABLE_STYLES[patch.style] : current),
       ...patch,
-    }));
-    this.renderer.setAppearance(this.appearance());
+    };
+    this.appearance.set(next);
+    this.renderer.setAppearance(next);
+    if (simulatorColors(next.style) !== simulatorColors(current.style)) {
+      untracked(() => {
+        if (!this.cameraMoving()) this.updateCalibration();
+      });
+    }
   }
 
   stop(): void {
@@ -209,7 +237,7 @@ export class TableSimulator {
     this.previousOffsets = this.offsets.slice();
     this.raisedForward = situation.raisedForward?.slice() ?? [];
     this.raised.set(this.profile.rods.map((_, i) => situation.raised[i] ?? false));
-    const ball = situation.ball;
+    const ball = this.contactBall(situation);
     const rod = situation.heldRod;
     this.holding =
       ball && rod !== undefined && situation.tilts?.[rod] !== undefined
@@ -226,15 +254,20 @@ export class TableSimulator {
 
   /** Render a supplied pose without advancing the simulation or altering the next frame. */
   renderSituation(situation: Situation, calibration: Calibration): void {
+    const colors = simulatorColors(this.appearance().style);
     this.renderer.draw(
       this.camera,
-      situation,
+      {...situation, ball: this.contactBall(situation)},
       {
-        home: calibration.homeColor ?? HOME,
-        away: calibration.awayColor ?? AWAY,
+        home: calibration.homeColor ?? colors.home,
+        away: calibration.awayColor ?? colors.away,
       },
       calibration.ballColor,
     );
+  }
+
+  private contactBall({ball, heldRod}: Situation): Point | null {
+    return ball && heldRod !== undefined ? contactPoint(this.profile, ball, heldRod) : ball;
   }
 
   toggleRaised(index: number): void {
@@ -369,6 +402,7 @@ export class TableSimulator {
   // ---------- rendering ----------
 
   private render(): void {
+    const colors = simulatorColors(this.appearance().style);
     this.renderer.draw(
       this.camera,
       {
@@ -378,8 +412,8 @@ export class TableSimulator {
         tilts: this.holding ? this.profile.rods.map((rod) => this.angle(rod)) : undefined,
         ball: this.ball,
       },
-      SIMULATOR_TEAM_COLORS,
-      undefined,
+      colors,
+      colors.ball,
       this.goals(),
     );
   }

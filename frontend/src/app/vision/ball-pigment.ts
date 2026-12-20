@@ -1,0 +1,495 @@
+import type {BallCandidate} from './ball-detector';
+import {colorDistance, warmTint, type FrameData, type Rgb} from './color';
+import type {Point} from './geometry';
+
+// Use channel differences instead of brightness. A rolling ball is often as
+// bright as the pitch, and darkens under the feet and rods.
+const YELLOW = 1;
+const RED = 2;
+
+function pigment(r: number, g: number, b: number): number {
+  if (r < 115) return 0;
+  if (r - g > 44 && r - b > 56 && g - b < 0.85 * (r - g) && g > 38) return RED;
+  if (r >= 129 && g - b > 34 && r - b > 45 && r - g >= -17 && r - g < 51) {
+    return YELLOW;
+  }
+  return 0;
+}
+
+const directions = Array.from({length: 16}, (_, i) => {
+  const angle = (i * Math.PI) / 8;
+  return {x: Math.cos(angle), y: Math.sin(angle)};
+});
+
+/** A colour sample restricts the search. Without one, wait for a repeated
+ * circular patch in a colour distinct from both teams before changing modes. */
+export class BallPigment {
+  private readonly pixels: Uint8Array;
+  private readonly candidates: Int32Array;
+  private readonly faint: number[] = [];
+  private bounds?: {left: number; right: number; top: number; bottom: number};
+  private readonly printed: Uint8Array;
+  private clearDisk?: {x: number; y: number; excludeSquared: number};
+  private readonly previousRed: Int16Array;
+  private readonly previousGold: Int16Array;
+  private ready = false;
+  private warm = false;
+
+  get warmPitch(): boolean {
+    return this.warm;
+  }
+  movingPixels = 0;
+  private readonly enabled: boolean;
+  private readonly explicit: number;
+  private readonly excluded = new Set<number>();
+  private mode = 0;
+  private pending = 0;
+  private count = 0;
+  private lost = 0;
+  detectedColor?: Rgb;
+  private previous: Point | null = null;
+
+  constructor(
+    private readonly mask: Uint8Array,
+    private readonly reference?: Rgb,
+    private readonly teams: readonly Rgb[] = [],
+  ) {
+    this.pixels = new Uint8Array(mask.length);
+    this.candidates = new Int32Array(mask.length);
+    this.printed = new Uint8Array(mask.length);
+    this.previousRed = new Int16Array(mask.length);
+    this.previousGold = new Int16Array(mask.length);
+    this.explicit = reference ? pigment(reference.r, reference.g, reference.b) : 0;
+    this.enabled = !reference || !!this.explicit;
+    for (const team of teams) {
+      const hue = pigment(team.r, team.g, team.b);
+      if (hue) this.excluded.add(hue);
+      if (
+        team.r > team.g + 42 &&
+        team.r > team.b + 50 &&
+        team.g - team.b < 0.85 * (team.r - team.g)
+      )
+        this.excluded.add(RED);
+      if (team.r > 135 && team.g - team.b > 60) this.excluded.add(YELLOW);
+    }
+    this.reset();
+  }
+
+  reset(): void {
+    this.printed.fill(0);
+    this.clearDisk = undefined;
+    this.ready = false;
+    this.warm = false;
+    this.mode = this.explicit;
+    this.detectedColor = undefined;
+    this.lost = 0;
+    this.pending = this.count = 0;
+    this.previous = null;
+  }
+
+  get red(): boolean {
+    return this.mode === RED;
+  }
+
+  get active(): boolean {
+    return this.mode !== 0 || this.warmPitch;
+  }
+
+  /** Null keeps the neutral/other-colour detector active. An empty list means
+   * a coloured ball was established but there is currently no visible ball. */
+  find(
+    frame: FrameData,
+    radiusAt: (x: number, y: number) => number,
+    predicted: Point | null,
+    motion: Uint8Array,
+  ): BallCandidate[] | null {
+    if (!this.enabled) return null;
+    const {width: w, height: h, data} = frame;
+    this.faint.length = 0;
+    const seeds = this.classify(frame, motion);
+    const area = Math.PI * radiusAt(w / 2, h / 2) ** 2;
+    // Chroma subsampling can wash the edges of a fast yellow streak into
+    // green turf. Supplement only a small moving core, after classifying the
+    // sharp disk so these weaker pixels cannot create a ball on their own.
+    if (
+      this.movingPixels >= 4 &&
+      this.movingPixels < area &&
+      this.movingPixels + this.faint.length <= 3 * area
+    ) {
+      for (const i of this.faint) motion[i] = 1;
+      this.movingPixels += this.faint.length;
+    }
+    // A hand crossing the table displaces several ball areas at once. Its
+    // motion must not be joined into a shot, even when individual edges fit.
+    if (this.movingPixels > 3 * area) this.movingPixels = 0;
+    this.ready = true;
+    let {best, bestHue} = this.bestDisk(frame, seeds, radiusAt, predicted);
+    if (
+      this.explicit === YELLOW &&
+      this.teams.length &&
+      predicted &&
+      seeds >= 4 &&
+      (!best || best.sizeCost > 0.37)
+    ) {
+      const rim = this.twoEdges(frame, predicted, radiusAt(predicted.x, predicted.y));
+      if (rim) {
+        best = rim;
+        bestHue = YELLOW;
+      }
+    }
+    if (!this.mode) {
+      if (!best || best.sizeCost > (this.warmPitch ? 0.65 : 0.47)) {
+        this.previous = null;
+        this.count = 0;
+        return this.warmPitch ? [] : null;
+      }
+      const continuous =
+        this.previous &&
+        this.pending === bestHue &&
+        Math.hypot(this.previous.x - best.x, this.previous.y - best.y) <
+          6 * radiusAt(best.x, best.y);
+      this.count = continuous ? this.count + 1 : 1;
+      this.previous = best;
+      this.pending = bestHue;
+      if (this.count < 3) return this.warmPitch ? [] : null;
+      this.mode = bestHue;
+      const j = 4 * (Math.floor(best.y) * w + Math.floor(best.x));
+      this.detectedColor = {r: data[j]!, g: data[j + 1]!, b: data[j + 2]!};
+    }
+    this.clearDisk =
+      best && bestHue === RED && best.sizeCost < 0.4
+        ? {x: best.x, y: best.y, excludeSquared: (4 * radiusAt(best.x, best.y)) ** 2}
+        : undefined;
+    if (best) this.lost = 0;
+    else if (!this.explicit && ++this.lost > 20) this.reset();
+    return best ? [best] : [];
+  }
+
+  /** A figure can split a yellow disk into two narrow strips. Recover
+   * only beside an actual approach, when both sides support the same
+   * centre, the interior is occluded and no large yellow area surrounds it. */
+  private twoEdges(frame: FrameData, p: Point, r: number): BallCandidate | undefined {
+    if (r < 2 || !Number.isFinite(r)) return;
+    const {width: w, height: h} = frame;
+    const margin = Math.ceil(1.75 * r);
+    const step = Math.ceil(0.9 * r);
+    let best: BallCandidate | undefined,
+      score = -Infinity;
+    for (
+      let y = Math.max(margin, Math.floor(p.y) - step);
+      y <= Math.min(h - margin - 1, Math.floor(p.y) + step);
+      y++
+    ) {
+      for (
+        let x = Math.max(margin, Math.floor(p.x) - step);
+        x <= Math.min(w - margin - 1, Math.floor(p.x) + step);
+        x++
+      ) {
+        const i = y * w + x;
+        if (!this.mask[i] || this.pixels[i] === YELLOW) continue;
+        let inside = 0,
+          pairs = 0,
+          outside = 0;
+        for (let k = 0; k < 8; k++) {
+          const {x: dx, y: dy} = directions[k]!;
+          const near = Math.round(dx * 0.77 * r) + Math.round(dy * 0.77 * r) * w;
+          const far = Math.round(dx * 1.6 * r) + Math.round(dy * 1.6 * r) * w;
+          const a = this.pixels[i + near] === YELLOW,
+            b = this.pixels[i - near] === YELLOW;
+          pairs += Number(a && b);
+          inside += Number(a) + Number(b);
+          outside +=
+            Number(this.pixels[i + far] === YELLOW) + Number(this.pixels[i - far] === YELLOW);
+        }
+        if (pairs < 2 || inside < 6 || outside > 2) continue;
+        const j = i * 4;
+        if (
+          !this.teams.some(
+            (team) =>
+              colorDistance(frame.data[j]!, frame.data[j + 1]!, frame.data[j + 2]!, team) < 44,
+          )
+        )
+          continue;
+        const quality =
+          inside + 2 * pairs - 3 * outside - Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) / r;
+        if (quality > score) {
+          best = {x: x + 0.5, y: y + 0.5, area: Math.PI * r * r, sizeCost: 0.57, strong: false};
+          score = quality;
+        }
+      }
+    }
+    return best;
+  }
+
+  private searchBounds(w: number, h: number) {
+    const map = this.pixels;
+    // Include a rim around the playable area for the outer-ring test.
+    let left = w,
+      right = 0,
+      top = h,
+      bottom = 0;
+    for (let i = 0; i < map.length; i++)
+      if (this.mask[i]) {
+        const x = i % w,
+          y = (i - x) / w;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+    const pad = Math.ceil(Math.max(w, h) * 0.06);
+    return {
+      left: Math.max(0, left - pad),
+      right: Math.min(w - 1, right + pad),
+      top: Math.max(0, top - pad),
+      bottom: Math.min(h - 1, bottom + pad),
+    };
+  }
+
+  private classify({width: w, height: h, data}: FrameData, motion: Uint8Array): number {
+    const map = this.pixels;
+    const reference = this.reference;
+    // In shadow both yellow channels lose intensity together. Allow that
+    // reduction in saturation while keeping their balance and rejecting turf.
+    const yellowTolerance =
+      reference && this.explicit === YELLOW ? Math.max(55, (reference.g - reference.b) * 0.63) : 55;
+    this.movingPixels = 0;
+    motion.fill(0);
+    if (!this.explicit) {
+      // Tungsten lighting also tints white markings and the playing surface.
+      let count = 0,
+        tinted = 0;
+      for (let i = 0; i < map.length; i += 13)
+        if (this.mask[i]) {
+          const j = 4 * i;
+          if (warmTint(data[j]!, data[j + 1]!, data[j + 2]!)) tinted++;
+          count++;
+        }
+      const warm = tinted > count * 0.38;
+      if (this.ready && this.warmPitch !== warm) this.reset();
+      this.warm = warm;
+    }
+    const clear = this.clearDisk;
+    let seeds = 0;
+    const {left, right, top, bottom} = (this.bounds ??= this.searchBounds(w, h));
+    for (let y = top; y <= bottom; y++)
+      for (let i = y * w + left; i <= y * w + right; i++) {
+        const j = i * 4;
+        const r = data[j]!,
+          g = data[j + 1]!,
+          b = data[j + 2]!;
+        const red = r - g,
+          gold = r - b;
+        if (this.mask[i]) {
+          const shifted =
+            this.mode === RED
+              ? red > -4 && gold > 6 && g - b < red + 30 && red - this.previousRed[i]! > 13
+              : red > -22 &&
+                gold > 35 &&
+                g - b > 24 &&
+                r > 105 &&
+                gold - this.previousGold[i]! > 15;
+          if (shifted && this.ready) {
+            motion[i] = 1;
+            this.movingPixels++;
+          } else if (
+            this.ready &&
+            this.mode === YELLOW &&
+            red > -32 &&
+            gold > 35 &&
+            g - b > 60 &&
+            gold - this.previousGold[i]! > 60
+          )
+            this.faint.push(i);
+          this.previousRed[i] = red;
+          this.previousGold[i] = gold;
+        }
+        // A red print can break into ball-sized islands as players cover
+        // it. Learn it only while a clear ball is elsewhere on the pitch.
+        // Count raw pigment before compression and colour matching clip it.
+        if (
+          clear &&
+          red > 38 &&
+          gold > 42 &&
+          g - b < red * 0.85 &&
+          ((i % w) - clear.x) ** 2 + (y - clear.y) ** 2 > clear.excludeSquared &&
+          this.printed[i]! < 12
+        )
+          this.printed[i]++;
+        let hue = pigment(r, g, b);
+        // Chroma subsampling blends a fast yellow ball with the green
+        // surface. Relax the colour only on newly moving pixels, after
+        // establishing the hue. The same disk and outer-ring tests apply.
+        if (this.mode === YELLOW && motion[i] && !hue && r >= 129 && red < 40 && g - b > 42)
+          hue = YELLOW;
+        if (this.warmPitch)
+          hue = r > 166 && red > -4 && red < 58 && gold > 40 && g - b > 22 ? YELLOW : 0;
+        if (
+          this.explicit === YELLOW &&
+          r >= 72 &&
+          red >= -17 &&
+          red < 34 &&
+          gold > 41 &&
+          g - b > 41
+        )
+          hue = YELLOW;
+        if (hue && reference) {
+          const rg = r - g - (reference.r - reference.g);
+          const gb = g - b - (reference.g - reference.b);
+          if (
+            (hue === RED) !== (this.explicit === RED) ||
+            Math.abs(rg) > 51 ||
+            Math.abs(gb) > yellowTolerance
+          )
+            hue = 0;
+          else hue = this.mode;
+        }
+        // A red disk in direct light has a brighter blue channel as well.
+        // Require strong separation from both other channels in these pixels.
+        const litRed = reference && red >= 55 && gold >= 88 && b <= 120;
+        // Saturated red sponsor printing is very common around the centre spot.
+        if (
+          hue === RED &&
+          ((b > (reference?.b ?? 105) + 24 && !litRed) ||
+            red > Math.max(108, (reference?.r ?? 0) - (reference?.g ?? 0) + 41))
+        )
+          hue = 0;
+        map[i] = hue;
+        if (hue && this.mask[i]) this.candidates[seeds++] = i;
+      }
+    return seeds;
+  }
+
+  private bestDisk(
+    {width: w, height: h, data}: FrameData,
+    seeds: number,
+    radiusAt: (x: number, y: number) => number,
+    predicted: Point | null,
+  ) {
+    const map = this.pixels;
+    const reference = this.reference;
+    let best: BallCandidate | undefined;
+    let bestHue = 0,
+      bestScore = Infinity;
+    if (seeds >= 4)
+      for (let index = 0; index < seeds; index++) {
+        const i = this.candidates[index]!;
+        const hue = map[i]!;
+        if (this.mode ? this.mode !== hue : this.excluded.has(hue)) continue;
+        if (map[i - 1] !== hue && map[i + 1] !== hue) continue;
+        if (map[i - w] !== hue && map[i + w] !== hue) continue;
+        const x = i % w,
+          y = (i - x) / w;
+        const radius = radiusAt(x, y);
+        const margin = Math.ceil(1.55 * radius);
+        if (radius < 1.6 || x < margin || y < margin || x >= w - margin || y >= h - margin)
+          continue;
+        let dark = 0,
+          extended = 0,
+          painted = 0,
+          ink = 0,
+          warmCore = 0,
+          inside = 0,
+          outside = 0,
+          core = 0,
+          field = 0,
+          outline = 0,
+          blue = 0;
+        for (const d of directions) {
+          const dx = d.x * radius,
+            dy = d.y * radius;
+          const inner = i + Math.round(0.38 * dx) + w * Math.round(0.38 * dy);
+          if (hue === RED && this.printed[inner]! >= 12) painted++;
+          if (map[inner] === hue) {
+            core++;
+            blue += data[4 * inner + 2]!;
+            // Dark red print is more saturated than the calibrated ball.
+            // A shaded ball loses brightness and saturation together.
+            if (
+              hue === RED &&
+              reference &&
+              data[4 * inner + 1]! < reference.g * 0.76 &&
+              data[4 * inner]! - data[4 * inner + 1]! > reference.r - reference.g + 15
+            )
+              ink++;
+            if (
+              this.warmPitch &&
+              data[4 * inner]! > 191 &&
+              data[4 * inner]! - data[4 * inner + 1]! > 15
+            )
+              warmCore++;
+          }
+          if (map[i + Math.round(0.72 * dx) + w * Math.round(0.72 * dy)] === hue) inside++;
+          const outer = i + Math.round(1.45 * dx) + w * Math.round(1.45 * dy);
+          if (map[outer] === hue) outside++;
+          const k = 4 * outer;
+          if (this.warmPitch) {
+            if (data[k]! < 80) dark++;
+            if (
+              data[k]! > 180 ||
+              data[4 * (i + Math.round(1.2 * dx) + w * Math.round(1.2 * dy))]! > 180
+            )
+              extended++;
+          }
+          if (data[k + 1]! > data[k]! + 9 && data[k + 1]! > data[k + 2]! + 6) field++;
+          if (Math.min(data[k]!, data[k + 1]!, data[k + 2]!) > 185) outline++;
+        }
+        const near =
+          predicted && Math.hypot(x + 0.5 - predicted.x, y + 0.5 - predicted.y) < radius * 2;
+        if (this.warmPitch) {
+          if (data[4 * i]! < (near ? 175 : 190)) continue;
+          // A painted line continues through the outer ring. Where a ball
+          // crosses a marking, require a full core or strong colour under
+          // the toe and a dark shadow along part of the circumference.
+          const disk =
+            core + inside >= 25 &&
+            (extended <= 1 ||
+              (core >= 15 && inside >= 10 && outside <= 3 && dark >= 3 && extended <= 4));
+          const golden = (core + inside >= 22 || extended === 0) && warmCore >= 8 && dark >= 2;
+          // A partially covered edge must be isolated from bright lines.
+          // Reject glare unless the core has a distinct warm tint.
+          const tip =
+            !extended &&
+            dark >= 4 &&
+            core + inside >= 10 &&
+            (near || (warmCore >= 2 && dark <= 12) || (dark >= 8 && data[4 * i]! <= 205)) &&
+            core >= 8 &&
+            (warmCore > 0 || data[4 * i]! <= 220);
+          if (!disk && !golden && !tip) continue;
+        }
+        if (outside > 5 || core < (near ? 5 : 7) || inside < (this.warmPitch ? 0 : near ? 3 : 5))
+          continue;
+        // Keep tracking a ball rolling over a logo. Never start a new
+        // track on old paint without a preceding approach.
+        if (hue === RED && (outline > 7 || (!near && (!field || painted >= 7 || ink * 2 >= core))))
+          continue;
+        // A pink logo often has a pale core and a white border.
+        if (
+          hue === RED &&
+          blue / core > (reference?.b ?? 105) + 22 &&
+          (!reference || blue / core > 118 || core + inside < 18)
+        )
+          continue;
+        if (hue === RED && outline >= 3 && field < 4) continue;
+        const cost =
+          (32 -
+            core -
+            inside +
+            outside * 3 +
+            (this.warmPitch ? 0 : Math.max(0, 6 - field) * 0.8 + outline * 0.7)) /
+          34;
+        const score = cost - (near ? 0.16 : 0);
+        if (score >= bestScore) continue;
+        bestScore = score;
+        bestHue = hue;
+        best = {
+          x: x + 0.5,
+          y: y + 0.5,
+          area: Math.PI * radius ** 2,
+          sizeCost: cost,
+          strong: cost < 0.72,
+        };
+      }
+    return {best, bestHue};
+  }
+}

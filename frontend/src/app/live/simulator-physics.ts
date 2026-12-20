@@ -86,7 +86,9 @@ export function stepBall(
 
   // Corner ramps meet the wall beside the goal. Static friction must not cancel their
   // acceleration every frame, which would leave the ball stuck at ordinary display rates.
-  const ramp = Math.min(ball.x, L - ball.x) + Math.min(ball.y, W - ball.y) < mouth.min;
+  const ramp =
+    profile.rods[0]!.figures.length === 1 &&
+    Math.min(ball.x, L - ball.x) + Math.min(ball.y, W - ball.y) < mouth.min;
   if (ramp) {
     const a = (RAMP_ACCELERATION * dt) / Math.SQRT2;
     ball.vx += ball.x < L / 2 ? a : -a;

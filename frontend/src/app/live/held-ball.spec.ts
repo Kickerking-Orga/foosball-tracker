@@ -110,6 +110,48 @@ describe('short occlusions with a confirmed return', () => {
   });
 });
 
+it.each([1, 4])(
+  'retains the measured approach after a fading pin shadow at factor %i',
+  (factor) => {
+    const rod = TABLE.rods[2]!;
+    const x = rod.x - 39,
+      y = rod.figures[1]!;
+    const poses = Array.from({length: 181}, (_, i) => sample(i, factor));
+    poses[0]!.ball = {x, y};
+    poses[0]!.holding = {rod: rod.index, tilt: 0.5};
+    // The toe moves while the shadow estimate is still at the original position.
+    for (const [i, pose] of poses.entries()) {
+      pose.rods[rod.index]![0] += Math.min(60, i * 10);
+      if (i > 0 && i < 9) {
+        pose.ball = {x: x - 16, y};
+        pose.pin = true;
+        if (i < 4) pose.holding = poses[0]!.holding;
+      }
+    }
+    const evidence = structuredClone(poses.slice(0, 9));
+    const buffer = poses.slice(0, -1);
+    expect(poseBatchCut(buffer, factor, TABLE)).toBe(0);
+    expect(bridgeHeldBall(buffer, factor, TABLE)).toBe(0);
+    poses.at(-1)!.ball = {x, y: y + 60};
+    for (const invalid of ['other rod', 'distant shadow', 'cut', 'lift']) {
+      const changed = structuredClone(poses);
+      if (invalid === 'other rod') changed[2]!.holding = {rod: 3, tilt: 0.4};
+      if (invalid === 'distant shadow') changed[4]!.ball!.y += 90;
+      if (invalid === 'cut') changed[5]!.interrupted = true;
+      if (invalid === 'lift') changed[20]!.rods[rod.index]![2] = 1;
+      expect(bridgeHeldBall(changed, factor, TABLE), invalid).toBe(0);
+    }
+    expect(bridgeHeldBall(poses, factor, TABLE)).toBe(171);
+    expect(poses.slice(0, 9)).toEqual(evidence);
+    expect(poses[96]).toMatchObject({
+      ball: {x, y: y + 60},
+      covered: true,
+      reconstructed: true,
+      pin: false,
+    });
+  },
+);
+
 it('waits across a brief reappearing rim for the same pin and preserves the visible edge', () => {
   const rod = TABLE.rods[6]!;
   const ball = {x: rod.x - 42, y: rod.figures[0]!};

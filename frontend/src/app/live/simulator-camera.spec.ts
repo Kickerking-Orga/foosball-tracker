@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
+import {GARLANDO, TORNADO, TABLE, tableForStyle} from '../vision/active-table';
 import {tableCorners} from '../vision/calibration';
 import {
   bumperSeat,
@@ -12,6 +13,66 @@ import {
 } from './simulator-camera';
 
 describe('simulator geometry', () => {
+  it('uses the selected geometry for both the playing field and the rods', () => {
+    expect(tableForStyle('leonhart')).toBe(TABLE);
+    expect(tableForStyle('classic')).toBe(TABLE);
+    expect(tableForStyle('garlando')).toBe(GARLANDO);
+    expect(tableForStyle('tornado')).toBe(TORNADO);
+    expect(GARLANDO.rods.map((r) => r.figures.length)).toEqual([1, 2, 3, 5, 5, 3, 2, 1]);
+    expect(TORNADO.rods.map((r) => r.figures.length)).toEqual([3, 2, 3, 5, 5, 3, 2, 3]);
+    expect(TORNADO.markings.filter((m) => m.kind === 'dot')).toHaveLength(14);
+    expect(TORNADO.markings.some((m) => m.kind === 'circle')).toBe(false);
+    expect(GARLANDO.markings.some((m) => m.kind === 'circle')).toBe(true);
+  });
+
+  it.each([GARLANDO, TORNADO])(
+    'keeps the grips and bumpers clear at both stops on $name',
+    (profile) => {
+      const {
+        width: W,
+        cabinet: {wallThickness, handleLength},
+      } = profile;
+      for (const rod of profile.rods) {
+        const reversed = profile.rods[7 - rod.index]!;
+        expect(reversed.x).toBeCloseTo(profile.length - rod.x);
+        expect(rod.figures).toEqual(reversed.figures);
+        for (const side of [-1, 1]) {
+          const [far, grip] = shaft(profile, rod, side * rod.travel);
+          const outer = W / 2 + wallThickness;
+          expect(Math.abs(grip.y - W / 2) - handleLength).toBeGreaterThan(outer + 7);
+          expect(Math.abs(far.y - W / 2)).toBeGreaterThan(outer + 7);
+          const bumper = bumperSeat(profile, rod, side) + side * (rod.travel + 17);
+          expect(Math.abs(bumper - W / 2)).toBeLessThanOrEqual(W / 2 - 5);
+        }
+      }
+    },
+  );
+
+  it('recovers the perspective of a distant video camera from the field corners', () => {
+    const w = 1280,
+      h = 720;
+    const target = {x: TORNADO.length / 2, y: TORNADO.width / 2, z: 0};
+    const fit = cabinetBounds(TORNADO);
+    const camera = new Camera(
+      w,
+      h,
+      target,
+      {azimuth: 182, elevation: 41, zoom: 1, distance: 3120},
+      fit,
+    );
+    const corners = tableCorners(TORNADO).map((point) => {
+      const p = camera.project({...point, z: 0});
+      return {x: p.x / w, y: p.y / h};
+    });
+    const view = sourceView(TORNADO, {corners}, w / h);
+    expect(view.distance).toBeCloseTo(3120);
+    const aligned = new Camera(w, h, target, view, fit);
+    for (const p of fit) {
+      expect(aligned.project(p).x).toBeCloseTo(camera.project(p).x);
+      expect(aligned.project(p).y).toBeCloseTo(camera.project(p).y);
+    }
+  });
+
   it('fits the cabinet and picks the same ball from different viewpoints and formats', () => {
     const center = {x: table.length / 2, y: table.width / 2, z: 0};
     const ball = {x: 390, y: 110, z: table.ballDiameter / 2};

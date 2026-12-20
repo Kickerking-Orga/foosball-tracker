@@ -72,7 +72,10 @@ export class MatchVideo {
   private paint: (() => void) | null = null;
   private session = 0;
 
-  constructor(private readonly store: ScoutingStore) {}
+  constructor(
+    private readonly store: ScoutingStore,
+    private readonly profile = TABLE,
+  ) {}
 
   newSource() {
     this.session++;
@@ -127,7 +130,7 @@ export class MatchVideo {
       this.lastSaved.set(null);
       this.started = performance.now() / 1000;
       recorder.start(1000);
-      index.startLive(TABLE, this.started);
+      index.startLive(this.profile, this.started);
       this.recording.set(true);
     } catch {
       this.stopTracks();
@@ -216,7 +219,7 @@ export class MatchVideo {
     try {
       await write();
       const revised = this.store.game(saved.id);
-      if (revised) await this.store.replaceGameNotes(saved.id, gameNotes(revised, TABLE));
+      if (revised) await this.store.replaceGameNotes(saved.id, gameNotes(revised, this.profile));
     } catch {
       this.error.set('Änderung konnte nicht vollständig gespeichert werden.');
     } finally {
@@ -255,7 +258,7 @@ export class MatchVideo {
           playedAt: new Date().toISOString(),
           ...score(goals),
         },
-        gameNotes({...lineup, data}, TABLE),
+        gameNotes({...lineup, data}, this.profile),
         file,
       );
       this.lastSaved.set(saved.id);

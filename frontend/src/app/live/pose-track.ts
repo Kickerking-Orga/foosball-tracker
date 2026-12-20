@@ -11,6 +11,9 @@ interface Batch {
 
 export class PoseTrack {
   private batches: Batch[] = [];
+  // Keep the display clock separate from the observed poses. A seek into a
+  // long cut needs the same smoothed frame as playing through it in order.
+  private readonly cuts: {start: number; end: number; previous: number | null}[] = [];
 
   get end() {
     return this.batches.at(-1)?.times.at(-1) ?? -Infinity;
@@ -18,6 +21,19 @@ export class PoseTrack {
 
   clear() {
     this.batches = [];
+    this.cuts.length = 0;
+  }
+
+  presentationTime(time: number): number | null {
+    let lo = 0,
+      hi = this.cuts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.cuts[mid]!.start <= time + 0.00001) lo = mid + 1;
+      else hi = mid;
+    }
+    const cut = this.cuts[lo - 1];
+    return cut && time + 0.00001 < cut.end ? cut.previous : time;
   }
 
   append(poses: Pose[]) {
@@ -26,8 +42,20 @@ export class PoseTrack {
     const times = new Float64Array(poses.length);
     const positions = new Float32Array(poses.length * (count + 4));
     const directions = new Int8Array(poses.length * (count * 2 + 2));
+    let previous = this.end;
     for (const [i, pose] of poses.entries()) {
       times[i] = pose.time;
+      const cut = this.cuts.at(-1);
+      if (pose.outsideView && cut?.end !== Infinity) {
+        this.cuts.push({
+          start: pose.time,
+          end: Infinity,
+          previous: Number.isFinite(previous) ? previous : null,
+        });
+      } else if (!pose.outsideView && cut?.end === Infinity) {
+        cut.end = pose.time;
+      }
+      previous = pose.time;
       let p = i * (count + 4),
         d = i * (2 * count + 2);
       positions[p++] = pose.ball?.x ?? NaN;
@@ -35,11 +63,19 @@ export class PoseTrack {
       positions[p++] = pose.holding?.tilt ?? 0;
       positions[p++] = pose.speed ?? 0;
       directions[d++] = pose.holding?.rod ?? -1;
-      directions[d++] = pose.pin ? 1 : pose.reconstructed ? 3 : pose.covered ? 2 : 0;
+      directions[d++] = pose.outsideView
+        ? 4
+        : pose.pin
+          ? 1
+          : pose.reconstructed
+            ? 3
+            : pose.covered
+              ? 2
+              : 0;
       for (const [offset, flags, tilt] of pose.rods) {
         positions[p++] = offset;
         directions[d++] = flags;
-        directions[d++] = tilt;
+        directions[d++] = Math.round(100 * tilt);
       }
     }
     this.batches.push({times, positions, directions, count});
@@ -56,7 +92,7 @@ export class PoseTrack {
       kind = directions[d++]!;
     const rods: Pose['rods'] = [];
     for (let j = 0; j < count; j++)
-      rods.push([positions[p++]!, directions[d++]!, directions[d++]!]);
+      rods.push([positions[p++]!, directions[d++]!, directions[d++]! / 100]);
     return {
       time: times[i]!,
       ball: Number.isFinite(x) ? {x, y} : null,
@@ -66,6 +102,7 @@ export class PoseTrack {
       pin: kind === 1,
       covered: kind === 2 || kind === 3,
       reconstructed: kind === 3,
+      outsideView: kind === 4,
     };
   }
 

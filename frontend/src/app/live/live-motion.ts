@@ -1,9 +1,10 @@
 import type {FrameResult} from '../vision/frame-analyzer';
+import {RAISED_TILT} from '../vision/figure-detector';
 import {distance, type Point} from '../vision/geometry';
 import type {BallSample} from '../vision/shot-style';
 import type {Rod, TableProfile} from '../vision/table';
 import {tilt} from './simulator-camera';
-import {situationFrom, type Situation} from './situation';
+import {observedTilt, situationFrom, type Situation} from './situation';
 
 const MAX_GAP = 0.4;
 const MIN_DELAY = 0.055;
@@ -22,6 +23,7 @@ interface Keyframe {
   pose: Situation;
   goal: boolean;
   flight?: boolean;
+  outsideView?: boolean;
 }
 
 interface RodState {
@@ -52,6 +54,7 @@ export class LiveMotion {
   private rods: RodState[] = [];
   private delay = MIN_DELAY;
   private lastPin = -Infinity;
+  private suspended = false;
 
   constructor(private readonly profile: TableProfile) {}
 
@@ -60,10 +63,18 @@ export class LiveMotion {
     this.rods = [];
     this.delay = MIN_DELAY;
     this.lastPin = -Infinity;
+    this.suspended = false;
   }
 
   update(frame: FrameResult): Situation {
     const {time} = frame;
+    // A broadcast cut isn't a new observation. Keep the final measured
+    // pose unchanged until the first frame back on the playing surface.
+    if (frame.outsideView) {
+      this.suspended = true;
+      return this.frames.at(-1)?.pose ?? situationFrom(frame, this.profile, 'live');
+    }
+    if (this.suspended) this.reset();
     const last = this.frames.at(-1);
     const dt = last ? time - last.time : 0;
     const pose = situationFrom(frame, this.profile, 'live');
@@ -123,16 +134,22 @@ export class LiveMotion {
           : previous;
         if (!observed) state.jump = undefined;
         const target = seen ? pose.tilts![i]! : state.turn;
-        if (target === state.turn) {
+        const partial = Math.abs(target) > 0 && Math.abs(target) < 1;
+        if (Math.abs(target - state.turn) < 0.035) {
           state.pendingTurn = undefined;
-        } else if (state.pendingTurn?.target !== target) {
+        } else if (partial && Math.abs(target - state.turn) < 0.28) {
+          // A moving foot passes through a series of different angles.
+          // Debounce sudden reversals but accept small continuous turns.
+          state.turn = target;
+          state.pendingTurn = undefined;
+        } else if (!state.pendingTurn || Math.abs(state.pendingTurn.target - target) > 0.25) {
           state.pendingTurn = {target, since: time};
         } else if (time - state.pendingTurn.since + Math.min(dt, 0.05) >= TURN_CONFIRM) {
           state.turn = target;
           state.pendingTurn = undefined;
         }
-        pose.raised[i] = state.turn !== 0;
-        pose.raisedForward![i] = state.turn === tilt(rod, true, true);
+        pose.raised[i] = Math.abs(state.turn) >= RAISED_TILT;
+        pose.raisedForward![i] = pose.raised[i] && Math.sign(state.turn) === tilt(rod, true, true);
         const angle = last.pose.tilts![i]!;
         pose.tilts![i] =
           angle +
@@ -169,6 +186,7 @@ export class LiveMotion {
 
   sample(time: number): Situation | null {
     if (!this.frames.length) return null;
+    if (this.suspended) return this.frames.at(-1)!.pose;
     const i = this.frames.findIndex((frame) => frame.displayAt > time);
     if (i < 0) return this.frames.at(-1)!.pose;
     if (i === 0) return this.frames[0]!.pose;
@@ -186,11 +204,15 @@ export class LiveMotion {
     profile: TableProfile,
     observations: FrameResult[],
   ): (time: number) => Situation | null {
+    const first = observations.findIndex((o) => !o.outsideView);
+    if (first === -1) return () => null;
+    if (first > 0) observations = observations.slice(first);
     const filter = new LiveMotion(profile);
     const frames = observations.map((observation) => {
       filter.update(observation);
       // Keep references so later observations can complete short gaps in the shot.
-      return filter.frames.at(-1)!;
+      const last = filter.frames.at(-1)!;
+      return observation.outsideView ? {...last, time: observation.time, outsideView: true} : last;
     });
     for (const rod of profile.rods) LiveMotion.alignTurns(rod, observations, frames);
     return (time) => {
@@ -205,6 +227,7 @@ export class LiveMotion {
       const b = frames[i]!;
       if (i === 0 || time === b.time) return b.pose;
       const a = frames[i - 1]!;
+      if (a.outsideView || b.outsideView) return a.pose;
       if (b.time - a.time > 0.1) return null;
       return LiveMotion.interpolate(a, b, (time - a.time) / (b.time - a.time));
     };
@@ -217,13 +240,14 @@ export class LiveMotion {
     const raw = observations.map((observation, i) => {
       const row = observation.rods[k];
       if (
+        observation.outsideView ||
         !row ||
         row.rod.index !== k ||
         frames[i]!.flight ||
         row.seen.filter(Boolean).length * 2 < rod.figures.length
       )
         return null;
-      return tilt(rod, !!row.raised, row.raisedForward);
+      return observedTilt(row);
     });
     if (!raw.some(Boolean)) return;
     const window = TURN_CONFIRM / 2;
@@ -240,7 +264,10 @@ export class LiveMotion {
       // Preserve measured contact. A confirmed turn can overrule an
       // inferred pin or hold without changing the ball track itself.
       if (held && !observations[i]!.estimatedPin && !observations[i]!.reconstructed) return null;
-      if (held && (!value || (prev !== value && next !== value))) return frame.pose.tilts![k]!;
+      const supported =
+        (prev != null && Math.abs(prev - value) < 0.25) ||
+        (next != null && Math.abs(next - value) < 0.25);
+      if (held && (!value || !supported)) return frame.pose.tilts![k]!;
       // Crossing another rod can swap head and foot for two frames. A
       // complete reversal and return within this window needs stronger evidence.
       if (
@@ -255,7 +282,7 @@ export class LiveMotion {
         if (value && neighbour(i, i + 2) === value && neighbour(i, i + 3) === value) return value;
         return prev;
       }
-      if (prev !== value && next !== value) return null;
+      if (!supported) return null;
       return value;
     });
     for (let i = 0; i < frames.length; i++) {
@@ -281,7 +308,7 @@ export class LiveMotion {
         pose.heldRod = undefined;
       }
       pose.tilts![k] = blended;
-      pose.raised[k] = Math.abs(blended) >= 0.5;
+      pose.raised[k] = Math.abs(blended) >= RAISED_TILT;
       pose.raisedForward![k] = pose.raised[k] && Math.sign(blended) === tilt(rod, true, true);
     }
   }

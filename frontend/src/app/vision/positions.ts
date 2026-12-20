@@ -1,7 +1,14 @@
 import type {RodObservation} from './figure-detector';
 import type {Point} from './geometry';
-import {findLanes, straightShotGaps, type Lane, type LaneKind, type LaneOptions} from './lanes';
-import {nearestRod, targetGoalX, type Rod, type TableProfile} from './table';
+import {
+  findLanes,
+  laneRod,
+  straightShotGaps,
+  type Lane,
+  type LaneKind,
+  type LaneOptions,
+} from './lanes';
+import {targetGoalX, type Rod, type TableProfile} from './table';
 
 /** Best place to carry the ball to before one kind of play. */
 export interface BestPosition {
@@ -52,8 +59,8 @@ export function findBestPositions(
   observations: RodObservation[],
   profile: TableProfile,
   options: LaneOptions,
+  rod = laneRod(ball, observations, profile),
 ): PositionAnalysis | null {
-  const rod = nearestRod(profile, ball.x);
   if (!rod) {
     return null;
   }
@@ -93,7 +100,8 @@ export function findBestPositions(
     }
     const from = {x: ball.x, y};
     const widest = new Map<LaneKind, Lane>();
-    for (const lane of findLanes(from, observations, profile, laneOptions)?.lanes ?? []) {
+    // The carrier stays the same while comparing hypothetical lateral moves.
+    for (const lane of findLanes(from, observations, profile, laneOptions, rod)?.lanes ?? []) {
       const current = widest.get(lane.kind);
       if (!current || lane.width > current.width) {
         widest.set(lane.kind, lane);

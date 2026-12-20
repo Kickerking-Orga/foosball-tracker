@@ -1,6 +1,14 @@
-import type {RodObservation} from './figure-detector';
+import {RAISED_TILT, type RodObservation} from './figure-detector';
 import type {Point} from './geometry';
-import {goalMouth, nearestRod, targetGoalX, type Rod, type TableProfile} from './table';
+import {
+  attackDirection,
+  goalMouth,
+  maxContactReach,
+  nearestRod,
+  targetGoalX,
+  type Rod,
+  type TableProfile,
+} from './table';
 
 export type LaneKind = 'shot' | 'bank' | 'pass';
 
@@ -55,9 +63,90 @@ export const DEFAULT_LANE_OPTIONS: LaneOptions = {
 
 type Wall = 'none' | 'low' | 'high';
 
+function lateralReach(profile: TableProfile): number {
+  // Both the lateral shift and the ball centre are measured per frame.
+  const tolerance = 0.1 * profile.ballDiameter;
+  return (profile.figure.footWidth + profile.ballDiameter) / 2 + 2 * tolerance;
+}
+
 /**
- * Open shooting and passing corridors from the ball, played by the nearest rod – also when the
- * ball lies dead between two rods. Every figure between ball and target blocks, the team's own
+ * A pin can project just beyond halfway to the opposing shaft. Check which
+ * visible foot actually lines up with the ball, including the direction of
+ * the leg. The same test applies to front and back pins on either team.
+ */
+export function alignedRod(
+  ball: Point,
+  observations: RodObservation[],
+  profile: TableProfile,
+): Rod | null {
+  const {pivotToFoot} = profile.figure;
+  const radius = profile.ballDiameter / 2;
+  const lateral = lateralReach(profile);
+  const limit = maxContactReach(profile);
+  let best: Rod | null = null;
+  let error = Infinity;
+  for (const observation of observations) {
+    const {rod, figures, seen} = observation;
+    const dx = ball.x - rod.x;
+    if (Math.abs(dx) > limit) continue;
+    const turn =
+      observation.tilt ?? (observation.raised ? (observation.raisedForward ? 1 : -1) : 0);
+    const extension = attackDirection(rod.team) * pivotToFoot * Math.sin((turn * Math.PI) / 2);
+    if (extension * dx < 0 && Math.abs(extension) > radius) continue;
+    for (let i = 0; i < figures.length; i++) {
+      const dy = Math.abs(figures[i]! - ball.y);
+      if (!seen[i] || dy > lateral) continue;
+      const residual = Math.hypot(dx - extension, dy);
+      if (residual < error) {
+        best = rod;
+        error = residual;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * A fast turn can leave both apparent foot angles pointing away from the
+ * ball for a frame. When both shafts could reach it, compare their visible
+ * players in units of longitudinal and lateral reach. This tie-breaker is
+ * only for the overlay and cannot establish a measured shot contact.
+ */
+export function laneRod(
+  ball: Point,
+  observations: RodObservation[],
+  profile: TableProfile,
+  contact = alignedRod(ball, observations, profile),
+): Rod | null {
+  if (contact) return contact;
+  const nearest = nearestRod(profile, ball.x);
+  const reach = maxContactReach(profile);
+  const lateral = lateralReach(profile);
+  let best = nearest;
+  let distance = Infinity;
+  let candidates = 0;
+  for (const {rod, figures, seen} of observations) {
+    const dx = Math.abs(ball.x - rod.x) / reach;
+    if (dx > 1) continue;
+    let dy = Infinity;
+    for (let i = 0; i < figures.length; i++) {
+      if (seen[i]) dy = Math.min(dy, Math.abs(figures[i]! - ball.y) / lateral);
+    }
+    if (dy > 1) continue;
+    candidates++;
+    const score = dx * dx + dy * dy;
+    if (score < distance) {
+      best = rod;
+      distance = score;
+    }
+  }
+  return candidates >= 2 ? best : nearest;
+}
+
+/**
+ * Open shooting and passing corridors from the ball. Prefer a confirmed
+ * holder, then the aligned foot. A dead ball falls back to the closest rod.
+ * Every figure between ball and target blocks, the team's own
  * ones included. Bank shots are only offered from the goalie and the 2-man rod; for pass
  * targets see `passTargets`.
  */
@@ -66,8 +155,9 @@ export function findLanes(
   observations: RodObservation[],
   profile: TableProfile,
   options: LaneOptions = DEFAULT_LANE_OPTIONS,
+  contact?: Rod | null,
 ): LaneAnalysis | null {
-  const rod = nearestRod(profile, ball.x);
+  const rod = laneRod(ball, observations, profile, contact);
   if (!rod) {
     return null;
   }
@@ -182,7 +272,10 @@ function figuresBetween(
   const hi = Math.max(fromX, toX);
   // Figures of a raised rod lie flat above the ball.
   return observations
-    .filter((o) => !o.raised && o.rod.index !== rod.index && o.rod.x > lo && o.rod.x < hi)
+    .filter((o) => {
+      const raised = o.tilt === undefined ? o.raised : Math.abs(o.tilt) >= RAISED_TILT;
+      return !raised && o.rod.index !== rod.index && o.rod.x > lo && o.rod.x < hi;
+    })
     .map((o) => ({x: o.rod.x, figures: o.figures}));
 }
 

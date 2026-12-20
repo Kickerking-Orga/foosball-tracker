@@ -1,8 +1,14 @@
-import {colorDistance, luminance, type FrameData, type Rgb} from './color';
+import {figureTilt} from './figure-angle';
+import {colorDistance, isWhitish, luminance, type FrameData, type Rgb} from './color';
 import {convexHull, insideConvexPolygon, type Point} from './geometry';
 import {attackDirection, type Rod, type TableProfile, type Team} from './table';
 
+/** Approximate quarter-turn at which a foot clears the ball. */
+export const RAISED_TILT = 0.65;
+
 export interface RodObservation {
+  /** Quarter turns relative to attack direction. +1 points the foot at the opponent. */
+  tilt?: number;
   rod: Rod;
   /** Figure centres across the table (y, mm), sorted. */
   figures: number[];
@@ -30,6 +36,14 @@ export const DEFAULT_FIGURE_OPTIONS: FigureDetectorOptions = {
   sideOffset: 8,
   searchStep: 2,
 };
+
+const COLOR_FALLOFF = 3;
+
+/** Reject two lighting variations which both give a full colour match for either team. */
+export function distinctTeamColors({home, away}: Record<Team, Rgb>): boolean {
+  const distance = colorDistance(home.r, home.g, home.b, away);
+  return distance > DEFAULT_FIGURE_OPTIONS.colorTolerance * (1 - 1 / COLOR_FALLOFF);
+}
 
 /** Depth of a figure's body along the table (estimate, the chest is 22 mm, the foot 26 mm). */
 const FIGURE_DEPTH = 24;
@@ -119,11 +133,33 @@ export class FigureLocator {
       });
       const offset = (obscured ? this.bestOffset(model, own, stops[i]) : null) ?? first[i]!;
       const figures = this.centers(model.rod, offset);
-      const direction = this.raised(model.rod, frame, colors[model.rod.team], field, figures, ball);
+      const color = colors[model.rod.team];
+      const bodies = figures.map((y) => this.silhouette(model.rod.x, y));
+      const direction =
+        this.raised(model.rod, frame, color, field, figures, bodies, ball) ||
+        (field && figures.length >= 2
+          ? this.repeatedFootDirection(model.rod, frame, color, field, figures, bodies)
+          : 0);
+      const seen = figures.map((c) => this.contrast(own, c) >= MIN_CONTRAST);
+      const fit = figureTilt(
+        this.profile,
+        model.rod,
+        figures,
+        seen,
+        direction,
+        this.toImageAtHeight,
+        (x, y) => {
+          const col = Math.floor(x),
+            row = Math.floor(y);
+          if (col < 0 || row < 0 || col >= frame.width || row >= frame.height) return 0;
+          return this.teamMatch(frame, row * frame.width + col, color, field);
+        },
+      );
       return {
         rod: model.rod,
         figures,
-        seen: figures.map((c) => this.contrast(own, c) >= MIN_CONTRAST),
+        seen,
+        tilt: direction ? direction * Math.max(RAISED_TILT, Math.abs(fit)) : fit,
         raised: !!direction,
         raisedForward: direction === 1,
       };
@@ -437,7 +473,11 @@ export class FigureLocator {
     const fieldDistance = field ? colorDistance(r, g, b, field) : tolerance;
     return Math.max(
       0,
-      Math.min(1, ((tolerance - distance) * 3) / tolerance, (fieldDistance - distance + 8) / 20),
+      Math.min(
+        1,
+        ((tolerance - distance) * COLOR_FALLOFF) / tolerance,
+        (fieldDistance - distance + 8) / 20,
+      ),
     );
   }
 
@@ -448,6 +488,7 @@ export class FigureLocator {
     color: Rgb,
     field: Rgb | null,
     figures: number[],
+    bodies: Point[][],
     ball: Point | null,
   ): number {
     const {profile, toImageAtHeight} = this;
@@ -468,8 +509,8 @@ export class FigureLocator {
     let forward = 0;
     let back = 0;
     let foreshortened = 0;
-    for (const y of figures) {
-      const body = this.silhouette(rod.x, y);
+    for (const [index, y] of figures.entries()) {
+      const body = bodies[index]!;
       const evidence = (dx: number) => {
         const sample = (fraction: number) => {
           const x = rod.x + dx * fraction;
@@ -632,6 +673,24 @@ export class FigureLocator {
       return 0;
     }
 
+    // Just past horizontal, a dark boot pointing at the lens can project
+    // onto the standing toe. Compare how the shins and toes line up across
+    // the whole rod. A shadow extending a single foot is insufficient.
+    if (figures.length >= 2 && flat.shin.edge > 0.6) {
+      for (const degrees of [105, 115]) {
+        const angle = (degrees * Math.PI) / 180;
+        const over = pose(Math.sin(angle), Math.cos(angle));
+        if (
+          Math.min(over.head.edge, over.shin.edge, over.toe.edge) > 0.7 &&
+          over.shin.edge > upright.shin.edge &&
+          over.toe.edge > upright.toe.edge &&
+          over.alignment > Math.max(flat.alignment, folded.alignment)
+        ) {
+          return 1;
+        }
+      }
+    }
+
     // A compact silhouette with no standing or horizontal toe on the near
     // side is a strong clue even when the head and shin partially overlap.
     if (
@@ -685,6 +744,103 @@ export class FigureLocator {
       return -1;
     }
     return 0;
+  }
+
+  /** A shin in shadow, white shorts or a specular boot can break the
+   * continuous leg required by raised(). Check the ends of multiple figures
+   * independently. A single ball or printed spot cannot tilt the entire rod. */
+  private repeatedFootDirection(
+    rod: Rod,
+    frame: FrameData,
+    color: Rgb,
+    field: Rgb,
+    figures: number[],
+    bodies: Point[][],
+  ): number {
+    const {rodHeight, figure} = this.profile;
+    const floor = luminance(field.r, field.g, field.b);
+    const dark = luminance(color.r, color.g, color.b) < 0.7 * floor;
+    const {data, width, height} = frame;
+    const targetChroma = Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b);
+
+    const match = (x: number, y: number, z: number, shorts: boolean) => {
+      const px = this.toImageAtHeight({x, y}, z);
+      const ix = Math.floor(px.x);
+      const iy = Math.floor(px.y);
+      if (ix < 0 || iy < 0 || ix >= width || iy >= height) return 0;
+      const i = iy * width + ix;
+      const r = data[4 * i]!,
+        g = data[4 * i + 1]!,
+        b = data[4 * i + 2]!;
+      if (shorts) return isWhitish(r, g, b, floor + 35, 50) ? 1 : 0;
+      const team = this.teamMatch(frame, i, color, field);
+      // A dark boot needs more contrast than the shadow it casts.
+      if (dark) return team * Math.max(0, Math.min(1, (0.75 - luminance(r, g, b) / floor) * 4));
+      // Highlighted plastic can be more saturated than the shaded body.
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      const tolerance = this.options.colorTolerance;
+      if (team === 1 || targetChroma <= tolerance || chroma <= targetChroma || tolerance <= 0)
+        return team;
+      const scale = targetChroma / chroma;
+      const distance = colorDistance(r * scale, g * scale, b * scale, color);
+      return Math.max(team, Math.min(1, 2 * (1 - distance / tolerance)));
+    };
+
+    const head = figure.headAbovePivot / figure.pivotToFoot;
+    const votes = (reach: number) => {
+      let count = 0;
+      let requireAll = false;
+      for (const [index, y] of figures.entries()) {
+        const overlaps = (x: number, z: number) =>
+          insideConvexPolygon(bodies[index]!, this.toImageAtHeight({x: rod.x + x, y}, z));
+        // Seen from behind the goal, a leg raised 60° can project farther
+        // than a horizontal one. Only accept that ambiguous pose when
+        // every figure shows a matching boot outside its upright silhouette.
+        const inclined = dark && overlaps(reach * 0.95, rodHeight);
+        const dx = inclined ? (reach * Math.sqrt(3)) / 2 : reach;
+        const dz = inclined ? -figure.pivotToFoot / 2 : 0;
+        if (inclined) {
+          requireAll = true;
+          if (overlaps(dx * 0.85, rodHeight + dz * 0.85)) return 0;
+        } else if (!dark && overlaps(dx * 0.75, rodHeight)) {
+          continue;
+        }
+        const sample = (fraction: number, shorts = false) => {
+          const x = rod.x + dx * fraction;
+          const z = rodHeight + dz * fraction;
+          const at = (d: number) => match(x, y + d * figure.footWidth, z, shorts);
+          return (at(-0.25) + at(0) + at(0.25)) / 3 - (at(-1.1) + at(1.1)) / 2;
+        };
+        // Require colour at the tip and a clear end beyond it. Dark shadows
+        // can extend the silhouette, so check right behind the toe as well.
+        const tip = (sample(0.8) + sample(0.9) + sample(1)) / 3;
+        if (tip < (inclined ? 0.9 : MIN_FOOT_CONTRAST)) continue;
+        const beyond = inclined
+          ? (sample(1.25) + sample(1.35)) / 2
+          : dark
+            ? (sample(1.15) + sample(1.3)) / 2
+            : (sample(1.4) + sample(1.55)) / 2;
+        if (tip - beyond < MIN_FOOT_CONTRAST || beyond > MIN_FOOT_CONTRAST) continue;
+        const leg = (shorts: boolean) =>
+          (sample(0.35, shorts) + sample(0.5, shorts) + sample(0.6, shorts)) / 3;
+        const crown =
+          dark && !inclined
+            ? (sample(-head) + sample(-head * 1.1)) / 2
+            : (sample(-head * 0.6) + sample(-head * 0.85)) / 2;
+        const aligned =
+          leg(false) > (inclined ? 0.9 : 0.6) &&
+          crown > 0.55 &&
+          (sample(-0.75) + sample(-0.9)) / 2 < 0.55;
+        if (aligned || (!dark && leg(true) > 0.55)) count++;
+      }
+      return requireAll && count !== figures.length ? 0 : count;
+    };
+    const reach = attackDirection(rod.team) * figure.pivotToFoot;
+    const forward = votes(reach);
+    const back = votes(-reach);
+    return Math.max(forward, back) > figures.length / 2 && Math.abs(forward - back) >= 2
+      ? Math.sign(forward - back)
+      : 0;
   }
 
   private centers(rod: Rod, offset: number): number[] {

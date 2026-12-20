@@ -3,7 +3,7 @@ import {sampleColor, type FrameData, type Rgb} from '../vision/color';
 import {TableProjection} from '../vision/frame-analyzer';
 import type {TableProfile} from '../vision/table';
 
-export type TableStyle = 'classic' | 'leonhart' | 'ullrich';
+export type TableStyle = 'classic' | 'leonhart' | 'ullrich' | 'garlando' | 'tornado';
 
 export interface TableAppearance {
   style: TableStyle;
@@ -16,6 +16,8 @@ export const TABLE_ACCENTS: Record<TableStyle, string> = {
   classic: '#89929d',
   leonhart: '#a3cf42',
   ullrich: '#eda83c',
+  garlando: '#184d91',
+  tornado: '#ecb54a',
 };
 
 /** Visual interpretations. All dimensions and field markings still come from the calibrated profile. */
@@ -23,7 +25,16 @@ export const TABLE_STYLES: Record<TableStyle, TableAppearance> = {
   classic: {style: 'classic', wood: '#935637', surface: '#397663', trim: '#222a32'},
   leonhart: {style: 'leonhart', wood: '#293532', surface: '#577463', trim: '#181c20'},
   ullrich: {style: 'ullrich', wood: '#273f5b', surface: '#287569', trim: '#c4ccd0'},
+  garlando: {style: 'garlando', wood: '#e6e5dc', surface: '#70a271', trim: '#c0c6ce'},
+  tornado: {style: 'tornado', wood: '#53565d', surface: '#45a869', trim: '#252327'},
 };
+
+/** The two tournament counters use contrasting groups of five. */
+export function beadFinish(style: TableStyle, index: number) {
+  if (style === 'tornado') return index < 5 ? 'dark' : 'accent';
+  const white = style === 'garlando' ? index >= 5 : index % 5 === 4;
+  return white ? 'liner' : 'team';
+}
 
 /**
  * Match a palette, never assume a manufacturer. Sample both top rails at cabinet height,
@@ -66,11 +77,20 @@ export function suggestTableStyle(
     [-wallThickness / 2, W + wallThickness / 2].every((y) => count(y, wallHeight, match) >= 8);
   const dark = ({r, g, b}: Rgb) =>
     Math.max(r, g, b) < 70 && Math.max(r, g, b) - Math.min(r, g, b) < 30;
-  const lime = ({r, g, b}: Rgb) => g >= 110 && r > b + 23 && g > r + 6 && g > b + 45;
+  // Overhead lights can make one charcoal rail considerably brighter than the figures.
+  const charcoal = ({r, g, b}: Rgb) =>
+    Math.max(r, g, b) < 120 && Math.max(r, g, b) - Math.min(r, g, b) < 30;
+  const lime = ({r, g, b}: Rgb) => g >= 110 && r > b + 15 && g > r + 6 && g > b + 45;
+  const gold = ({r, g, b}: Rgb) => r >= 140 && r > g + 15 && g > b + 45;
+  const red = ({r, g, b}: Rgb) => r >= 95 && r > g + 40 && r > b + 40;
+  const blue = ({r, g, b}: Rgb) => b >= 90 && b > r + 40 && b > g + 25;
   const silver = ({r, g, b}: Rgb) =>
     Math.min(r, g, b) > 140 && Math.max(r, g, b) - Math.min(r, g, b) < 36;
-  if ([homeColor, awayColor].some(dark) && [homeColor, awayColor].some(lime) && rails(dark))
-    return 'leonhart';
-  if (rails(silver)) return 'ullrich';
+  const teams = [homeColor, awayColor];
+  if (teams.some(dark) && rails(charcoal)) {
+    if (teams.some(lime)) return 'leonhart';
+    if (teams.some(gold)) return 'tornado';
+  }
+  if (rails(silver)) return teams.some(blue) && teams.some(red) ? 'garlando' : 'ullrich';
   return null;
 }

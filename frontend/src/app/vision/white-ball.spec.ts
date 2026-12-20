@@ -1,0 +1,84 @@
+import {describe, expect, it} from 'vitest';
+import {BallDetector} from './ball-detector';
+import type {FrameData} from './color';
+
+describe('white balls on a bright pitch', () => {
+  const width = 64;
+  const height = 48;
+  const field = new Uint8Array(width * height).fill(1);
+  function frame(value: (x: number, y: number) => number): FrameData {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < field.length; i++) {
+      const v = value((i % width) - 32, Math.floor(i / width) - 24);
+      data.set([v, v < 170 ? v + 12 : v, v, 255], i * 4);
+    }
+    return {width, height, data};
+  }
+
+  it('distinguishes an exposed patch of light turf from a rolling ball', () => {
+    const detector = new BallDetector(width, height, field);
+    const shadow = frame((x, y) => (Math.hypot(x, y) <= 4 ? 55 : 138));
+    for (let i = 0; i < 6; i++) detector.detect(shadow, () => 4, null, 20);
+    const turf = frame((x, y) => (Math.hypot(x, y) <= 4 ? 155 : 138));
+    expect(detector.detect(turf, () => 4, null, 20)).toBeNull();
+    const ball = frame((x, y) => (Math.hypot(x, y) <= 4 ? 230 : 138));
+    expect(detector.detect(ball, () => 4, null, 20)?.x).toBeCloseTo(32.5);
+  });
+
+  it('does not lock on to a small white spot when a figure uncovers it', () => {
+    const marks = field.map((_, i) => (Math.abs((i % width) - 32) <= 1 ? 2 : 0));
+    const detector = new BallDetector(width, height, field, undefined, marks);
+    const hidden = frame(() => 112);
+    for (let i = 0; i < 6; i++) detector.detect(hidden, () => 4, null, 20);
+    const print = frame((x, y) => (Math.hypot(x, y) <= 2.6 ? 223 : 136));
+    expect(detector.detect(print, () => 4, null, 20)).toBeNull();
+    const ball = frame((x, y) => (Math.hypot(x, y) <= 4 ? 235 : 136));
+    expect(detector.detect(ball, () => 4, null, 20)?.x).toBeCloseTo(32.5);
+  });
+
+  it('allows the dimmer rim of a large motion-blurred shot only during tracking', () => {
+    const detector = new BallDetector(width, height, field);
+    const turf = frame(() => 112);
+    const blurred = frame((x, y) => ((x / 4) ** 2 + (y / 6) ** 2 <= 1 ? 161 : 112));
+    for (let i = 0; i < 6; i++) detector.detect(turf, () => 4, null, 20);
+    expect(detector.detect(blurred, () => 4, null, 20)).toBeNull();
+    detector.detect(turf, () => 4, null, 20);
+    expect(detector.detect(blurred, () => 4, {x: 32, y: 30}, 20)?.x).toBeCloseTo(32.5);
+  });
+
+  it('distinguishes an offset line junction from a ball covering it', () => {
+    // Both arms of the painted T are a pixel away from the calibration.
+    const marks = field.map((_, i) => (i % width === 34 || Math.floor(i / width) === 26 ? 1 : 0));
+    const detector = new BallDetector(width, height, field, undefined, marks);
+    const turf = frame(() => 125);
+    const junction = (x: number, y: number) =>
+      Math.abs(y) <= 1 || (Math.abs(x) <= 1 && y > 0) ? 231 : 125;
+    for (let i = 0; i < 6; i++) detector.detect(turf, () => 3.4, null, 20);
+    const paint = frame(junction);
+    expect(detector.detect(paint, () => 3.4, null, 20)).toBeNull();
+    const ball = frame((x, y) => (Math.hypot(x, y) <= 3.5 ? 239 : junction(x, y)));
+    expect(detector.detect(ball, () => 3.4, null, 20)).not.toBeNull();
+  });
+
+  it('only shows a repeated white crescent beside a team colour as an estimate', () => {
+    const green = {r: 116, g: 177, b: 84};
+    const detector = new BallDetector(width, height, field, undefined, undefined, [green]);
+    const turf = frame(() => 122);
+    const hidden = frame((x, y) => (x < -1 && Math.hypot(x, y) <= 4 ? 235 : 122));
+    for (let y = -6; y <= 6; y++)
+      for (let x = -1; x <= 2; x++)
+        hidden.data.set([green.r, green.g, green.b, 255], 4 * ((y + 24) * width + x + 32));
+    const read = (image: FrameData) => detector.detectCandidates(image, () => 4, null);
+    for (let i = 0; i < 6; i++) read(turf);
+    expect(read(hidden)).toEqual([]);
+    expect(detector.partial).toBeNull();
+    expect(read(hidden)).toEqual([]);
+    expect(Math.hypot(detector.partial!.x - 32, detector.partial!.y - 24)).toBeLessThan(3);
+    read(turf);
+    expect(detector.partial).toBeNull();
+    read(hidden);
+    expect(detector.partial).toBeNull();
+    detector.reset();
+    expect(detector.partial).toBeNull();
+  });
+});

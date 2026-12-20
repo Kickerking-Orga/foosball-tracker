@@ -187,6 +187,17 @@ cd backend
 
 `/api` wird vom Angular-Dev-Server an `localhost:8090` weitergeleitet (`frontend/proxy.conf.json`).
 
+### Lokale Videobeispiele
+
+Die optionale Videobibliothek liegt lokal unter `frontend/examples/`. Git ignoriert
+diesen Ordner einschließlich Videos, Prüfausschnitten und Kalibrierungen. Nach einem
+frischen Klon kannst du den Ordner aus einer lokalen Kopie übernehmen. Eigene Videos
+lassen sich auch ohne die Bibliothek über „Video“ öffnen.
+
+Mit `cd frontend && pnpm start:examples` startest du die Bibliothek auf
+[localhost:4201](http://localhost:4201/). Sie zeigt Video und 3D-Tisch nebeneinander.
+Die lokale Datei `frontend/examples/README.md` beschreibt die Aufnahmen und die Kalibrierung.
+
 ## Benutzung
 
 Beim ersten Start zeigt die Live-Seite eine Kurzanleitung in vier Schritten; „Verstanden“ blendet sie aus,
@@ -216,12 +227,17 @@ einem Wechsel der Fußrichtung auf weitere Beobachtungen. Live hilft ein Puffer 
 bei schnellen Schüssen. Für bereits ausgewertete Videoabschnitte nutzt die 3D-Ansicht direkt die
 Bildzeit des Videos, auch in Zeitlupe und bei Rücksprüngen. Bei kurzen Drehungen prüft sie
 die Bilder unmittelbar vor und nach der Bewegung. So kann sie auch zeigen, wie sich der Fuß
-kurz über einem ruhenden Ball hebt und wieder aufsetzt.
+kurz über einem ruhenden Ball hebt und wieder aufsetzt. Bei einem Kameraschnitt hält
+„Standbild · Tisch außer Sicht“ die letzte erkannte Aufstellung fest, bis der Tisch wieder zu sehen ist.
+Beim Sprung in einen noch nicht analysierten Abschnitt kann das vorherige Tischbild fehlen.
 
 Verschwindet ein weißer Ball teilweise hinter einer Stange, sucht die App entlang der bisherigen
 Bewegung nach dem sichtbaren Rand und berücksichtigt Abpraller an der Seitenbande. Auch beim
 Wechsel zwischen zwei Figuren prüft sie beide Seiten der Stange auf Ballränder und Schatten. Bei einem
 verdeckten Kontakt an der Fünferreihe prüft sie auch den Schatten im Vergleich zu den Nachbarfiguren.
+Auf hellem Rasen kann zusätzlich ein schmaler weißer Rand neben einer farbigen Figur
+die Anzeige stützen, wenn er in zwei aufeinanderfolgenden Bildern zu sehen ist.
+Diese Schätzung allein löst keinen Schuss und kein Tor aus.
 „Ball verdeckt · geschätzt“ kennzeichnet solche Positionen. Solange der Ball verdeckt weiterrollt,
 bleiben Schuss- und Passvorschläge ausgeblendet. Ohne ausreichende Hinweise verschwindet der Ball.
 Bei schnellen Schüssen sucht die App nach zwei zusammenpassenden Bewegungsspuren, die von der
@@ -239,10 +255,13 @@ der Figur und neigt ihren Fuß zum geschätzten Ball. Ein Schuss, ein Tor, eine 
 Drehung oder eine unterbrochene Bildfolge verhindert diese Ergänzung. Rekonstruktionen zählen
 weder als Ballbesitz noch als Beleg für einen geblockten Pass, einen Schuss oder ein Tor.
 
-Bei einem Frontpin folgt die geschätzte Position der Figur. Die Drehung des Fußes richtet sich
-nach der Lage des Balls relativ zur Stange. Live überbrückt die App eine komplette Verdeckung
-bei unverändertem Kontakt höchstens 0,45 Sekunden. Ein Schuss oder eine
-gelöste Haltung beendet die Schätzung. Beim Sprung ins pausierte Video analysiert die App mit
+Die 3D-Ansicht schätzt Zwischenwinkel aus der Lage von Kopf und Fuß im Kamerabild.
+Beim Frontpin berechnet sie die Neigung aus der Fußform, der Stangenhöhe und dem Ballkontakt.
+Der bestätigte Kontakt bestimmt auch die Schussrichtung, wenn der Ball zwischen zwei Stangen liegt.
+Bei einem farbigen Ball kann die App den Kontakt anhand seines Schattens unter der Figur weiterverfolgen.
+Sie vergleicht dazu die Schatten benachbarter Füße. Bei einer Finte kann der Ball an der zuletzt
+bestätigten Stelle bleiben, während sich die Stange weiterbewegt. Ein erkannter Schuss beendet
+die Schätzung. Beim Sprung ins pausierte Video analysiert die App mit
 WebCodecs bei Bedarf bis zu rund zehn Spielsekunden vor und nach dem Ziel, um den Kontakt zu prüfen.
 Unter „Mehr“ und „Im Simulator nachstellen“ kannst du
 die erkannte Situation selbst weiterspielen.
@@ -250,10 +269,14 @@ die erkannte Situation selbst weiterspielen.
 **Tore im Video nachspielen**
 
 Nach dem Öffnen und Kalibrieren einer Videodatei prüft die App die Bilder der Reihe nach auf Tore.
-Das läuft lokal weiter, auch wenn du pausierst oder springst. Mit „Scan stoppen“ oder bei fehlender
-Browserunterstützung werden weitere Szenen nur beim Abspielen erfasst. Dabei können schnelle Schüsse
+Die Voranalyse läuft lokal weiter, auch wenn du das Video pausierst oder springst. „Analyse pausieren“
+und „Analyse fortsetzen“ erhalten die bisherigen Kapitel und den Fortschritt im offenen Tab. Wenn der
+Browser die Voranalyse nicht unterstützt, werden Szenen beim Abspielen erfasst. Dabei können schnelle Schüsse
 fehlen. Eine andere Datei, eine geänderte Kalibrierung, Analyseauflösung oder Zeitlupenangabe startet
 die Auswertung von vorn. Die Liste gilt für die geöffnete Datei und bleibt im Arbeitsspeicher.
+Für schnelle rote Bälle prüft die App nach einer Spur am Fuß, ob sich die Farbe im Schussweg
+und dann am Tor verändert. Weitere Bilder helfen, Abpraller auszuschließen. Ton und eingeblendete
+Spielstände fließen nicht in die Torwertung ein.
 
 - Unter dem Video wählst du mit „Tempo“ zwischen 0,1×, 0,25×, 0,5× und 1×. Die Wahl gilt auch
   im Tor-Replay. Zeitmarken und gemessene Geschwindigkeiten bleiben dabei gleich.
@@ -511,7 +534,7 @@ Ein gestrichelter Kreis im Original zeigt die geschätzte Position. Bei freier B
 Schätzung spätestens 0,2 Sekunden nach der letzten Messung. Bei einem Frontpin können sichtbare
 Ballränder und die Haltung der Figur eine längere Schätzung stützen.
 
-Bei schnellen Schüssen eines weißen Balls prüft die App auch kurze Bewegungsspuren in mehreren
+Bei schnellen Schüssen prüft die App auch kurze Bewegungsspuren in mehreren
 Bildern. Für einen langsamen Einroller kann eine vorübergehende Aufhellung hinter der Torlinie
 den Treffer bestätigen. Nach der letzten Beobachtung wartet die App je nach Bildabstand 0,4 bis
 0,6 Sekunden auf einen Abpraller. Die Zeitmarke bleibt beim Anflug. Wähle bei Bedarf im Tab „Analyse“
@@ -528,8 +551,11 @@ umlegen oder spulen zeigt die Linien für das stehende Bild. Meldet der Browser 
 mehrere Kameras, lässt sich die aktive Kamera unter der Quellenauswahl wechseln.
 
 **Kalibrierung je Quelle:** Jedes Video merkt sich seine eigene Kalibrierung (nach Dateiname und Größe),
-jede Kamera ihre. Ein Video ohne Kalibrierung kalibriert die App beim Öffnen automatisch (Ecken,
-Stangenenden, Teamfarben, weißer Ball) – die Linien erscheinen sofort. Die Heim-Seite rät sie; stimmt
+jede Kamera ihre. Die App sucht beim Öffnen und bei laufendem Video auch nach einem Vorspann
+nach Spielfeldecken, Stangenenden und Teamfarben. Neben weißen Bällen kann sie gelbe und rote
+Bälle über wiederkehrende runde Farbflächen erkennen. Falls Figuren oder Aufdrucke ähnlich aussehen,
+hilft eine manuelle Farbprobe. Bei einem Kameraschnitt wird die bisherige Ballspur verworfen,
+wenn die kalibrierte Spielfläche verschwindet. Die Heim-Seite rät die App. Stimmt
 sie nicht, unter „Kalibrieren“ die Seiten tauschen. Ohne Kalibrierung steht direkt unter dem Video ein
 Hinweis mit „Kalibrieren“; fehlen die Linien, steht dort der Grund (Ball nicht erkannt, Ball rollt).
 

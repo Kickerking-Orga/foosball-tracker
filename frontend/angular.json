@@ -51,6 +51,24 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "examples": {
+              "assets": [
+                {
+                  "glob": "**/*",
+                  "input": "public"
+                },
+                {
+                  "glob": "*.mp4",
+                  "input": "examples/videos",
+                  "output": "examples"
+                },
+                {
+                  "glob": "*.json",
+                  "input": "examples/calibrations",
+                  "output": "examples/calibrations"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"
@@ -63,6 +81,12 @@
             },
             "development": {
               "buildTarget": "frontend:build:development"
+            },
+            "examples": {
+              "buildTarget": "frontend:build:development,examples",
+              "host": "localhost",
+              "ssl": false,
+              "port": 4201
             }
           },
           "defaultConfiguration": "development",

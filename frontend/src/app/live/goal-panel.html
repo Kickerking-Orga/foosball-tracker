@@ -105,20 +105,37 @@
     >Tore <span>{{ goals().length }}</span></strong
   >
   @switch (index().status()) {
+    @case ('queued') {
+      <span>Voranalyse wartet auf einen freien Platz</span>
+      <button class="link" (click)="index().resume()">Jetzt analysieren</button>
+    }
     @case ('scanning') {
       <div class="scan" [title]="index().frames() + ' Bilder geprüft'">
         <progress [value]="percent()" max="100" aria-label="Videoanalyse"></progress>
-        <span>Analyse {{ percent() }} %</span>
+        <span
+          >Voranalyse {{ percent() }} % · {{ clock(index().progress()) }} von
+          {{ clock(duration()) }}</span
+        >
       </div>
-      <button class="link" (click)="index().stop()" title="Suche nur beim Abspielen fortsetzen">
-        Scan stoppen
-      </button>
+      <button class="link" (click)="index().pause()">Analyse pausieren</button>
+    }
+    @case ('paused') {
+      <span
+        >Voranalyse pausiert bei {{ clock(index().progress()) }} von {{ clock(duration()) }}</span
+      >
+      <button class="link" (click)="index().resume()">Analyse fortsetzen</button>
     }
     @case ('done') {
-      <span>{{ index().frames().toLocaleString('de-DE') }} Bilder geprüft</span>
+      <span
+        >Voranalyse abgeschlossen · {{ index().frames().toLocaleString('de-DE') }} Bilder
+        geprüft</span
+      >
     }
     @case ('playback') {
-      <span>Erkennung beim Abspielen</span>
+      <span>Voranalyse nicht verfügbar · Erkennung beim Abspielen</span>
+      @if (index().retryable) {
+        <button class="link" (click)="index().retry()">Erneut versuchen</button>
+      }
     }
   }
   @if (goals().length) {

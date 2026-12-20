@@ -1,3 +1,4 @@
+import {queueExampleScan} from './scan-queue';
 import type {GameData} from '../core/models';
 import type {TableProfile} from '../vision/table';
 import {MatchStats, relativeFrame} from './match-stats';
@@ -24,7 +25,7 @@ const POST_ROLL = 0.15;
 /** One independent index per opened file and calibration. Never modifies the game score. */
 export class VideoIndex {
   readonly goals = signal<GoalChapter[]>([]);
-  readonly status = signal<'idle' | 'scanning' | 'playback' | 'done'>('idle');
+  readonly status = signal<'idle' | 'queued' | 'scanning' | 'paused' | 'playback' | 'done'>('idle');
   readonly teams = signal<GameData['teams'] | null>(null);
   private stats: MatchStats | null = null;
   private origin: number | null = null;
@@ -34,6 +35,7 @@ export class VideoIndex {
   readonly frames = signal(0);
   private collector: GoalCollector | null = null;
   private worker: Worker | null = null;
+  private leaveQueue?: () => void;
   private request: ScanRequest | null = null;
   private context: Pose[] = [];
   private readonly track = new PoseTrack();
@@ -68,6 +70,9 @@ export class VideoIndex {
     const req = this.request;
     if (!req) return null;
     if (mediaTime > this.track.end) return this.previewMotion?.(mediaTime) ?? null;
+    const visibleTime = this.track.presentationTime(mediaTime);
+    if (visibleTime === null) return null;
+    mediaTime = visibleTime;
     const {factor, profile} = req;
     const duration = BLOCK_SECONDS * factor;
     const block = Math.floor(mediaTime / duration);
@@ -143,6 +148,17 @@ export class VideoIndex {
       return;
     }
     this.request = data;
+    if (typeof data.file === 'string' && globalThis.navigator?.locks) {
+      this.status.set('queued');
+      this.leaveQueue = queueExampleScan(() => {
+        if (this.request === data && this.status() === 'queued') this.scan(data);
+      });
+      return;
+    }
+    this.scan(data);
+  }
+
+  private scan(data: ScanRequest): void {
     this.status.set('scanning');
     try {
       const worker = new Worker(new URL('./video-scan.worker', import.meta.url), {
@@ -238,7 +254,37 @@ export class VideoIndex {
     );
   }
 
-  stop(): void {
+  /** Keep the decoder, tracker, replay history and accumulated results alive. */
+  pause(): void {
+    if (this.status() !== 'scanning' && this.status() !== 'queued') return;
+    this.leaveQueue?.();
+    this.leaveQueue = undefined;
+    this.worker?.postMessage({control: 'pause'});
+    this.status.set('paused');
+  }
+
+  resume(): void {
+    if (!this.request || (this.status() !== 'paused' && this.status() !== 'queued')) return;
+    this.leaveQueue?.();
+    this.leaveQueue = undefined;
+    if (!this.worker) this.scan(this.request);
+    else {
+      this.worker.postMessage({control: 'resume'});
+      this.status.set('scanning');
+    }
+  }
+
+  retry(): void {
+    if (this.request && this.status() === 'playback') this.start(this.request);
+  }
+
+  get retryable(): boolean {
+    return !!this.request;
+  }
+
+  private stop(): void {
+    this.leaveQueue?.();
+    this.leaveQueue = undefined;
     this.worker?.terminate();
     this.worker = null;
     this.status.set('playback');

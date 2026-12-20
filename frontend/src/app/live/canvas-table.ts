@@ -4,13 +4,16 @@ import {goalMouth, markingPath, type Rod, type TableProfile, type Team} from '..
 import {
   bumperSeat,
   Camera,
+  counterDepth,
+  recessedGoal,
   rectangle,
   shaft,
   tilt,
   figureBounds,
   type Vec3,
 } from './simulator-camera';
-import {TABLE_ACCENTS} from './table-styles';
+import {beadFinish, TABLE_ACCENTS} from './table-styles';
+import {fieldInlays} from './table-inlays';
 
 import type {TableAppearance, TablePose} from './table-renderer';
 type Paint = string | CanvasGradient;
@@ -32,6 +35,7 @@ const RUBBER: Stops = [
   [1, '#080b10'],
 ];
 const WHITE = {r: 250, g: 250, b: 245};
+const GOLD = plastic({r: 236, g: 181, b: 74});
 const point = (x: number, y: number, z: number): Vec3 => ({x, y, z});
 
 function shade(c: Rgb, factor: number, light = 0): string {
@@ -106,7 +110,7 @@ export class CanvasTable {
     ctx.save();
     // Extend the lip opening above each recessed goalkeeper.
     const {min, max} = goalMouth(profile);
-    const slot = d * 0.55;
+    const slot = recessedGoal(profile) ? d * 0.55 : 0;
     this.path([
       point(0, 0, H),
       point(L, 0, H),
@@ -222,6 +226,13 @@ export class CanvasTable {
             trim,
           );
         }
+      } else if (style === 'garlando') {
+        stripe(-D * 0.13, 21, accent);
+        stripe(-D * 0.31, 5, trim);
+      } else if (style === 'tornado') {
+        stripe(H, 22, trim);
+        stripe(-D * 0.16, 28, trim);
+        stripe(-D * 0.21, 5, '#d6dbe2');
       } else if (style === 'ullrich' && a.y === b.y) {
         stripe(H * 0.2, 27, trim);
         stripe(-D * 0.05, 5, accent);
@@ -264,6 +275,7 @@ export class CanvasTable {
       }
       for (const x of [0, L]) {
         const at = (u: number, y: number) => point(x + (x === 0 ? -1 : 1) * u * d, y, H);
+        if (style === 'garlando') this.fill([at(0, 0), at(1, 0), at(1, W), at(0, W)], wood);
         for (const [a, b] of [
           [0, mouth.min],
           [mouth.max, W],
@@ -319,10 +331,18 @@ export class CanvasTable {
         [1, '#00060318'],
       ]),
     );
-    for (const c of inner) {
-      const x = c.x === 0 ? 1 : -1,
-        y = c.y === 0 ? 1 : -1;
-      this.fill([c, {...c, x: c.x + x * mouth.min}, {...c, y: c.y + y * mouth.min}], '#c1f3cf10');
+    for (const {color, points} of fieldInlays(profile, style)) {
+      this.fill(
+        points.map((p) => ({...p, z: 0})),
+        color,
+      );
+    }
+    if (profile.rods[0]!.figures.length === 1) {
+      for (const c of inner) {
+        const x = c.x === 0 ? 1 : -1,
+          y = c.y === 0 ? 1 : -1;
+        this.fill([c, {...c, x: c.x + x * mouth.min}, {...c, y: c.y + y * mouth.min}], '#c1f3cf10');
+      }
     }
     for (const m of profile.markings) {
       const path = markingPath(m).map((p) => ({...p, z: 0}));
@@ -352,6 +372,8 @@ export class CanvasTable {
 
   /** Recessed mechanical score counters sit behind the goals on the end panels. */
   private drawCounters(colors: Palette, goals?: Record<Team, number>): void {
+    const {style} = this.appearance;
+    const depth = counterDepth(this.profile);
     const {
       length: L,
       width: W,
@@ -364,30 +386,37 @@ export class CanvasTable {
       const color = colors[team];
       const at = (u: number, y: number) => point(x + direction * d * u, center + y, z);
       const half = this.profile.goalWidth / 2;
-      this.fill(
-        [at(0, -half), at(0.55, -half), at(0.55, half), at(0, half)],
-        this.gradient(at(0, 0), at(0.55, 0), [
-          [0, '#4d6876'],
-          [1, '#283944'],
-        ]),
-      );
-      this.stroke(
-        [at(0.02, -half - 4), at(0.55, -half - 4), at(0.55, half + 4), at(0.02, half + 4)],
-        toCss(color),
-        9,
-      );
-      this.stroke([at(0.42, -half), at(0.42, half)], '#8097a0', 2);
-      if (!goals) continue;
-      this.stroke([at(0.74, -121), at(0.74, 121)], '#090e14', 38);
-      this.stroke([at(0.74, -121), at(0.74, 121)], '#aab6bd', 5);
-      for (let i = 0; i < 10; i++) {
-        const y = direction * ((i - 4.5) * 18 + (i < goals[team] ? -26 : 26));
-        this.tube(
-          at(0.74, y - 8),
-          at(0.74, y + 8),
-          26,
-          plastic(i === 4 || i === 9 ? WHITE : color),
+      if (recessedGoal(this.profile)) {
+        this.fill(
+          [at(0, -half), at(0.55, -half), at(0.55, half), at(0, half)],
+          this.gradient(at(0, 0), at(0.55, 0), [
+            [0, '#4d6876'],
+            [1, '#283944'],
+          ]),
         );
+        this.stroke(
+          [at(0.02, -half - 4), at(0.55, -half - 4), at(0.55, half + 4), at(0.02, half + 4)],
+          toCss(color),
+          9,
+        );
+        this.stroke([at(0.42, -half), at(0.42, half)], '#8097a0', 2);
+      }
+      if (!goals && style !== 'garlando' && style !== 'tornado') continue;
+      this.stroke([at(depth, -121), at(depth, 121)], '#090e14', 38);
+      this.stroke([at(depth, -121), at(depth, 121)], '#aab6bd', 5);
+      const finishes = {dark: RUBBER, accent: GOLD, liner: plastic(WHITE), team: plastic(color)};
+      for (let i = 0; i < 10; i++) {
+        const shift = goals ? (i < goals[team] ? -26 : 26) : 0;
+        const y = direction * ((i - 4.5) * 18 + shift);
+        this.tube(at(depth, y - 8), at(depth, y + 8), 26, finishes[beadFinish(style, i)]);
+      }
+      if (style === 'tornado') {
+        const y = -direction * 262;
+        this.stroke([at(depth, y - 43), at(depth, y + 43)], '#b7bdc3', 6);
+        for (let i = 0; i < 3; i++) {
+          const dy = y + direction * (i * 13 + 4);
+          this.tube(at(depth, dy - 5), at(depth, dy + 5), 28, plastic(color));
+        }
       }
     }
   }
@@ -458,7 +487,18 @@ export class CanvasTable {
         }
         const start = handle.y - side * cabinet.handleLength;
         this.tube(at(rim), at(start), D, STEEL);
-        this.tube(at(start), handle, 2.1 * D, RUBBER);
+        const style = this.appearance.style;
+        const finish =
+          style === 'tornado' ? GOLD : style === 'garlando' ? plastic(colors[rod.team]) : RUBBER;
+        this.tube(at(start), handle, 2.1 * D, finish);
+        if (style === 'tornado') {
+          for (const u of [0.04, 0.11, 0.88, 0.95]) {
+            const y = start + side * cabinet.handleLength * u;
+            this.tube(at(y - 1), at(y + 1), D * 2.16, RUBBER);
+          }
+          this.disc(handle, D * 0.4, '#a5afb8');
+          continue;
+        }
         if (this.appearance.style === 'ullrich') {
           const y = start + side * cabinet.handleLength * 0.1;
           this.tube(at(y - 3), at(y + 3), D * 2.13, STEEL);
@@ -483,7 +523,7 @@ export class CanvasTable {
                   [0, TABLE_ACCENTS.leonhart],
                   [1, '#628222'],
                 ]
-              : plastic(colors[rod.team]),
+              : plastic(style === 'garlando' ? WHITE : colors[rod.team]),
           );
         }
       }

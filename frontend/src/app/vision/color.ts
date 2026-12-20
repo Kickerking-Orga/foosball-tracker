@@ -4,6 +4,17 @@ export interface Rgb {
   b: number;
 }
 
+export function warmTint(r: number, g: number, b: number): boolean {
+  return Math.abs(r - g) < 15 && g - b > 36;
+}
+
+/** When the pitch and its white markings both look yellow, a single
+ * bright pixel can imitate a rebound. Average the source neighbourhood
+ * on resize in both the live path and the video scanner. */
+export function analysisImageQuality(surface?: Rgb): 'medium' | 'low' {
+  return surface && warmTint(surface.r, surface.g, surface.b) ? 'medium' : 'low';
+}
+
 /** Minimal frame representation so the vision code runs without DOM types (and in tests). */
 export interface FrameData {
   data: Uint8ClampedArray;

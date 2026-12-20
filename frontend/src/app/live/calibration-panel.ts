@@ -12,7 +12,7 @@ import type {CalibrationSession} from './calibration-session';
                <section class="card calibrator-panel">
                  <p>{{ s.instruction() }}</p>
                  @if (s.autoError(); as error) {
-                   <p class="error">{{ error }}</p>
+                   <p class="error" role="alert">{{ error }}</p>
                  }
                  @if (s.draft().homeColor || s.draft().awayColor) {
                    <div class="row">
@@ -27,10 +27,17 @@ import type {CalibrationSession} from './calibration-session';
                  <div class="row">
                    @switch (s.step()) {
                      @case ('corners') {
-                       <button type="button" class="primary" (click)="s.autoCorners()">
-                         <app-icon name="wand" [size]="18"/>
-                         Automatisch erkennen
-                       </button>
+                       @if (s.usingPenaltyAreas()) {
+                         <button type="button" (click)="s.startCorners(false)">Spielfeldecken verwenden</button>
+                       } @else {
+                         <button type="button" class="primary" (click)="s.autoCorners()">
+                           <app-icon name="wand" [size]="18"/>
+                           Automatisch erkennen
+                         </button>
+                         @if (s.canUsePenaltyAreas) {
+                           <button type="button" (click)="s.startCorners(true)">Strafraumecken verwenden</button>
+                         }
+                       }
                      }
                      @case ('homeColor') {
                        <button type="button" class="primary" (click)="s.autoColors()">
@@ -39,7 +46,10 @@ import type {CalibrationSession} from './calibration-session';
                        </button>
                      }
                      @case ('orientation') {
-                       <button type="button" (click)="s.turn()">Drehen</button>
+                       @if (!s.usingPenaltyAreas()) {
+                         <button type="button" (click)="s.turn()">Drehen</button>
+                       }
+                       <button type="button" (click)="s.startCorners(s.usingPenaltyAreas())">Neu setzen</button>
                        <button type="button" (click)="s.swapSides()">Seiten tauschen</button>
                        <button type="button" class="primary" (click)="s.confirmOrientation()">Passt</button>
                      }

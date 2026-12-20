@@ -68,6 +68,47 @@
         <input #photoInput type="file" accept="image/*" hidden (change)="openPhoto($event)" />
       </div>
 
+      @if (library()) {
+        <div class="example-strip">
+          <label>
+            Beispiele
+            <select
+              #libraryPicker
+              aria-label="Beispielvideo"
+              [value]="selectedExample()?.id ?? ''"
+              (change)="chooseExample(libraryPicker.value)"
+            >
+              <option value="" disabled>Video auswählen</option>
+              @for (example of examples; track example.id) {
+                <option [value]="example.id" [selected]="example.id === selectedExample()?.id">
+                  {{ example.title }}
+                </option>
+              }
+            </select>
+          </label>
+          @if (selectedExample(); as active) {
+            @if (active.youtube) {
+              <a
+                class="link"
+                [href]="
+                  'https://www.youtube.com/watch?v=' +
+                  active.youtube +
+                  '&t=' +
+                  seconds(frames.time()) +
+                  's'
+                "
+                target="_blank"
+                rel="noopener noreferrer"
+                >YouTube · {{ clock(seconds(frames.time())) }} ↗</a
+              >
+            }
+            @if (calibrated() && !autoCalibrated() && !unsavedCalibration()) {
+              <span class="muted small">Gespeicherte Kalibrierung</span>
+            }
+          }
+        </div>
+      }
+
       @if ((source()?.kind === 'camera' || cameraOpening()) && cameras().length > 1) {
         <select
           #cameraPicker
@@ -162,7 +203,8 @@
             (loadedmetadata)="onMetadata($event)"
             (resize)="onMetadata($event)"
             (seeking)="resetMotion()"
-            (play)="paused.set(false)"
+            (play)="onPlay()"
+            (timeupdate)="onTimeUpdate()"
             (pause)="onPause()"
             (ended)="onVideoEnd()"
           ></video>
@@ -398,14 +440,21 @@
               <button
                 type="button"
                 [disabled]="
-                  match.saving() || match.retry() || game.active() || index.status() === 'idle'
+                  preparingFile() ||
+                  match.saving() ||
+                  match.retry() ||
+                  game.active() ||
+                  index.status() === 'idle'
                 "
-                (click)="match.saveFile(src.file, game, index, slowMotion(), frames.duration())"
+                (click)="saveOpenedVideo()"
               >
                 <app-icon name="save" [size]="16" />Video als Spiel speichern
               </button>
               <span class="muted small"
-                >Lokal · {{ formatNumber(src.file.size / 1048576, 0) }} MB
+                >Lokal
+                @if (src.file) {
+                  · {{ formatNumber(src.file.size / 1048576, 0) }} MB
+                }
                 @if (index.status() !== 'done') {
                   · bisherige Analyse
                 }
@@ -418,7 +467,10 @@
             }
             @if (archived(); as saved) {
               @if (
-                src.kind === 'file' && !localVideo() && saved.data.video?.key === videoFile()?.key
+                src.kind === 'file' &&
+                src.file &&
+                !localVideo() &&
+                saved.data.video?.key === videoFile()?.key
               ) {
                 <button type="button" (click)="keepVideo(saved.id, src.file)">
                   Video lokal hinterlegen

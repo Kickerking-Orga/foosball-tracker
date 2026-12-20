@@ -3,6 +3,9 @@ frontend/node_modules/
 frontend/dist/
 frontend/.angular/
 
+# Local example recordings, calibration data and replay fixtures
+/frontend/examples/
+
 # Backend
 backend/build/
 backend/.gradle/

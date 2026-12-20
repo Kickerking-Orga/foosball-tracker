@@ -2,6 +2,10 @@ import {describe, expect, it} from 'vitest';
 import type {FrameResult} from '../vision/frame-analyzer';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
 import {LIVE_MOTION_MAX_DELAY, LiveMotion} from './live-motion';
+import {framePose} from './goal-chapters';
+import {indexedMotion, restorePose} from './goal-review';
+import {PoseTrack} from './pose-track';
+import {DEFAULT_SETTINGS} from './live-storage';
 
 function picture(time: number, offset = 0, raised = false, x?: number): FrameResult {
   return {
@@ -45,6 +49,107 @@ function shot(samples: [number, number][]): FrameResult {
 }
 
 describe('live motion', () => {
+  const cut = (time: number): FrameResult => ({
+    ...picture(time),
+    outsideView: true,
+    tracked: null,
+    rods: table.rods.map((rod) => ({
+      rod,
+      figures: rod.figures,
+      seen: rod.figures.map(() => false),
+    })),
+  });
+
+  it('freezes the complete live pose through a cut, then immediately takes the new view', () => {
+    const motion = new LiveMotion(table);
+    motion.update(cut(0));
+    expect(motion.sample(0)).toBeNull();
+    const before = motion.update({...picture(1, 37, true, 330), holding: {rod: 2, tilt: 0.53}});
+    for (const t of [1.01, 1.03, 1.03, 8, 21]) {
+      expect(motion.update(cut(t))).toBe(before);
+      expect(motion.sample(t)).toBe(before);
+    }
+    const returned = motion.update(picture(21.01, -65, false, 995));
+    expect(returned.offsets[2]).toBe(-65);
+    expect(returned.ball?.x).toBe(995);
+    expect(returned.heldRod).toBeUndefined();
+    expect(returned.tilts![2]).toBe(0);
+    motion.reset();
+    motion.update(cut(22));
+    expect(motion.sample(22)).toBeNull();
+  });
+
+  it('keeps cuts separate from real no-ball frames and stops interpolation at both boundaries', () => {
+    const sequence = [
+      cut(0),
+      picture(1, 15, true, 295),
+      cut(1.02),
+      cut(1.04),
+      picture(1.06, -40, false, 950),
+      picture(1.08, -40),
+      cut(1.1),
+    ];
+    const poses = sequence.map((frame) => framePose(frame, frame.time * 2));
+    const at = indexedMotion(poses, table, 2);
+    expect(at(0)).toBeNull();
+    expect(at(2.01)).toEqual(at(2));
+    expect(at(2.04)).toEqual(at(2));
+    expect(at(2.11)).toEqual(at(2));
+    expect(at(2.12)?.offsets[2]).toBe(-40);
+    expect(at(2.12)?.ball?.x).toBe(950);
+    expect(at(2.2)?.ball).toBeNull();
+  });
+
+  it('recovers the last on-table time across scan batches without inventing image evidence', () => {
+    const track = new PoseTrack();
+    const append = (...frames: FrameResult[]) =>
+      track.append(frames.map((frame) => framePose(frame, frame.time)));
+    append(cut(0), cut(0.01));
+    append(picture(0.02, 20, false, 310));
+    append(cut(0.04), cut(0.06));
+    append(cut(11), picture(11.02, 45, true, 580));
+    expect(track.presentationTime(0.01)).toBeNull();
+    expect(track.presentationTime(0.02)).toBe(0.02);
+    expect(track.presentationTime(9.25)).toBe(0.02);
+    expect(track.presentationTime(11.02)).toBe(11.02);
+    expect(track.presentationTime(0.04)).toBe(0.02);
+    expect(track.at(11, 1)).toMatchObject({outsideView: true, ball: null});
+    const restored = restorePose(picture(11), track.at(11, 1)!, 1, table, DEFAULT_SETTINGS);
+    expect(restored.outsideView).toBe(true);
+    expect(restored.lanes).toBeNull();
+    track.clear();
+    expect(track.presentationTime(9.25)).toBe(9.25);
+  });
+
+  it('preserves partial forward and backward rotations through the index and both camera sides', () => {
+    const track = new PoseTrack();
+    const frames = Array.from({length: 8}, (_, i) => {
+      const frame = picture(i / 60);
+      frame.rods[2]!.tilt = frame.rods[5]!.tilt = i < 4 ? 0.367 : -0.782;
+      return framePose(frame, frame.time);
+    });
+    track.append(frames);
+    const early = restorePose(picture(0), track.at(0, 1)!, 1, table, DEFAULT_SETTINGS);
+    expect(early.rods[2]).toMatchObject({tilt: 0.37, raised: false});
+    const late = restorePose(picture(0.1), track.at(0.1, 1)!, 1, table, DEFAULT_SETTINGS);
+    expect(late.rods[5]).toMatchObject({tilt: -0.78, raised: true, raisedForward: false});
+    const sample = indexedMotion(track.between(-1, 1), table, 1);
+    expect(sample(0)!.tilts![2]).toBeCloseTo(0.37);
+    expect(sample(0)!.tilts![5]).toBeCloseTo(-0.37);
+    expect(sample(7 / 60)!.tilts![2]).toBeCloseTo(-0.78);
+    expect(sample(7 / 60)!.tilts![5]).toBeCloseTo(0.78);
+  });
+
+  it('follows gradual measured turns even when no two angles are identical', () => {
+    const motion = new LiveMotion(table);
+    for (let i = 0; i <= 8; i++) {
+      const frame = picture(i / 60);
+      frame.rods[5]!.tilt = i * 0.1;
+      const pose = motion.update(frame);
+      expect(pose.tilts![5]).toBeCloseTo(-0.1 * i);
+    }
+  });
+
   it('keeps the pin angle on a measured or partly covered ball, including a paused second pass', () => {
     const motion = new LiveMotion(table);
     const rod = table.rods[2]!;

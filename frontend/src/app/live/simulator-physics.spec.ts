@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
+import {TORNADO} from '../vision/active-table';
 import {stepBall} from './simulator-physics';
 
 const zero = table.rods.map(() => 0);
@@ -7,6 +8,17 @@ const down = table.rods.map(() => false);
 const midfield = table.rods[3]!;
 
 describe('simulator physics', () => {
+  it('leaves a Tornado corner flat and blocks shots with each of the three keepers', () => {
+    const rest = {x: 24, y: 24, vx: 0, vy: 0};
+    stepBall(TORNADO, rest, 0.1, zero, zero, down);
+    expect(rest).toEqual({x: 24, y: 24, vx: 0, vy: 0});
+    for (const y of TORNADO.rods[0]!.figures) {
+      const ball = {x: 138, y, vx: -11000, vy: 0};
+      stepBall(TORNADO, ball, 0.006, zero, zero, down);
+      expect(ball.vx).toBeGreaterThan(0);
+    }
+  });
+
   it('lets a stationary ball accelerate down the corner ramp, also at high frame rates', () => {
     for (const hz of [30, 60, 120]) {
       const ball = {x: 24, y: 24, vx: 0, vy: 0};

@@ -516,6 +516,13 @@ export class Scouting {
     const event = result.event;
     const rod = event?.rod;
     if (event?.kind === 'shot' && rod?.team === this.team) {
+      // A sharp release and its blurred arrival can report the same launch
+      // twice. Keep the original setup, speed and possession duration.
+      const current = this.pendingShot?.record;
+      if (event.trail?.length && current?.time === event.time && current.role === rod.role) {
+        if (result.goal === this.team) current.scored = true;
+        return;
+      }
       this.finishShot();
       const mouth = goalMouth(this.profile);
       const r = this.profile.ballDiameter / 2;

@@ -12,6 +12,8 @@ export interface CameraView {
   elevation: number;
   /** 1 = whole table fits the picture. */
   zoom: number;
+  /** Orbit radius in mm, recovered from perspective when aligning to a video. */
+  distance?: number;
 }
 
 const CAMERA_DISTANCE = 1400;
@@ -41,7 +43,23 @@ export function sourceView(
   if (!(sum > difference)) return OVERVIEW;
   const elevation = (Math.asin((sum - difference) / (sum + difference)) * 180) / Math.PI;
   const azimuth = ((Math.atan2(a - d, -b - c) * 180) / Math.PI + 360) % 360;
-  return {azimuth, elevation: Math.max(10, elevation), zoom: 1};
+  // The homography denominator is proportional to optical depth. Its relative
+  // gradient at the centre equals cos(elevation) divided by camera distance.
+  // A telephoto recording otherwise gets the perspective of a close-up camera.
+  const gradient = Math.hypot(projection[6], projection[7]) / Math.abs(w);
+  const cosine = Math.cos((elevation * Math.PI) / 180);
+  const distance =
+    cosine < 0.02 ? CAMERA_DISTANCE : Math.max(1100, Math.min(4400, cosine / gradient));
+  return {azimuth, elevation: Math.max(10, elevation), zoom: 1, distance};
+}
+
+/** When the keeper swings inside the goal, the counter must sit behind the clear guard. */
+export function recessedGoal(profile: TableProfile): boolean {
+  return profile.rods[0]!.x < profile.figure.pivotToFoot;
+}
+
+export function counterDepth(profile: TableProfile): number {
+  return recessedGoal(profile) ? 0.74 : 0.52;
 }
 
 export interface Vec3 {
@@ -104,7 +122,11 @@ export function figureBounds(
   const w = figure.chestWidth / 2;
   return [
     {x: rod.x + Math.min(x0, x1) - xRadius, y: y - w, z: z - cos * figure.pivotToFoot - zRadius},
-    {x: rod.x + Math.max(x0, x1) + xRadius, y: y + w, z: z + cos * figure.headAbovePivot + zRadius},
+    {
+      x: rod.x + Math.max(x0, x1) + xRadius,
+      y: y + w,
+      z: z + cos * figure.headAbovePivot + zRadius,
+    },
   ];
 }
 
@@ -144,11 +166,12 @@ export class Camera {
   constructor(width: number, height: number, target: Vec3, view: CameraView, fit: Vec3[]) {
     const e = (view.elevation * Math.PI) / 180;
     const a = (view.azimuth * Math.PI) / 180;
+    const distance = view.distance ?? CAMERA_DISTANCE;
     const ground = {x: -Math.cos(a), y: -Math.sin(a), z: 0};
     this.position = {
-      x: target.x + CAMERA_DISTANCE * Math.cos(e) * ground.x,
-      y: target.y + CAMERA_DISTANCE * Math.cos(e) * ground.y,
-      z: target.z + CAMERA_DISTANCE * Math.sin(e),
+      x: target.x + distance * Math.cos(e) * ground.x,
+      y: target.y + distance * Math.cos(e) * ground.y,
+      z: target.z + distance * Math.sin(e),
     };
     this.forward = normalize(sub(target, this.position));
     // Looking straight down there is no world "up": keep "away from the standpoint" at the top.

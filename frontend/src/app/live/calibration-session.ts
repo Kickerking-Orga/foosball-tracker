@@ -1,13 +1,17 @@
 import {computed, signal} from '@angular/core';
 import {
+  cornersFromPenaltyAreas,
   orderCorners,
   orderRodEnds,
+  penaltyFronts,
   swapSides,
+  tapWinding,
   turnCorners,
   type Calibration,
 } from '../vision/calibration';
 import {findFieldCorners, findTeamColors} from '../vision/auto-calibration';
 import type {FrameData, Rgb} from '../vision/color';
+import {distinctTeamColors} from '../vision/figure-detector';
 import type {Point} from '../vision/geometry';
 import type {TableProfile} from '../vision/table';
 
@@ -22,8 +26,12 @@ export class CalibrationSession {
   readonly step = signal<CalibrationStep>('corners');
   readonly taps = signal<Point[]>([]);
   readonly draft = signal<Partial<Calibration>>({});
-  readonly instruction = computed(() => instruction(this.step(), this.taps().length));
-  /** Why the automatic detection did not work, shown until the next try. */
+  readonly usingPenaltyAreas = signal(false);
+  readonly canUsePenaltyAreas: boolean;
+  readonly instruction = computed(() =>
+    instruction(this.step(), this.taps().length, this.usingPenaltyAreas()),
+  );
+  /** Feedback for a failed detection or an invalid set of taps. */
   readonly autoError = signal<string | null>(null);
 
   constructor(
@@ -36,6 +44,15 @@ export class CalibrationSession {
     private readonly grabFrame: () => FrameData | null,
     private readonly profile: TableProfile,
   ) {
+    this.canUsePenaltyAreas = !!penaltyFronts(profile);
+  }
+
+  startCorners(usePenaltyAreas: boolean): void {
+    this.usingPenaltyAreas.set(usePenaltyAreas && this.canUsePenaltyAreas);
+    this.step.set('corners');
+    this.taps.set([]);
+    this.draft.set({});
+    this.autoError.set(null);
   }
 
   /** Finds the field corners by the field colour; the orientation is confirmed as usual. */
@@ -46,8 +63,7 @@ export class CalibrationSession {
       this.autoError.set('Spielfeld nicht gefunden – bitte die Ecken antippen.');
       return;
     }
-    this.autoError.set(null);
-    this.taps.set([]);
+    this.startCorners(false);
     const normalised = corners.map((p) => ({x: p.x / frame.width, y: p.y / frame.height}));
     this.draft.set({corners: normalised});
     this.step.set('orientation');
@@ -61,8 +77,8 @@ export class CalibrationSession {
       frame && draft.corners
       ? findTeamColors(frame, this.profile, {corners: draft.corners, rodEnds: draft.rodEnds})
       : null;
-    if (!colors) {
-      this.autoError.set('Teamfarben nicht erkannt – bitte je eine Figur antippen.');
+    if (!colors || !distinctTeamColors(colors)) {
+      this.autoError.set('Teamfarben nicht eindeutig erkannt. Tippe je eine Figur an.');
       return;
     }
     this.autoError.set(null);
@@ -75,14 +91,34 @@ export class CalibrationSession {
     const step = this.step();
     switch (step) {
       case 'corners':
+        this.autoError.set(null);
         this.collect(p, (points) => {
-          this.draft.set({corners: orderCorners(points, this.aspect)});
+          const corners = this.usingPenaltyAreas()
+            ? cornersFromPenaltyAreas(this.profile, points)
+            : orderCorners(points, this.aspect);
+          if (!corners || (!this.usingPenaltyAreas() && !tapWinding(corners))) {
+            this.autoError.set(
+              this.usingPenaltyAreas()
+                ? 'Tippe die vier Strafraumecken nochmals der Reihe nach an, ohne die Linien zu kreuzen.'
+                : 'Die Punkte ergeben kein eindeutiges Spielfeld. Tippe die vier Ecken erneut an.',
+            );
+            return;
+          }
+          this.draft.set({corners});
           this.step.set('orientation');
         });
         break;
       case 'rodEnds':
+        this.autoError.set(null);
         this.collect(p, (points) => {
-          this.draft.update((d) => ({...d, rodEnds: orderRodEnds(points, d.corners!)}));
+          const rodEnds = orderRodEnds(points, this.draft().corners!);
+          if (tapWinding(rodEnds) !== -1) {
+            this.autoError.set(
+              'Die Stangenenden sind nicht eindeutig. Versuche es erneut oder überspringe diesen Schritt.',
+            );
+            return;
+          }
+          this.draft.update((d) => ({...d, rodEnds}));
           this.step.set('homeColor');
         });
         break;
@@ -92,6 +128,7 @@ export class CalibrationSession {
         if (!color) {
           return;
         }
+        this.autoError.set(null);
         this.draft.update((d) => ({...d, [step]: color}));
         this.step.set(step === 'homeColor' ? 'awayColor' : 'ball');
         break;
@@ -121,6 +158,7 @@ export class CalibrationSession {
   }
 
   skipRodEnds(): void {
+    this.autoError.set(null);
     this.taps.set([]);
     this.step.set('homeColor');
   }
@@ -154,13 +192,27 @@ export class CalibrationSession {
   }
 }
 
-function instruction(step: CalibrationStep, tapped: number): string {
+function instruction(step: CalibrationStep, tapped: number, penaltyAreas: boolean): string {
   switch (step) {
     case 'corners':
+      if (penaltyAreas) {
+        return [
+          'Am Heimtor liegt die vordere Linie des großen Strafraums am nächsten zur Mittellinie. Tippe ein Ende dieser Linie an (1/4).',
+          'Tippe das andere Ende derselben Strafraumlinie an (2/4).',
+          'Wechsle zum anderen Tor. Tippe die vordere Strafraumecke an derselben Seitenbande wie Punkt 2 an (3/4).',
+          'Tippe das andere Ende dieser Strafraumlinie an (4/4).',
+        ][tapped]!;
+      }
       return `Tippe die 4 Ecken des Spielfelds an, Reihenfolge egal (${tapped}/4).`;
     case 'orientation':
+      if (penaltyAreas) {
+        return 'Prüfe, ob die Linien und die Beschriftungen „Heim“ und „Gast“ stimmen. Teile des Tisches dürfen außerhalb des Bildes liegen.';
+      }
       return 'Liegen Umriss und Spielfeldlinien auf den echten Linien? Das orange Tor ist das Heim-Tor (dort steht der Heim-Torwart). Sonst „Drehen“ oder „Seiten tauschen“.';
     case 'rodEnds':
+      if (penaltyAreas) {
+        return `Sind alle vier Enden der Torwartstangen an den Seitenwänden sichtbar? Tippe sie an (${tapped}/4) oder überspringe diesen Schritt.`;
+      }
       return `Für genaue Figuren und Ballposition (wichtig bei schräger Kamera): Tippe die 4 Stellen an, an denen die beiden Torwartstangen in die Seitenwände gehen (${tapped}/4).`;
     case 'homeColor':
       return 'Tippe auf eine Figur des Heim-Teams.';

@@ -1,7 +1,7 @@
-import {Component, computed, input, model, output, signal} from '@angular/core';
+import {inject, Component, computed, input, model, output, signal} from '@angular/core';
 import {Icon} from '../shared/icon';
 import {formatNumber} from '../core/format';
-import {TABLE} from '../vision/active-table';
+import {LIVE_PROFILE} from './examples';
 import {shotCrossing} from '../vision/shot-detector';
 import {shotStyleLabel} from '../vision/shot-style';
 import {goalMouth, ROD_NAMES, TEAM_LABELS} from '../vision/table';
@@ -15,6 +15,7 @@ import {chapterText, clockLabel, type GoalChapter} from './goal-chapters';
   styleUrl: './goal-panel.css',
 })
 export class GoalPanel {
+  private readonly profile = inject(LIVE_PROFILE);
   readonly index = input.required<VideoIndex>();
   readonly goal = input.required<GoalChapter | null>();
   readonly duration = input.required<number>();
@@ -54,8 +55,8 @@ export class GoalPanel {
   protected readonly aim = computed(() => {
     const goal = this.goal();
     if (!goal?.shot) return null;
-    const target = shotCrossing(TABLE, goal.shot);
-    const mouth = goalMouth(TABLE);
+    const target = shotCrossing(this.profile, goal.shot);
+    const mouth = goalMouth(this.profile);
     if (target === null || target < mouth.min || target > mouth.max) return null;
     const third = (target - mouth.min) / (mouth.max - mouth.min);
     const fromHandle = goal.team === 'home' ? third : 1 - third;

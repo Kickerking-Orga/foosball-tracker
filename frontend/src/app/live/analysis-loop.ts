@@ -267,7 +267,7 @@ export class AnalysisLoop {
       // already be busy when the browser reports the exact presentation time.
       if (metadata && source === 'file' && video.paused && !video.seeking && time !== lastTime) {
         lastTime = time;
-        stillPasses = 0;
+        this.refreshStill?.();
       }
       void analyse(now, time);
       this.host.frameShown();
@@ -285,7 +285,7 @@ export class AnalysisLoop {
     let stillAt = -1;
     let stillPasses = 0;
     let stillHandle = 0;
-    this.refreshStill = () => { stillPasses = 0; };
+
     // Also invalidate a pending worker reply on single-frame and short forward seeks.
     const onSeek = () => {
       seekGeneration++;
@@ -299,11 +299,18 @@ export class AnalysisLoop {
       this.lastShotKmh.set(null);
     };
     if (source === 'file') video.addEventListener('seeking', onSeek);
-    const onStill = (now: number) => {
+    // Background tabs may have no animation frames. Wake only for an actual
+    // still/seek, then stop completely after the detector has warmed up.
+    const scheduleStill = () => {
+      clearTimeout(stillHandle);
+      if (!cancelled && stillPasses < STILL_FRAME_PASSES)
+        stillHandle = window.setTimeout(onStill, 20);
+    };
+    const onStill = () => {
       if (cancelled) {
         return;
       }
-      stillHandle = requestAnimationFrame(onStill);
+
       if (source === 'simulator' || !video.paused || video.seeking) {
         return;
       }
@@ -317,13 +324,20 @@ export class AnalysisLoop {
       if (stillPasses >= STILL_FRAME_PASSES) {
         return;
       }
-      if (this.analysis.working) return;
+      if (this.analysis.working) return scheduleStill();
       stillPasses++;
       // The frame callback may already have analysed this picture under its exact media time.
       const time = source === 'file' ? video.currentTime / slowMotion : lastTime;
-      void analyse(now, Math.abs(time - lastTime) < 0.1 ? lastTime : time);
+      void analyse(performance.now(), Math.abs(time - lastTime) < 0.1 ? lastTime : time).finally(scheduleStill);
     };
-    stillHandle = requestAnimationFrame(onStill);
+    const wakeStill = () => {
+      stillPasses = 0;
+      if (video.paused) scheduleStill();
+    };
+    this.refreshStill = wakeStill;
+    const wakeEvents = ['loadeddata','seeked','pause','canplay'];
+    for (const event of wakeEvents) video.addEventListener(event,wakeStill);
+    wakeStill();
 
     return () => {
       cancelled = true;
@@ -333,7 +347,8 @@ export class AnalysisLoop {
       else {
         cancelAnimationFrame(handle);
       }
-      cancelAnimationFrame(stillHandle);
+      clearTimeout(stillHandle);
+      for (const event of wakeEvents) video.removeEventListener(event,wakeStill);
       video.removeEventListener('seeking', onSeek);
       resize.disconnect();
       this.latest = null;

@@ -1,10 +1,11 @@
 /// <reference lib="webworker" />
-import {BlobSource, Input, MATROSKA, MP4, QTFF, VideoSampleSink, WEBM} from 'mediabunny';
+import {BlobSource, UrlSource, Input, MATROSKA, MP4, QTFF, VideoSampleSink, WEBM} from 'mediabunny';
 import {restoreDeparture} from './departure';
 import {bridgeHeldBall} from './held-ball';
 import {ShaftHold, SHAFT_WINDOW} from './shaft-hold';
 import {MatchStats} from './match-stats';
 import {FrameAnalyzer} from '../vision/frame-analyzer';
+import {analysisImageQuality} from '../vision/color';
 import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
 import {
   framePose,
@@ -17,17 +18,33 @@ import {
 
 const send = (message: ScanMessage) => postMessage(message);
 
+type Control = {control: 'pause' | 'resume'};
+let paused: Promise<void> | undefined;
+let resume: (() => void) | undefined;
+
 // Decode in presentation order. Playback rate, seeking and 3D rendering have no
 // influence on the input frames of this separate analysis.
-addEventListener('message', async ({data}: MessageEvent<ScanRequest>) => {
+addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) => {
+  if ('control' in data) {
+    if (data.control === 'pause') paused ??= new Promise<void>((resolve) => (resume = resolve));
+    else {
+      resume?.();
+      resume = paused = undefined;
+    }
+    return;
+  }
   const {file, profile, calibration, width, height, factor} = data;
-  const input = new Input({formats: [MP4, QTFF, WEBM, MATROSKA], source: new BlobSource(file)});
+  const input = new Input({
+    formats: [MP4, QTFF, WEBM, MATROSKA],
+    source: typeof file === 'string' ? new UrlSource(file) : new BlobSource(file),
+  });
   try {
     const track = await input.getPrimaryVideoTrack();
     if (!track || !(await track.canDecode())) return send({type: 'unavailable'});
     const context = new OffscreenCanvas(width, height).getContext('2d', {
       willReadFrequently: true,
     })!;
+    context.imageSmoothingQuality = analysisImageQuality(calibration.surfaceColor);
     const analyzer = new FrameAnalyzer(profile, calibration, width, height, {
       ...DEFAULT_LANE_OPTIONS,
       bestPositions: false,
@@ -54,6 +71,9 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest>) => {
       } finally {
         sample.close();
       }
+      // Release the decoded sample before waiting. Keep the drawn frame so
+      // resuming continues at the next unprocessed timestamp, even mid-shot.
+      while (paused) await paused;
       const result = analyzer.process(context.getImageData(0, 0, width, height), time / factor);
       poses.push(framePose(result, time));
       if (result.departure) restoreDeparture(poses, result.departure, factor);

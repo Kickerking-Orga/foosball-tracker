@@ -47,9 +47,17 @@ export function findRodEnds(
   const baseline = evidence.reduce((a, b) => a + b, 0) / evidence.length;
   const threshold = Math.max(MIN_CONTRAST, baseline * 1.6);
   if (rods.filter((r) => support(along(r.x)) >= threshold).length < MIN_RODS) return null;
-  const cameraY = cameraAcross(frame, field, width);
+  // Shaft spacing constrains the lengthwise scale. Its error can be large if a
+  // wall hides the field ends. Use the independent camera height for the
+  // transverse scale when the two estimates disagree by more than 3%.
+  const {y: cameraY, z} = cameraPosition(frame, field, width);
+  const fromHeight = profile.rodHeight / (z - profile.rodHeight);
+  const extra =
+    fromHeight > 0 && fromHeight <= 0.2 && Math.abs(fromHeight - best.extra) > 0.03
+      ? fromHeight
+      : best.extra;
   return rodEndPoints(profile).map(({x, y}) => {
-    const q = applyHomography(field, {x: along(x), y: y + best.extra * (y - cameraY)});
+    const q = applyHomography(field, {x: along(x), y: y + extra * (y - cameraY)});
     return {x: q.x / frame.width, y: q.y / frame.height};
   });
 }
@@ -90,10 +98,10 @@ function rodContrast(frame: FrameData, profile: TableProfile, field: Mat3): Floa
  * orthogonal and equally long. Solve both constraints for focal length squared in least squares.
  * For a nearly orthographic view or an implausible estimate use the table centre.
  */
-function cameraAcross(frame: FrameData, field: Mat3, width: number): number {
+function cameraPosition(frame: FrameData, field: Mat3, width: number) {
   const [a, b, c, d, e, f, g, h] = field;
   const perspective = g * g + h * h;
-  if (perspective * width * width < 1e-5) return width / 2;
+  if (perspective * width * width < 1e-5) return {y: width / 2, z: 0};
   const cx = frame.width / 2,
     cy = frame.height / 2;
   const ax = a - cx * g,
@@ -104,11 +112,16 @@ function cameraAcross(frame: FrameData, field: Mat3, width: number): number {
     bb = bx * bx + by * by,
     ab = ax * bx + ay * by;
   const focal2 = ((bb - aa) * (g * g - h * h) - 4 * ab * g * h) / (perspective * perspective);
-  if (focal2 <= 0) return width / 2;
+  if (focal2 <= 0) return {y: width / 2, z: 0};
   const scale2 = (aa + bb + focal2 * perspective) / 2;
   // Project the (negative) third column onto the unit table-width direction.
   const y = -(bx * (c - cx) + by * (f - cy) + focal2 * h) / scale2;
-  return Math.abs(y - width / 2) < 2 * width ? y : width / 2;
+  const x = -(ax * (c - cx) + ay * (f - cy) + focal2 * g) / scale2;
+  // The remaining component of the translation vector is normal to the field.
+  const z = Math.sqrt(
+    Math.max(0, ((c - cx) ** 2 + (f - cy) ** 2 + focal2) / scale2 - x * x - y * y),
+  );
+  return {y: Math.abs(y - width / 2) < 2 * width ? y : width / 2, z};
 }
 
 /** Check an older calibration against the actual shaft contrasts in the new frame. */

@@ -1,5 +1,5 @@
-import {Component, computed, input} from '@angular/core';
-import {TABLE} from '../vision/active-table';
+import {inject, Component, computed, input} from '@angular/core';
+import {LIVE_PROFILE} from './examples';
 import type {Calibration} from '../vision/calibration';
 import {TableProjection} from '../vision/frame-analyzer';
 import type {Point} from '../vision/geometry';
@@ -47,14 +47,15 @@ import {shotTrace} from './goal-review';
   `,
 })
 export class GoalPath {
+  private readonly profile = inject(LIVE_PROFILE);
   readonly goal = input.required<GoalChapter>();
   readonly calibration = input.required<Calibration>();
   readonly aspect = input.required<number>();
   readonly factor = input.required<number>();
   protected readonly path = computed(() => {
-    const trace = shotTrace(this.goal(), TABLE, this.factor());
+    const trace = shotTrace(this.goal(), this.profile, this.factor());
     const height = 960 / this.aspect();
-    const projection = new TableProjection(TABLE, this.calibration(), 960, height);
+    const projection = new TableProjection(this.profile, this.calibration(), 960, height);
     const line = (points: Point[]) =>
       points
         .map((p) => projection.ballToImage(p))

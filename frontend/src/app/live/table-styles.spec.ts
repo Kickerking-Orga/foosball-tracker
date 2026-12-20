@@ -26,6 +26,21 @@ function sample(rim: Rgb) {
 }
 
 describe('table palette suggestion', () => {
+  it('distinguishes Garlando and Tornado by matching both sets of team and rail colours', () => {
+    const light = sample({r: 212, g: 211, b: 205});
+    const dark = sample({r: 87, g: 85, b: 87});
+    const garlando = {
+      ...light.calibration,
+      homeColor: {r: 175, g: 32, b: 36},
+      awayColor: {r: 25, g: 47, b: 153},
+    };
+    const tornado = {...dark.calibration, awayColor: {r: 229, g: 174, b: 19}};
+    expect(suggestTableStyle(light.frame, garlando, table)).toBe('garlando');
+    expect(suggestTableStyle(dark.frame, garlando, table)).toBeNull();
+    expect(suggestTableStyle(dark.frame, tornado, table)).toBe('tornado');
+    expect(suggestTableStyle(light.frame, tornado, table)).not.toBe('tornado');
+  });
+
   it('uses the calibrated rails and figure colours independently of the home side', () => {
     const {frame, calibration} = sample({r: 18, g: 17, b: 19});
     expect(suggestTableStyle(frame, calibration, table)).toBe('leonhart');

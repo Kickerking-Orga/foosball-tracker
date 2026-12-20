@@ -32,6 +32,11 @@
       }
       @for (tap of tapsInView(); track $index) {
         <svg:circle [attr.cx]="tap.x" [attr.cy]="tap.y" r="12" class="cal-tap"/>
+        @if (session().usingPenaltyAreas() && session().step() === 'corners') {
+          <svg:text [attr.x]="tap.x" [attr.y]="tap.y < 60 ? tap.y + 52 : tap.y - 20" class="cal-label">
+            {{ $index + 1 }}
+          </svg:text>
+        }
       }
     </svg>
   </div>

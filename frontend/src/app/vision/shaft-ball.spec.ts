@@ -86,6 +86,19 @@ describe('shaft occlusion', () => {
     }
   });
 
+  it('requires both rims to pick up a pass arriving from beyond one radius', () => {
+    const tracker = new ShaftBall(table, overhead);
+    const {frame, p} = scene(overhead, 'split');
+    tracker.observe({...p, x: p.x - table.ballDiameter * 0.8}, 1);
+    expect(tracker.estimate(scene(overhead, 'shade').frame, [row], 1.02)).toBeNull();
+    expect(tracker.estimate(frame, [row], 1.04)).toBeTruthy();
+    expect(tracker.visibleAt(1.04)).toBe(true);
+    tracker.estimate(scene(overhead, 'reflection').frame, [row], 1.06);
+    expect(tracker.visibleAt(1.06)).toBe(false);
+    tracker.reset();
+    expect(tracker.visibleAt(1.04)).toBe(false);
+  });
+
   it('rejects glare, isolated edges, field markings and unseeded or stale detections', () => {
     const tracker = new ShaftBall(table, overhead);
     const {frame, p} = scene(overhead, 'split');

@@ -1,10 +1,10 @@
 import type {Rgb} from './color';
-import {distance, type Point} from './geometry';
+import {applyHomography, computeHomography, distance, type Point} from './geometry';
 import type {TableProfile} from './table';
 
 /**
- * All image points are normalised to the video frame (0..1 on both axes),
- * so the calibration survives changes of processing or display resolution.
+ * All image points are normalised to the video frame, independent of resolution.
+ * The visible frame spans 0..1. Extrapolated field corners can be outside it.
  */
 export interface Calibration {
   /** Field corners mapped to table (0,0), (length,0), (length,width), (0,width). */
@@ -17,7 +17,9 @@ export interface Calibration {
   rodEnds?: Point[];
   homeColor?: Rgb;
   awayColor?: Rgb;
-  /** Defaults to "white" detection when not set. */
+  /** Reference pitch sampled at calibration time, for recognising cutaways. */
+  surfaceColor?: Rgb;
+  /** Optional explicit ball sample. Otherwise infer the pigment from the video. */
   ballColor?: Rgb;
 }
 
@@ -104,6 +106,70 @@ export function tableCorners(profile: TableProfile): Point[] {
     {x: profile.length, y: profile.width},
     {x: 0, y: profile.width},
   ];
+}
+
+/** Endpoints of the two outer penalty lines, in perimeter order from the home end. */
+export function penaltyFronts(profile: TableProfile): Point[] | null {
+  if (!(profile.markingWidth > 0)) return null;
+  const points: Point[] = [];
+  for (const mark of profile.markings) {
+    if (mark.kind !== 'line' || mark.area !== 'penalty') continue;
+    if (mark.points.length !== 4) return null;
+    const [, a, b] = mark.points;
+    points.push(b!, a!);
+  }
+  if (
+    points.length !== 4 ||
+    !points.every((p) => p.x > 0 && p.x < profile.length && p.y > 0 && p.y < profile.width) ||
+    points[0]!.x >= points[2]!.x ||
+    points[0]!.y <= points[1]!.y ||
+    points[2]!.y >= points[3]!.y
+  ) {
+    return null;
+  }
+  return points;
+}
+
+/** Winding of four visible taps in perimeter order, or zero for an unusable quadrilateral. */
+export function tapWinding(taps: readonly Point[]): number {
+  if (taps.length !== 4 || !taps.every(({x, y}) => x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+    return 0;
+  }
+  const turns = taps.map((a, i) => {
+    const b = taps[(i + 1) % 4]!;
+    const c = taps[(i + 2) % 4]!;
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  });
+  // A convex quadrilateral must turn the same way at each vertex.
+  // Reject nearly collinear triples as well as duplicate or crossed taps.
+  const winding = Math.sign(turns[0]!);
+  return turns.every((t) => t * winding > 1e-4) ? winding : 0;
+}
+
+/**
+ * Tap one front line, then the other starting at the same side rail as tap 2.
+ * Either winding is valid. Keep the first goal at home and the table unmirrored.
+ */
+export function cornersFromPenaltyAreas(
+  profile: TableProfile,
+  taps: readonly Point[],
+): Point[] | null {
+  const fronts = penaltyFronts(profile);
+  const winding = tapWinding(taps);
+  if (!fronts || !winding) return null;
+  const ordered = winding < 0 ? taps : [taps[1]!, taps[0]!, taps[3]!, taps[2]!];
+  try {
+    const projection = computeHomography(fronts, ordered);
+    const field = tableCorners(profile);
+    // The perspective horizon must stay outside the whole playing field,
+    // including the part beyond the selected markings.
+    const depth = field.map(({x, y}) => projection[6] * x + projection[7] * y + projection[8]);
+    if (Math.min(...depth) <= 1e-3 * Math.max(...depth)) return null;
+    const corners = field.map((p) => applyHomography(projection, p));
+    return corners.every(({x, y}) => Number.isFinite(x) && Number.isFinite(y)) ? corners : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Table points matching `Calibration.rodEnds`. */

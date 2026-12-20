@@ -12,6 +12,7 @@ import {tableCorners} from '../vision/calibration';
 import {TableProjection} from '../vision/frame-analyzer';
 import {OccludedBall} from '../vision/occluded-ball';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
+import {tableForStyle} from '../vision/active-table';
 import {cabinetBounds, Camera} from './simulator-camera';
 import {cabinet, playingRod, playerBody, sidePanel} from './table-mesh';
 import {syncCamera} from './three-table';
@@ -32,9 +33,10 @@ describe('three-dimensional table model', () => {
     }
   });
 
-  it.each(['classic', 'leonhart', 'ullrich'] as const)(
+  it.each(['classic', 'leonhart', 'ullrich', 'garlando', 'tornado'] as const)(
     'keeps the %s goal and bearings open and the foot to scale',
     (style) => {
+      const table = tableForStyle(style);
       const material = new MeshBasicMaterial({side: DoubleSide});
       const m = {
         glazing: material,
@@ -69,7 +71,7 @@ describe('three-dimensional table model', () => {
       );
       const hits = ray.intersectObject(model);
       expect(hits[0]!.point.x).toBeLessThan(-table.ballDiameter);
-      const body = playerBody(table.figure);
+      const body = playerBody(table.figure, style);
       const vertices = body.getAttribute('position');
       const toe = [];
       for (let i = 0; i < vertices.count; i++) {
@@ -87,7 +89,10 @@ describe('three-dimensional table model', () => {
   );
 
   it('touches the ball with the rounded toe at the measured pin angle from either side', () => {
-    const corners = tableCorners(table).map((p) => ({x: p.x / table.length, y: p.y / table.width}));
+    const corners = tableCorners(table).map((p) => ({
+      x: p.x / table.length,
+      y: p.y / table.width,
+    }));
     const detector = new OccludedBall(table, new TableProjection(table, {corners}, 720, 480));
     for (const [index, dx] of [
       [2, -40],

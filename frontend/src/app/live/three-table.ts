@@ -22,10 +22,11 @@ import {
 } from 'three';
 import {toCss, type Rgb} from '../vision/color';
 import {markingPath, type TableProfile, type Team} from '../vision/table';
-import {type Camera, tilt, type Vec3} from './simulator-camera';
+import {type Camera, counterDepth, tilt, type Vec3} from './simulator-camera';
 import type {TableAppearance, TablePose} from './table-renderer';
 import {cabinet, playingRod, type Materials} from './table-mesh';
-import {TABLE_ACCENTS, type TableStyle} from './table-styles';
+import {beadFinish, TABLE_ACCENTS, type TableStyle} from './table-styles';
+import {fieldInlays} from './table-inlays';
 
 /** Exact off-axis pinhole frustum used by the detector and pointer projection. Millimetres
  * map directly to Three coordinates, with the field in XY and positive Z up. */
@@ -63,12 +64,18 @@ function texture(w: number, h: number, paint: (ctx: CanvasRenderingContext2D) =>
   return result;
 }
 
-function pitch(profile: TableProfile, tint: string) {
+function pitch(profile: TableProfile, {surface, style}: TableAppearance) {
   const {length: L, width: W} = profile;
   return texture(1536, 1024, (ctx) => {
     ctx.scale(1536 / L, 1024 / W);
-    ctx.fillStyle = tint;
+    ctx.fillStyle = surface;
     ctx.fillRect(0, 0, L, W);
+    for (const {color, points} of fieldInlays(profile, style)) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const p of points) ctx.lineTo(p.x, W - p.y);
+      ctx.fill();
+    }
     const light = ctx.createRadialGradient(L * 0.44, W * 0.44, 0, L * 0.44, W * 0.44, L * 0.62);
     light.addColorStop(0, '#ffffff0d');
     light.addColorStop(1, '#00170d25');
@@ -78,7 +85,7 @@ function pitch(profile: TableProfile, tint: string) {
     ctx.lineWidth = profile.markingWidth;
     for (const marking of profile.markings) {
       ctx.beginPath();
-      for (const p of markingPath(marking)) ctx.lineTo(p.x, p.y);
+      for (const p of markingPath(marking)) ctx.lineTo(p.x, W - p.y);
       if (marking.kind === 'dot') ctx.fill();
       else ctx.stroke();
     }
@@ -251,7 +258,8 @@ export class ThreeTable {
     this.setAppearance(appearance);
     const beadShape = new CylinderGeometry(12, 12, 16, 12);
     for (const team of ['home', 'away'] as const) {
-      const x = team === 'home' ? -depth * 0.74 : L + depth * 0.74;
+      const offset = depth * counterDepth(profile);
+      const x = team === 'home' ? -offset : L + offset;
       for (let index = 0; index < 10; index++) {
         const bead = new Mesh(beadShape, index % 5 === 4 ? this.materials.liner : this.team[team]);
         bead.position.set(x, W / 2, H + 18);
@@ -268,6 +276,7 @@ export class ThreeTable {
   setAppearance(appearance: TableAppearance): void {
     if (this.style !== appearance.style) {
       this.style = appearance.style;
+      this.surfaceColor = undefined;
       this.wood.map = this.style === 'classic' ? this.grain : null;
       this.wood.needsUpdate = true;
       this.accent.color.set(TABLE_ACCENTS[this.style]);
@@ -289,7 +298,7 @@ export class ThreeTable {
     if (this.surfaceColor === appearance.surface) return;
     this.surfaceColor = appearance.surface;
     this.field.map?.dispose();
-    this.field.map = pitch(this.profile, appearance.surface);
+    this.field.map = pitch(this.profile, appearance);
   }
 
   draw(
@@ -320,11 +329,12 @@ export class ThreeTable {
       }
     }
     for (const {team, bead, index} of this.counters) {
-      bead.visible = !!goals;
-      if (goals)
-        bead.position.y =
-          profile.width / 2 +
-          (team === 'home' ? -1 : 1) * ((index - 4.5) * 18 + (index < goals[team] ? -26 : 26));
+      const shift = goals ? (index < goals[team] ? -26 : 26) : 0;
+      bead.visible = !!goals || this.style === 'garlando' || this.style === 'tornado';
+      const finish = beadFinish(this.style!, index);
+      bead.material = finish === 'team' ? this.team[team] : this.materials[finish];
+      bead.position.y =
+        profile.width / 2 + (team === 'home' ? -1 : 1) * ((index - 4.5) * 18 + shift);
     }
     this.ball.visible = this.ballShadow.visible = !!pose.ball;
     if (pose.ball) {

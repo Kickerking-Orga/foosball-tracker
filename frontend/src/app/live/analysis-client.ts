@@ -1,4 +1,5 @@
 import type {AnalyzerSetup, FromAnalysis, ToAnalysis} from '../vision/analysis-protocol';
+import {analysisImageQuality} from '../vision/color';
 import {FrameAnalyzer, type FrameResult} from '../vision/frame-analyzer';
 import type {TableProfile} from '../vision/table';
 
@@ -19,6 +20,7 @@ export class AnalysisClient {
                                            : null;
   private generation = 0;
   private busy = false;
+  private quality: 'medium' | 'low' = 'low';
   private pending: ((result: FrameResult | null) => void) | null = null;
   /** Without a worker. */
   private local: { analyzer: FrameAnalyzer; context: CanvasRenderingContext2D } | null = null;
@@ -40,6 +42,7 @@ export class AnalysisClient {
 
   /** Starts afresh, e.g. after the calibration changed; null switches the analysis off. */
   setup(setup: AnalyzerSetup | null): void {
+    this.quality = analysisImageQuality(setup?.calibration.surfaceColor);
     this.generation++;
     this.pending?.(null);
     this.pending = null;
@@ -65,6 +68,7 @@ export class AnalysisClient {
       ),
       context: canvas.getContext('2d', {willReadFrequently: true})!,
     };
+    this.local.context.imageSmoothingQuality = this.quality;
   }
 
   /**
@@ -96,7 +100,11 @@ export class AnalysisClient {
           measure,
         );
       }
-      const bitmap = await createImageBitmap(source, {resizeWidth: width, resizeHeight: height});
+      const bitmap = await createImageBitmap(source, {
+        resizeWidth: width,
+        resizeHeight: height,
+        resizeQuality: this.quality,
+      });
       if (generation !== this.generation) {
         bitmap.close();
         return null;
