@@ -203,8 +203,9 @@ Die lokale Datei `frontend/examples/README.md` beschreibt die Aufnahmen und die 
 Auf der Live-Seite startest du mit „Quelle wählen“. Die Tasten **1** (Kamera), **2** (Video),
 **3** (Foto), **4** (Simulator) und **5** (Stream) funktionieren, solange keine Quelle läuft.
 „Kurzanleitung“ oder **?** öffnet die Hilfe. Hier kannst du die Kürzel für Quellen und Hilfe
-abschalten. **Esc** schließt die Anleitung. Am Handy wechselt „Quelle“ bei laufender Analyse
-zur Quellenauswahl.
+abschalten. **Esc** schließt die Anleitung. Am Handy öffnet „Quelle wählen“ die Liste der fünf Quellen.
+Während der Analyse heißt die Taste „Quelle“. Mit **Esc** oder einem Tipp außerhalb der Liste
+schließt du sie, ohne die Quelle zu wechseln.
 
 Der Monitor zeigt unter dem Bild Balltempo, letzten Schuss und Bildrate. **S** steht für Schuss,
 **B** für Bande und **P** für Pass. Die Nummern an den Ringen entsprechen den Vorschlägen unter dem

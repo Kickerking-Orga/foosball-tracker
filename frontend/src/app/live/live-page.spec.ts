@@ -233,6 +233,52 @@ describe('live source controls', () => {
     return { root, fixture, page: fixture.componentInstance, press };
   }
 
+  it('offers all five sources on standby and collapses the list when choosing a video', () => {
+    const { root, fixture } = setup();
+    const toggle = root.querySelector<HTMLButtonElement>('.change-source')!;
+    const options = root.querySelector('#source-options')!;
+    const picker = vi.spyOn(
+      root.querySelector<HTMLInputElement>('input[accept="video/*"]')!,
+      'click',
+    );
+    expect(toggle.getAttribute('aria-controls')).toBe(options.id);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(options.classList.contains('expanded')).toBe(true);
+    expect(options.querySelectorAll('button')).toHaveLength(5);
+
+    options.querySelector<HTMLButtonElement>('[aria-keyshortcuts="2"]')!.click();
+    fixture.detectChanges();
+    expect(picker).toHaveBeenCalledOnce();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(options.classList.contains('expanded')).toBe(false);
+    fixture.destroy();
+  });
+
+  it('returns focus on Escape and dismisses the source list on an outside click', () => {
+    const { root, fixture, press } = setup();
+    const toggle = root.querySelector<HTMLButtonElement>('.change-source')!;
+    toggle.click();
+    fixture.detectChanges();
+    const option = root.querySelector<HTMLButtonElement>('#source-options button')!;
+    option.focus();
+    press('Escape', {}, option);
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    document.body.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fixture.destroy();
+  });
+
   it('uses the same file picker for a shortcut and the source button and protects an active source', () => {
     const { root, fixture, page, press } = setup();
     const picker = vi.spyOn(

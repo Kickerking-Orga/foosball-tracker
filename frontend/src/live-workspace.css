@@ -361,7 +361,7 @@ kbd {
   display: none;
 }
 @container (max-width: 620px) {
-  .source-bar .change-source {
+  .compact .source-bar .change-source {
     display: flex;
     padding-inline: 0.5rem;
   }
@@ -446,24 +446,110 @@ kbd {
     inset: 0.7rem;
   }
 }
-@container (max-width: 480px) {
-  .source-bar .segmented {
+/* Keep source actions as buttons so a tap can open the system file picker directly. */
+@media (max-width: 720px) {
+  .source-console {
+    display: flex;
+    reading-flow: flex-visual;
+    position: relative;
+    gap: 0.6rem;
+    padding: 0;
+    background: transparent;
+    border: 0;
+  }
+  .console-heading {
+    order: 1;
+    margin: 0;
+  }
+  .console-heading h2,
+  .console-heading kbd,
+  .source-bar kbd {
+    display: none;
+  }
+  .console-heading .guide-trigger {
+    min-width: var(--tap);
+    padding-inline: 0.6rem;
+    font-size: 0.76rem;
+    gap: 0.35rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .source-bar {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .source-console:not(.compact) .source-bar .icon-btn {
+    width: auto;
+    min-width: var(--tap);
+    padding-inline: 0.4rem;
+    font-size: 0.8rem;
+  }
+  .source-bar .change-source {
+    display: flex;
+    flex: 1;
+    font-size: 0.9rem;
+    padding-inline: 0.8rem;
+  }
+  .source-console:has(.icon-btn) .guide-trigger span {
+    display: none;
+  }
+  .source-console:not(.compact) .change-source .icon:first-child {
+    color: var(--accent-strong);
+  }
+  .source-console:not(.compact) .change-source .icon:last-child {
+    margin-left: auto;
+  }
+  .change-source[aria-expanded='true'] {
+    border-color: var(--accent);
+  }
+  .change-source[aria-expanded='true'] .icon:last-child {
+    transform: rotate(180deg);
+  }
+  .source-bar .segmented:not(.expanded) {
+    display: none;
+  }
+  .source-bar .segmented.expanded {
+    position: absolute;
+    z-index: 21;
+    inset: calc(100% + 0.4rem) 0 auto;
     grid-auto-flow: row;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1rem;
+    padding: 0.3rem;
+    max-height: max(7rem, 100dvh - 9rem - var(--nav-height) - var(--safe-top) - var(--safe-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
   }
-  .source-bar .segmented button {
-    grid-column: span 2;
-  }
-  .source-bar .segmented button:nth-last-child(-n + 2) {
-    grid-column: span 3;
-  }
-  .compact .source-bar .segmented button {
-    min-height: 48px;
+  .source-bar .segmented.expanded button {
     flex-direction: row;
-    padding-inline: 0.1rem;
-    font-size: 0.75rem;
+    justify-content: flex-start;
+    gap: 0.8rem;
+    padding: 0.4rem 0.75rem;
+    min-height: var(--tap);
+    font-size: 0.92rem;
+    background: transparent;
+    border-color: transparent;
   }
+  .source-bar .segmented.expanded button.active {
+    background: var(--accent-soft);
+    box-shadow: none;
+  }
+  .source-bar .segmented.expanded button[aria-pressed='true']::after {
+    content: '✓' / '';
+    margin-left: auto;
+  }
+}
+@container (max-width: 480px) {
   .monitor-readout span .icon {
+    display: none;
+  }
+}
+@container (max-width: 21.25rem) {
+  .console-heading .guide-trigger span {
     display: none;
   }
 }
@@ -474,9 +560,6 @@ kbd {
   }
   .monitor-readout span {
     gap: 0.2rem;
-  }
-  .console-heading .guide-trigger .icon {
-    display: none;
   }
   .source-bar .compare-toggle .compact {
     display: inline;
@@ -495,9 +578,6 @@ kbd {
   }
   .monitor-status {
     font-size: 0.7rem;
-  }
-  .compact .source-bar .segmented button {
-    flex-direction: column;
   }
 }
 @media (max-width: 600px) {

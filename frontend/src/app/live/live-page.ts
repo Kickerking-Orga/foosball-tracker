@@ -100,7 +100,11 @@ export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
 
 @Component({
   selector: 'app-live-page',
-  host: {'(document:keydown)': 'onKey($event)'},
+  host: {
+    '(document:keydown)': 'onKey($event)',
+    '(document:pointerdown)': 'dismissSources($event.target)',
+    '(document:focusin)': 'dismissSources($event.target)',
+  },
   imports: [
     AnalysisPanel,
     RouterLink,
@@ -227,7 +231,8 @@ export class LivePage {
   private readonly fileInput = viewChild.required<ElementRef<HTMLInputElement>>('fileInput');
   private readonly photoInput = viewChild.required<ElementRef<HTMLInputElement>>('photoInput');
   private readonly injector = inject(Injector);
-  private readonly sourceBar = viewChild.required<ElementRef<HTMLElement>>('sourceBar');
+  private readonly sourceToggle = viewChild.required<ElementRef<HTMLButtonElement>>('sourceToggle');
+  private readonly sourceOptions = viewChild.required<ElementRef<HTMLElement>>('sourceOptions');
   private readonly shareTab = viewChild<ElementRef<HTMLButtonElement>>('shareTab');
   protected readonly sourcesOpen = signal(false);
   protected readonly laneCodes = LANE_CODES;
@@ -540,8 +545,43 @@ export class LivePage {
 
   // ---------- sources ----------
 
-  protected chooseSource(kind: Source['kind']): void {
+  protected dismissSources(target: EventTarget | null): void {
+    if (!this.sourcesOpen() || !(target instanceof Node)) return;
+    if (
+      !this.sourceToggle().nativeElement.contains(target) &&
+      !this.sourceOptions().nativeElement.contains(target)
+    ) {
+      this.sourcesOpen.set(false);
+    }
+  }
+
+  protected moveSourceFocus(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!this.sourcesOpen() && event.target !== this.sourceToggle().nativeElement) return;
+    event.preventDefault();
+    this.sourcesOpen.set(true);
+    afterNextRender(() => {
+      if (!this.sourcesOpen()) return;
+      const buttons = Array.from(
+        this.sourceOptions().nativeElement.querySelectorAll<HTMLButtonElement>('button:enabled'),
+      );
+      const index = buttons.findIndex((button) => button === event.target);
+      const next = event.key === 'ArrowDown'
+        ? buttons[index + 1] ?? buttons[0]
+        : buttons[index - 1] ?? buttons.at(-1);
+      next?.focus();
+    }, {injector: this.injector});
+  }
+
+  private closeSources(): void {
+    if (!this.sourcesOpen()) return;
     this.sourcesOpen.set(false);
+    this.sourceToggle().nativeElement.focus({preventScroll: true});
+  }
+
+  protected chooseSource(kind: Source['kind']): void {
+    this.closeSources();
     switch (kind) {
       case 'camera':
         void this.startCamera();
@@ -566,10 +606,11 @@ export class LivePage {
     if (this.streamOpen()) {
       afterNextRender(() => this.shareTab()?.nativeElement.focus(), {injector: this.injector});
     } else {
-      const bar = this.sourceBar().nativeElement;
-      const menu = bar.querySelector<HTMLButtonElement>('.change-source');
-      const stream = bar.querySelector<HTMLButtonElement>('[aria-controls="stream-options"]');
-      (menu?.offsetWidth ? menu : stream)?.focus();
+      const toggle = this.sourceToggle().nativeElement;
+      const stream = this.sourceOptions().nativeElement.querySelector<HTMLButtonElement>(
+        '[aria-controls="stream-options"]',
+      );
+      (toggle.offsetWidth ? toggle : stream)?.focus();
     }
   }
 
@@ -1247,6 +1288,11 @@ export class LivePage {
       target?.closest('input, select, textarea, [contenteditable], dialog, [role="dialog"]')
     ) return;
 
+    if (this.sourcesOpen() && event.key === 'Escape') {
+      event.preventDefault();
+      this.closeSources();
+      return;
+    }
     if (!event.repeat && this.shortcuts() && event.key === '?') {
       event.preventDefault();
       this.guide().nativeElement.showModal();
@@ -1257,7 +1303,7 @@ export class LivePage {
       this.chooseSource(this.sources[Number(event.key) - 1]!.kind);
       return;
     }
-    if (this.source()?.kind !== 'file' || this.calibrating()) return;
+    if (this.sourcesOpen() || this.source()?.kind !== 'file' || this.calibrating()) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       const frames = event.shiftKey ? 10 : 1;

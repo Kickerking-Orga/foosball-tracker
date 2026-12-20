@@ -11,29 +11,35 @@
           <button
             type="button"
             class="guide-trigger"
+            aria-label="Kurzanleitung"
             aria-haspopup="dialog"
             [attr.aria-keyshortcuts]="shortcuts() ? '?' : null"
             (click)="guide.showModal()"
           >
-            <app-icon name="book" [size]="16" /> Kurzanleitung
+            <app-icon name="book" [size]="16" /> <span>Kurzanleitung</span>
             @if (shortcuts()) {
               <kbd aria-hidden="true">?</kbd>
             }
           </button>
         </div>
-        <div #sourceBar class="source-bar">
-          @if (source()) {
-            <button
-              type="button"
-              class="change-source"
-              [attr.aria-expanded]="sourcesOpen()"
-              aria-controls="source-options"
-              (click)="sourcesOpen.set(!sourcesOpen())"
-            >
-              Quelle <app-icon name="down" [size]="16" />
-            </button>
-          }
+        <div class="source-bar" (keydown)="moveSourceFocus($event)">
+          <button
+            #sourceToggle
+            type="button"
+            class="change-source"
+            [attr.aria-expanded]="sourcesOpen()"
+            aria-controls="source-options"
+            (click)="sourcesOpen.set(!sourcesOpen())"
+          >
+            @if (source() || cameraOpening()) {
+              Quelle
+            } @else {
+              <app-icon name="terminal" [size]="19" /> Quelle wählen
+            }
+            <app-icon name="down" [size]="16" />
+          </button>
           <div
+            #sourceOptions
             class="segmented"
             id="source-options"
             [class.expanded]="sourcesOpen()"
