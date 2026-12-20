@@ -1,0 +1,420 @@
+import type {FrameResult} from '../vision/frame-analyzer';
+import {distance, type Point} from '../vision/geometry';
+import type {BallSample} from '../vision/shot-style';
+import type {Rod, TableProfile} from '../vision/table';
+import {tilt} from './simulator-camera';
+import {situationFrom, type Situation} from './situation';
+
+const MAX_GAP = 0.4;
+const MIN_DELAY = 0.055;
+const MAX_INTERVAL_DELAY = 0.12;
+/** Let the renderer drain the longest presentation buffer when analysis stops. */
+export const LIVE_MOTION_MAX_DELAY = 0.18;
+const TURN_CONFIRM = 0.12;
+const QUARTER_TURN = 0.09;
+const MAX_ROD_SPEED = 2200; // mm/s
+const MAX_BALL_SPEED = 20000; // mm/s, same limit as the tracker
+const MAX_OCCLUSION = 0.065;
+
+interface Keyframe {
+  time: number;
+  displayAt: number;
+  pose: Situation;
+  goal: boolean;
+  flight?: boolean;
+}
+
+interface RodState {
+  position: number;
+  jump?: {target: number; since: number};
+  turn: number;
+  pendingTurn?: {target: number; since: number};
+}
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const between = (a: Point, b: Point, t: number): Point => ({
+  x: mix(a.x, b.x, t),
+  y: mix(a.y, b.y, t),
+});
+
+/**
+ * Presentation filter for the 3D mirror only. Input and output clocks are in frame.time
+ * seconds (media time divided by the slow-motion factor, or the camera capture clock).
+ * update() supplies the undelayed pose for a still or paused picture. During playback,
+ * call sample() on animation frames with the advancing stream clock. A short buffer
+ * (55–120 ms, about one analysis interval) lets us interpolate actual observations.
+ * During a pin we gradually reserve up to 180 ms to recover a blurred release once
+ * the detector confirms the flight. Never extrapolate beyond the last pose.
+ * Reset on source/calibration changes and explicit seeks, including short forward seeks.
+ */
+export class LiveMotion {
+  private readonly frames: Keyframe[] = [];
+  private rods: RodState[] = [];
+  private delay = MIN_DELAY;
+  private lastPin = -Infinity;
+
+  constructor(private readonly profile: TableProfile) {}
+
+  reset(): void {
+    this.frames.length = 0;
+    this.rods = [];
+    this.delay = MIN_DELAY;
+    this.lastPin = -Infinity;
+  }
+
+  update(frame: FrameResult): Situation {
+    const {time} = frame;
+    const last = this.frames.at(-1);
+    const dt = last ? time - last.time : 0;
+    const pose = situationFrom(frame, this.profile, 'live');
+    if (!last || dt < 0 || dt > MAX_GAP) {
+      this.reset();
+      this.rods = pose.offsets.map((position, i) => ({
+        position,
+        turn: i === pose.heldRod ? 0 : pose.tilts![i]!,
+      }));
+    } else if (dt === 0) {
+      // The still-frame passes can acquire the ball. They are not independent votes for a turn.
+      if (!last.flight || frame.goal) last.pose = this.updateStill(last.pose, pose);
+      last.goal = !!frame.goal;
+      if (frame.event?.trail) this.restoreFlight(frame.event.trail);
+      return last.pose;
+    } else {
+      // Never schedule a newer frame before an older one when the frame rate recovers.
+      const desired = Math.min(MAX_INTERVAL_DELAY, Math.max(MIN_DELAY, dt * 1.15));
+      if (frame.estimatedPin || pose.heldRod !== undefined) {
+        this.lastPin = time;
+        this.delay = Math.min(LIVE_MOTION_MAX_DELAY, Math.max(desired, this.delay + 0.25 * dt));
+      } else if (time - this.lastPin > LIVE_MOTION_MAX_DELAY || desired > this.delay) {
+        this.delay = Math.max(
+          this.delay - 0.25 * dt,
+          mix(this.delay, desired, this.frames.length === 1 ? 1 : 0.3),
+        );
+      }
+
+      this.profile.rods.forEach((rod, i) => {
+        if (i === pose.heldRod) {
+          // Keep the observed foot and ball in contact. Debouncing as an ordinary
+          // raised rod would hide the setup, and filtering them separately makes them slip.
+          const prev = last.pose;
+          if (
+            i === prev.heldRod &&
+            prev.ball &&
+            pose.ball &&
+            distance(prev.ball, pose.ball) < this.profile.ballDiameter / 3
+          ) {
+            const t = 1 - Math.exp(-dt / 0.024);
+            pose.ball = between(prev.ball, pose.ball, t);
+            pose.offsets[i] = mix(prev.offsets[i]!, pose.offsets[i]!, t);
+            pose.tilts![i] = mix(prev.tilts![i]!, pose.tilts![i]!, t);
+          }
+          this.rods[i] = {position: pose.offsets[i]!, turn: 0};
+          return;
+        }
+        const state = this.rods[i]!;
+        const seen =
+          frame.rods.find((o) => o.rod.index === rod.index)?.seen.filter(Boolean).length ?? 0;
+        const previous = last.pose.offsets[i]!;
+        // A hidden goalie can still be located by both rubber stops. Other unseen rods
+        // carry a remembered or default value, not evidence for a new position.
+        const observed = seen > 0 || (rod.role === 'goalie' && pose.offsets[i] !== 0);
+        pose.offsets[i] = observed
+          ? this.slide(rod, state, pose.offsets[i]!, previous, seen, time, dt)
+          : previous;
+        if (!observed) state.jump = undefined;
+        const target = seen ? pose.tilts![i]! : state.turn;
+        if (target === state.turn) {
+          state.pendingTurn = undefined;
+        } else if (state.pendingTurn?.target !== target) {
+          state.pendingTurn = {target, since: time};
+        } else if (time - state.pendingTurn.since + Math.min(dt, 0.05) >= TURN_CONFIRM) {
+          state.turn = target;
+          state.pendingTurn = undefined;
+        }
+        pose.raised[i] = state.turn !== 0;
+        pose.raisedForward![i] = state.turn === tilt(rod, true, true);
+        const angle = last.pose.tilts![i]!;
+        pose.tilts![i] =
+          angle +
+          Math.sign(state.turn - angle) * Math.min(Math.abs(state.turn - angle), dt / QUARTER_TURN);
+      });
+      if (!frame.event?.trail?.length) this.filterBall(pose, last, time, dt);
+    }
+    this.frames.push({time, displayAt: time + this.delay, pose, goal: !!frame.goal});
+    while (this.frames.length > 2 && this.frames[1]!.time < time - MAX_GAP) this.frames.shift();
+    if (frame.event?.trail) this.restoreFlight(frame.event.trail);
+    else if (frame.departure && frame.tracked)
+      this.restoreFlight([frame.departure, {t: time, p: frame.tracked}]);
+    return this.frames.at(-1)!.pose;
+  }
+
+  /** A paused pass can acquire a covered ball without another independent rod observation. */
+  private updateStill(previous: Situation, pose: Situation): Situation {
+    const i = pose.heldRod;
+    const next = {...previous, ball: pose.ball, heldRod: i};
+    if (i === undefined && previous.heldRod === undefined) return next;
+    next.tilts = previous.tilts!.slice();
+    if (previous.heldRod !== undefined) next.tilts[previous.heldRod] = 0;
+    if (i !== undefined) {
+      next.tilts[i] = pose.tilts![i]!;
+      next.raised = previous.raised.slice();
+      next.raisedForward = previous.raisedForward!.slice();
+      next.offsets = previous.offsets.slice();
+      next.raised[i] = next.raisedForward[i] = false;
+      next.offsets[i] = pose.offsets[i]!;
+      this.rods[i] = {position: next.offsets[i], turn: 0};
+    }
+    return next;
+  }
+
+  sample(time: number): Situation | null {
+    if (!this.frames.length) return null;
+    const i = this.frames.findIndex((frame) => frame.displayAt > time);
+    if (i < 0) return this.frames.at(-1)!.pose;
+    if (i === 0) return this.frames[0]!.pose;
+    const a = this.frames[i - 1]!,
+      b = this.frames[i]!;
+    // After a slow frame, animate from the held pose when its successor arrives.
+    const start = Math.max(a.displayAt, b.time);
+    if (time <= start) return a.pose;
+    return LiveMotion.interpolate(a, b, (time - start) / (b.displayAt - start));
+  }
+
+  /** For a recorded chapter we already have the future frames. Apply the same
+   * filters once, then present on the video clock without the live delay. */
+  static recorded(
+    profile: TableProfile,
+    observations: FrameResult[],
+  ): (time: number) => Situation | null {
+    const filter = new LiveMotion(profile);
+    const frames = observations.map((observation) => {
+      filter.update(observation);
+      // Keep references so later observations can complete short gaps in the shot.
+      return filter.frames.at(-1)!;
+    });
+    for (const rod of profile.rods) LiveMotion.alignTurns(rod, observations, frames);
+    return (time) => {
+      if (!frames.length || time < frames[0]!.time || time > frames.at(-1)!.time) return null;
+      let i = 0,
+        end = frames.length - 1;
+      while (i < end) {
+        const mid = (i + end) >> 1;
+        if (frames[mid]!.time < time) i = mid + 1;
+        else end = mid;
+      }
+      const b = frames[i]!;
+      if (i === 0 || time === b.time) return b.pose;
+      const a = frames[i - 1]!;
+      if (b.time - a.time > 0.1) return null;
+      return LiveMotion.interpolate(a, b, (time - a.time) / (b.time - a.time));
+    };
+  }
+
+  /** Recorded frames have neighbours on both sides. A causal debounce would
+   * delay every turn and erase short lifts, including lifts over a pin. */
+  private static alignTurns(rod: Rod, observations: FrameResult[], frames: Keyframe[]) {
+    const k = rod.index;
+    const raw = observations.map((observation, i) => {
+      const row = observation.rods[k];
+      if (
+        !row ||
+        row.rod.index !== k ||
+        frames[i]!.flight ||
+        row.seen.filter(Boolean).length * 2 < rod.figures.length
+      )
+        return null;
+      return tilt(rod, !!row.raised, row.raisedForward);
+    });
+    if (!raw.some(Boolean)) return;
+    const window = TURN_CONFIRM / 2;
+    const neighbour = (i: number, j: number) => {
+      const dt = frames[j] && Math.abs(frames[i]!.time - frames[j]!.time);
+      return dt && dt <= window ? raw[j] : null;
+    };
+    const angles = raw.map((value, i) => {
+      if (value === null) return null;
+      const frame = frames[i]!;
+      const prev = neighbour(i, i - 1),
+        next = neighbour(i, i + 1);
+      const held = frame.pose.heldRod === k;
+      // Preserve measured contact. A confirmed turn can overrule an
+      // inferred pin or hold without changing the ball track itself.
+      if (held && !observations[i]!.estimatedPin && !observations[i]!.reconstructed) return null;
+      if (held && (!value || (prev !== value && next !== value))) return frame.pose.tilts![k]!;
+      // Crossing another rod can swap head and foot for two frames. A
+      // complete reversal and return within this window needs stronger evidence.
+      if (
+        value &&
+        ((prev === -value && next === value && neighbour(i, i + 2) === prev) ||
+          (next === -value && prev === value && neighbour(i, i - 2) === next))
+      )
+        return -value;
+      if (prev != null && prev === next) {
+        // A single missed frame can split a genuine turn right at its onset.
+        // Confirm the same direction in two more independent observations.
+        if (value && neighbour(i, i + 2) === value && neighbour(i, i + 3) === value) return value;
+        return prev;
+      }
+      if (prev !== value && next !== value) return null;
+      return value;
+    });
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i]!,
+        pose = frame.pose,
+        angle = angles[i];
+      if (angle == null) continue;
+      // Centre the animation on the observed turn using source time. Do not
+      // average across a cut, missing rod or shot boundary.
+      let total = angle,
+        weight = 1;
+      for (const step of [-1, 1]) {
+        for (let j = i + step; angles[j] != null; j += step) {
+          const w = 1 - Math.abs(frames[j]!.time - frame.time) / window;
+          if (w <= 0) break;
+          total += angles[j]! * w;
+          weight += w;
+        }
+      }
+      const blended = total / weight;
+      if (pose.heldRod === k) {
+        if (Math.abs(blended - pose.tilts![k]!) < 0.1) continue;
+        pose.heldRod = undefined;
+      }
+      pose.tilts![k] = blended;
+      pose.raised[k] = Math.abs(blended) >= 0.5;
+      pose.raisedForward![k] = pose.raised[k] && Math.sign(blended) === tilt(rod, true, true);
+    }
+  }
+
+  private static interpolate(a: Keyframe, b: Keyframe, t: number): Situation {
+    const ball = a.pose.ball && b.pose.ball ? between(a.pose.ball, b.pose.ball, t) : a.pose.ball;
+    return {
+      ...(t < 0.5 ? a.pose : b.pose),
+      offsets: a.pose.offsets.map((v, k) => mix(v, b.pose.offsets[k]!, t)),
+      tilts: a.pose.tilts!.map((v, k) => mix(v, b.pose.tilts![k]!, t)),
+      ball,
+    };
+  }
+
+  /** Confirmed streaks replace stale pin estimates, including the final frame of the shot. */
+  private restoreFlight(trail: readonly BallSample[]): void {
+    if (trail.length < 2) return;
+    let k = trail.length - 1;
+    for (let i = this.frames.length - 1; i >= 0; i--) {
+      const frame = this.frames[i]!;
+      if (frame.goal || frame.time < trail[0]!.t) break;
+      if (frame.time > trail.at(-1)!.t) continue;
+      while (k > 1 && trail[k - 1]!.t >= frame.time) k--;
+      const a = trail[k - 1]!,
+        b = trail[k]!;
+      const gap = b.t - a.t;
+      let ball: Point | null = null;
+      if (frame.time === a.t) ball = a.p;
+      else if (frame.time === b.t) ball = b.p;
+      else if (gap <= MAX_OCCLUSION) ball = between(a.p, b.p, (frame.time - a.t) / gap);
+      const held = frame.pose.heldRod;
+      frame.pose = {...frame.pose, ball, heldRod: undefined};
+      if (held !== undefined) {
+        frame.pose.tilts = frame.pose.tilts!.slice();
+        // Keep contact at the instant of release, then return the foot upright.
+        const release = Math.max(0, 1 - (frame.time - trail[0]!.t) / QUARTER_TURN);
+        frame.pose.tilts[held] = frame.pose.tilts[held]! * release;
+      }
+      frame.flight = true;
+    }
+  }
+
+  private slide(
+    rod: Rod,
+    state: RodState,
+    target: number,
+    previous: number,
+    seen: number,
+    time: number,
+    dt: number,
+  ): number {
+    const change = Math.abs(target - state.position);
+    // When just one player is hidden, the best colour match can slip by exactly one
+    // figure spacing. Require longer confirmation for that ambiguity than for a fast pull.
+    const spacing = rod.figures.length > 1 ? rod.figures[1]! - rod.figures[0]! : Infinity;
+    const slipped = dt <= 0.1 && Math.abs(change - spacing) < spacing * 0.2;
+    if (slipped || change > MAX_ROD_SPEED * dt + 8) {
+      if (!state.jump || Math.abs(target - state.jump.target) > Math.max(35, MAX_ROD_SPEED * dt)) {
+        state.jump = {target, since: time};
+        return previous;
+      }
+      const confirm = slipped ? (seen < rod.figures.length ? 0.5 : 0.12) : 0.04;
+      if (time - state.jump.since < confirm) return previous;
+    }
+    state.jump = undefined;
+    state.position = target;
+    const delta = target - previous;
+    if (Math.abs(delta) <= 3) return previous;
+    const tau = Math.abs(delta) > 15 ? 0.018 : 0.06;
+    const step = Math.min(MAX_ROD_SPEED * dt, Math.abs(delta) * (1 - Math.exp(-dt / tau)));
+    return previous + Math.sign(delta) * step;
+  }
+
+  private filterBall(pose: Situation, last: Keyframe, time: number, dt: number): void {
+    const ball = pose.ball;
+    if (!ball) return;
+    const diameter = this.profile.ballDiameter;
+    const previous = last.pose.ball;
+    if (previous) {
+      if (pose.heldRod !== undefined) return; // Filtered together with the foot.
+      const travel = distance(previous, ball);
+      if (travel > MAX_BALL_SPEED * dt + diameter) {
+        pose.ball = null;
+        return;
+      }
+      const before = this.frames.at(-2)?.pose.ball;
+      // An isolated excursion and immediate return inside the display buffer.
+      const nearWall =
+        Math.min(
+          previous.x,
+          previous.y,
+          this.profile.length - previous.x,
+          this.profile.width - previous.y,
+        ) <
+        diameter * 1.5;
+      if (
+        !last.flight &&
+        last.pose.heldRod === undefined &&
+        before &&
+        !nearWall &&
+        travel > diameter * 2 &&
+        distance(before, ball) < diameter
+      ) {
+        last.pose = {...last.pose, ball: between(before, ball, 0.5)};
+        return;
+      }
+      // Smooth resting noise, but leave shots and fast changes of direction at full speed.
+      if (travel <= 1.5) pose.ball = previous;
+      else if (travel < diameter / 3)
+        pose.ball = between(previous, ball, 1 - Math.exp(-dt / 0.024));
+      return;
+    }
+    // Repair only short, bounded gaps between two observations, never a lost track or goal.
+    for (let i = this.frames.length - 1; i >= 0; i--) {
+      const start = this.frames[i]!;
+      const gap = time - start.time;
+      if (gap > QUARTER_TURN || start.goal || start.flight) return;
+      if (!start.pose.ball) continue;
+      // The toe can obscure the ball when catching or releasing it. Only
+      // extend the window for a confirmed contact within one ball radius.
+      const held = pose.heldRod ?? start.pose.heldRod;
+      if (gap > MAX_OCCLUSION && held === undefined) return;
+      const travel = distance(start.pose.ball, ball);
+      if (travel > (gap > MAX_OCCLUSION ? diameter / 2 : diameter + gap * 3000)) return;
+      for (const missing of this.frames.slice(i + 1)) {
+        const t = (missing.time - start.time) / gap;
+        missing.pose = {...missing.pose, ball: between(start.pose.ball, ball, t)};
+        if (held !== undefined) {
+          missing.pose.tilts = missing.pose.tilts!.slice();
+          missing.pose.tilts[held] = mix(start.pose.tilts![held]!, pose.tilts![held]!, t);
+        }
+      }
+      return;
+    }
+  }
+}

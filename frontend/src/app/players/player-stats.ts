@@ -2,6 +2,7 @@ import type {Game} from '../core/models';
 import {playerCounts} from '../core/player-data';
 import {
   isAttackShot,
+  confirmedMidfieldPass,
   scoutingReport,
   type ScoutingData,
   type ShotRecord,
@@ -93,10 +94,10 @@ export function figures(
     kmh: report.avgKmh,
     holdShot: report.avgHoldShot,
     passRate:
-      data.passes.length > 0
-      ? data.passes.filter((p) => p.success).length / data.passes.length
+      report.passes > 0
+      ? data.passes.filter((p) => confirmedMidfieldPass(p) && p.success).length / report.passes
       : null,
-    passes: data.passes.length,
+    passes: report.passes,
     holdPass: report.avgHoldPass,
     openShare:
       data.seconds > 0 ? report.open.reduce((a, o) => a + o.share, 0) / report.open.length : null,

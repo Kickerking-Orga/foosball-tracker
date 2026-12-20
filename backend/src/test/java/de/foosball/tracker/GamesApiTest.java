@@ -32,6 +32,8 @@ class GamesApiTest {
     @Test
     void rejectsRequestsWithoutToken() throws Exception {
         mockMvc.perform(get("/api/games")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/games/{id}/video",UUID.randomUUID())).andExpect(status().isUnauthorized());
+        mockMvc.perform(put("/api/games/{id}/video",UUID.randomUUID())).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/player-notes")).andExpect(status().isUnauthorized());
     }
 

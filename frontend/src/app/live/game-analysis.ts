@@ -62,7 +62,7 @@ export class GameAnalysis {
     return (
       this.shots.shots().length > 0 ||
       home.seconds + away.seconds > 0 ||
-      home.passes + away.passes > 0 ||
+      home.passAttempts + away.passAttempts > 0 ||
       this.score().home + this.score().away > 0 ||
       this.markers().length > 0
     );

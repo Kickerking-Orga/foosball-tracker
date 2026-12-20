@@ -11,8 +11,8 @@ mit ihren Stärken und Schwächen.
   größte Lücke haben (z. B. für einen Pin-Shot von der 2er) – bei der aktuellen Stellung der Gegner.
 - **Spielanalyse** (Tab „Spiel aufnehmen“, live oder per Video): Spieler je Position zuordnen (2 gegen 2: Stürmer und
   Abwehr je Team; 1 gegen 1), beobachten, speichern. Beide Teams werden gleichzeitig erfasst: Schüsse
-  aller Stangen (Ziel-Drittel, Schussart, Tempo, Tor), Pässe 5 → 3, Torwart-Muster und Lücken; erkannte
-  Tore zählen für das Ergebnis.
+  aller Stangen (Ziel-Drittel, Schussart, Tempo, Tor), Vorwärtspässe, Torwart-Muster und Lücken.
+  Erkannte Tore zählen für das Ergebnis.
 - **Spiele** (eigene Seite): alle analysierten Spiele mit Ergebnis, Aufstellung (nachträglich änderbar),
   Statistik beider Teams und den darin erkannten Stärken und Schwächen.
 - **Spieler** (eigene Seite): Statistik je Spieler aus allen seinen Spielen – nur aus den Stangen, die er
@@ -54,7 +54,7 @@ mit ihren Stärken und Schwächen.
 | `ball-tracker.ts`               | Glättung + Vorhersage (Alpha-Beta-Filter)                                                                                                                                                                                                                                                                                                                       |
 | `figure-detector.ts`            | Figuren über Teamfarbe entlang jeder Stange: sucht die Stangenstellung, deren Figuren (als 3D-Körper perspektivisch projiziert) das Farbmuster am besten erklären – funktioniert aus jedem Blickwinkel, ergänzt verdeckte Figuren. Hochgeklappte Stange: Teamfarbe auf Stangenhöhe vor und hinter der Stange, wo stehende Figuren (projiziert) nicht hinreichen |
 | `lanes.ts`, `positions.ts`      | Offene Korridore (eigene und gegnerische Figuren blockieren) und beste Ballposition entlang der Stange                                                                                                                                                                                                                                                          |
-| `scouting.ts`                   | Beobachtung eines Teams: Torwart-Muster, Lücken, Pässe 5 → 3, Schüsse aller Stangen; Rohzählungen addierbar und je Spieler auf seine Stangen zuschneidbar                                                                                                                                                                                                       |
+| `scouting.ts`                   | Beobachtung eines Teams: Torwart-Muster, Lücken, Vorwärtspässe, Schüsse aller Stangen. Rohzählungen addierbar und je Spieler auf seine Stangen zuschneidbar                                                                                                                                                                                                       |
 | `shot-detector.ts`              | Schüsse/Pässe aus schnellen Ballbewegungen, Geschwindigkeit = Strecke / Zeit der Bewegung                                                                                                                                                                                                                                                                       |
 | `frame-analyzer.ts`             | Verbindet alles pro Videoframe                                                                                                                                                                                                                                                                                                                                  |
 
@@ -62,7 +62,7 @@ mit ihren Stärken und Schwächen.
 
 - Spieler, Spiele, Notizen und ältere Scouting-Aufnahmen liegen immer zuerst in IndexedDB auf dem Gerät
   und bekommen dort eine UUID.
-- **Ohne Konto** (Anzeige „Lokal“ oben rechts) wird nie ein Server angesprochen – ideal zum Testen.
+- **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab.
 - **Mit Konto** werden Änderungen per `PUT …/{id}` übertragen und Änderungen anderer Geräte per
   `GET …?since=…` geholt (Spieler, Aufnahmen, Spiele, Notizen; siehe Sync-API). Bei Konflikten gewinnt die
   zuletzt bearbeitete Version, Löschungen werden als Markierung übertragen.
@@ -90,6 +90,50 @@ Team gelöscht, und alles geht als private Daten an die Konten zurück, die es a
 
 Ob für das Anlegen eines Spielers eine Einwilligung nötig ist oder ein berechtigtes Interesse reicht, klärt
 die App nicht; sie weist nur beim Anlegen darauf hin.
+
+### Spielvideos speichern und sichern
+
+- „Video als Spiel speichern“ legt die Videodatei, beide Mannschaften, die Tormarken und die
+  Auswertung zusammen in IndexedDB ab. Bei einem noch laufenden Scan kannst du später
+  „Vollständige Analyse übernehmen“ wählen. Diese Aktion ersetzt die bisherige Auswertung und den
+  Spielstand. Manuelle Korrekturen am besten anschließend vornehmen.
+- Unter „Spiele“ öffnet eine Tormarke den Vorlauf im gespeicherten Video. „Zeitmarken kopieren“
+  erstellt die Liste aus dem gespeicherten Spiel. „Herunterladen“ sichert eine eigene Datei.
+  „Lokale Kopie entfernen“ lässt das Spiel mit seiner Statistik bestehen. Ein später wieder
+  geöffnetes Original lässt sich mit „Video lokal hinterlegen“ zuordnen. Der Abgleich benutzt
+  Dateinamen und Größe.
+- Der lokale Speicher ist an Browserprofil und Adresse gebunden. Beim Löschen des Spiels, der
+  Website-Daten oder aller lokalen Daten verschwindet auch die lokale Videokopie. Beim Löschen
+  eines einzelnen Spielerprofils bleibt das Spielvideo erhalten. Die Videos sind nicht Teil des
+  Spielerexports. Vor langen Aufnahmen ausreichend lokalen Platz vorsehen und wichtige Videos
+  separat sichern.
+- Mit Konto synchronisieren sich Spielmetadaten und Analyse einschließlich Dateiname und Zeitmarken.
+  Das Video selbst wird nur auf expliziten Wunsch gesichert. Eine WebDAV-Sicherung bleibt auch
+  nach dem Löschen des Spiels im Zielordner und muss dort separat entfernt werden.
+
+**Optionale WebDAV-Sicherung**
+
+Im Backend eine private, vorhandene [Nextcloud-WebDAV-Ablage](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html)
+und die erlaubten numerischen Konto-IDs der Tracker-App konfigurieren. Die folgenden Werte gehören in
+die externe Spring-Konfiguration. Zugangsdaten über die Umgebung setzen.
+
+```yaml
+app:
+  webdav:
+    folder: https://cloud.example.org/remote.php/dav/files/name/Kicker/
+    username: ${WEBDAV_USERNAME}
+    password: ${WEBDAV_APP_PASSWORD}
+    allowed-users: [1, 2]
+    max-bytes: 1073741824
+```
+
+Ohne Konfiguration ist die Sicherung deaktiviert. Der Browser zeigt „Auf WebDAV sichern“ erst nach
+dem ersten erfolgreichen Spielabgleich für den freigegebenen Eigentümer des Spiels. Auf einem
+anderen Gerät mit demselben Konto ist „Von WebDAV laden“ verfügbar, wenn die lokale Datei fehlt.
+Teammitgliedschaft allein reicht dafür nicht aus. Das Backend nutzt HTTPS, folgt keinen
+Weiterleitungen und überträgt höchstens 1 GiB je Datei in der Standardkonfiguration. Es schreibt
+unter `<Konto-ID>-<Spiel-UUID>.video` mit `If-None-Match: *`. Der WebDAV-Dienst muss diese
+Bedingung beachten, damit ein erneuter Upload keine bestehende Datei ersetzt.
 
 ### Datenbank: warum PostgreSQL und kein NoSQL
 
@@ -149,11 +193,134 @@ Beim ersten Start zeigt die Live-Seite eine Kurzanleitung in vier Schritten; „
 „Kurzanleitung anzeigen“ holt sie zurück. Rechts (am Handy unter dem Bild) liegen die Tabs „Analyse“ (Linien), „Spiel aufnehmen“, „Simulator“ (nur im Simulator) und „Messen“; Seltenes steckt unter
 „Einstellungen“ bzw. in der Werkzeugleiste unter „Mehr“.
 
-**Ohne Tisch – Simulator:** Auf der Live-Seite „Simulator“ wählen. Ein virtueller Leonhart Pro Tournament (3D, klassisch grün/schwarz: grüner Rahmen, schwarze Torseiten, grüne und schwarze
-Leo-Pro-Figuren; die Banden
-sind flach gezeichnet, damit sie bei schräger Kamera nichts verdecken – der Ball prallt trotzdem ab) wird als
-Videostrom in dieselbe Erkennung eingespeist; Kalibrierung automatisch. Kamera frei beweglich: im Tab
-„Simulator“ Voreinstellungen (von oben, hinter jedem Tor, an der Seite jedes Spielers) oder Regler für Drehung,
+**Original und 3D vergleichen**
+
+Bei Kamera, Video oder Foto schaltet „3D daneben“ nach der Kalibrierung den zweiten Tisch ein.
+Links bleibt die Aufnahme, rechts zeigt der Simulator die erkannten Stangen und den sichtbaren Ball.
+Auf kleinen Bildschirmen stehen beide Ansichten untereinander. Die Ansicht „Wie im Bild ausrichten“
+schätzt Blickrichtung und Neigung aus den Spielfeldecken. Ziehen dreht den Tisch, das Mausrad oder
+zwei Finger ändern den Zoom. Auch bei pausiertem Video lassen sich Blickwinkel und Einzelbild wechseln.
+
+Der 3D-Tisch wird aus dem Tischprofil aufgebaut. Die Stangen laufen durch Lager in den Seitenwänden.
+„3D-Tisch gestalten“ ändert Korpus, Rahmen und Spielfeld für die laufende Sitzung. Der Browser lädt
+Three.js bei Bedarf. Ohne WebGL 2 übernimmt eine einfachere Canvas-Ansicht.
+
+„Klassisch“, „Leonhart“ und „Ullrich“ sind editierbare Stilvarianten mit den Maßen des aktiven
+Tischprofils. Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten
+Perspektive. Bei mehrdeutigen Farben entfällt der Vorschlag. Den Stil wählst du selbst.
+Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
+und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
+
+Unsichere Stangen erscheinen blasser. Die Darstellung glättet kleine Positionssprünge und wartet bei
+einem Wechsel der Fußrichtung auf weitere Beobachtungen. Live hilft ein Puffer von bis zu 180 ms
+bei schnellen Schüssen. Für bereits ausgewertete Videoabschnitte nutzt die 3D-Ansicht direkt die
+Bildzeit des Videos, auch in Zeitlupe und bei Rücksprüngen. Bei kurzen Drehungen prüft sie
+die Bilder unmittelbar vor und nach der Bewegung. So kann sie auch zeigen, wie sich der Fuß
+kurz über einem ruhenden Ball hebt und wieder aufsetzt.
+
+Verschwindet ein weißer Ball teilweise hinter einer Stange, sucht die App entlang der bisherigen
+Bewegung nach dem sichtbaren Rand und berücksichtigt Abpraller an der Seitenbande. Auch beim
+Wechsel zwischen zwei Figuren prüft sie beide Seiten der Stange auf Ballränder und Schatten. Bei einem
+verdeckten Kontakt an der Fünferreihe prüft sie auch den Schatten im Vergleich zu den Nachbarfiguren.
+„Ball verdeckt · geschätzt“ kennzeichnet solche Positionen. Solange der Ball verdeckt weiterrollt,
+bleiben Schuss- und Passvorschläge ausgeblendet. Ohne ausreichende Hinweise verschwindet der Ball.
+Bei schnellen Schüssen sucht die App nach zwei zusammenpassenden Bewegungsspuren, die von der
+letzten Ballposition ausgehen. So kann sie auch einen Fehlschuss in der 3D-Ansicht zeigen.
+Im Video kann sie kurze Lücken bis 135 ms zwischen zwei Messungen nachträglich korrigieren.
+Bleibt dieselbe sichtbare Figur unten und passt die Ballposition vor und nach einer Verdeckung
+zu ihrem Fuß, kann die App im Replay bis zu fünf Spielsekunden ergänzen.
+
+Bei schräger Kamerasicht kann eine Stange den eingeklemmten Ball vollständig verdecken.
+Im Videoscan prüft die App anhand der kalibrierten Stangenenden, wo das möglich ist.
+Bleibt dieselbe Figur sichtbar und hält sie mindestens eine Sekunde nahezu still, kann die
+App bis zu zehn Spielsekunden rekonstruieren. Dafür muss der Ball in drei aufeinanderfolgenden
+Bildern am selben Fuß wieder sichtbar sein. Die 3D-Ansicht folgt dann der seitlichen Bewegung
+der Figur und neigt ihren Fuß zum geschätzten Ball. Ein Schuss, ein Tor, eine anhaltende
+Drehung oder eine unterbrochene Bildfolge verhindert diese Ergänzung. Rekonstruktionen zählen
+weder als Ballbesitz noch als Beleg für einen geblockten Pass, einen Schuss oder ein Tor.
+
+Bei einem Frontpin folgt die geschätzte Position der Figur. Die Drehung des Fußes richtet sich
+nach der Lage des Balls relativ zur Stange. Live überbrückt die App eine komplette Verdeckung
+bei unverändertem Kontakt höchstens 0,45 Sekunden. Ein Schuss oder eine
+gelöste Haltung beendet die Schätzung. Beim Sprung ins pausierte Video analysiert die App mit
+WebCodecs bei Bedarf bis zu rund zehn Spielsekunden vor und nach dem Ziel, um den Kontakt zu prüfen.
+Unter „Mehr“ und „Im Simulator nachstellen“ kannst du
+die erkannte Situation selbst weiterspielen.
+
+**Tore im Video nachspielen**
+
+Nach dem Öffnen und Kalibrieren einer Videodatei prüft die App die Bilder der Reihe nach auf Tore.
+Das läuft lokal weiter, auch wenn du pausierst oder springst. Mit „Scan stoppen“ oder bei fehlender
+Browserunterstützung werden weitere Szenen nur beim Abspielen erfasst. Dabei können schnelle Schüsse
+fehlen. Eine andere Datei, eine geänderte Kalibrierung, Analyseauflösung oder Zeitlupenangabe startet
+die Auswertung von vorn. Die Liste gilt für die geöffnete Datei und bleibt im Arbeitsspeicher.
+
+- Unter dem Video wählst du mit „Tempo“ zwischen 0,1×, 0,25×, 0,5× und 1×. Die Wahl gilt auch
+  im Tor-Replay. Zeitmarken und gemessene Geschwindigkeiten bleiben dabei gleich.
+- Klicke auf eine Tormarke. „Kurzreplay“ zeigt bis zu vier Spielsekunden vor dem Schuss mit der
+  3D-Ansicht daneben. „Ganzer Spielzug“ beginnt am vorherigen Tor, beim ersten Tor am Videoanfang.
+  Beide Ausschnitte lassen sich mit dem Zeitregler und „Schleife“ wiederholt untersuchen.
+- „Aufstellung“ pausiert vor dem Schuss. „Schuss“ springt zur ersten erkannten Bewegung. Ist der
+  Abschuss unklar, führt „Letzte Sichtung“ zum letzten Ballkontakt im Bild. Mit ← und → kannst du
+  einzelne Bilder vergleichen. Der kurze Zeitregler, „Schleife“ und ¼× helfen bei der Detailansicht.
+- „Ballweg“ zeigt gemessene Positionen und Bewegungsspuren. Gestrichelte Abschnitte markieren
+  Schätzungen, etwa den Weg zur Torlinie. „Linien“ schaltet die taktischen Vorschläge separat um.
+  Ein ≈ bei der Schussart weist auf eine teilweise verdeckte Vorbereitung hin.
+- „Zurück zum Video“ beendet das Tor-Replay und behält das gewählte Tempo bei. Wiedergaben im Tor-Replay und die
+  Hintergrundsuche tragen keine zusätzlichen Tore in die laufende Spielanalyse ein.
+- „Zeitmarken kopieren“ erzeugt Text mit Minuten und Sekunden zum Einfügen in eine Videobeschreibung.
+  Mit „In Zeitmarken aufnehmen“ kannst du einzelne Szenen aus der kopierten Liste ausschließen und
+  weiter im Replay ansehen. Auch ein Ball, der in einer Spielpause ins Tor fällt,
+  kann eine Marke auslösen. Zwischen Kamera und Spielfeld verdeckte Stellen bleiben unsicher.
+
+**Kamera und Streams aufnehmen**
+
+1. „Kamera“ öffnen oder über „Stream“ eine direkte Video- oder HLS-Adresse angeben. Für fremde
+   Domains müssen die Medien und bei HLS alle Segmente den [CORS-Zugriff](https://github.com/video-dev/hls.js#cors)
+   erlauben. Für Twitch und YouTube den Player in einem separaten Tab möglichst bildfüllend
+   öffnen und „Tab oder Fenster teilen“ verwenden. Die [Browserfreigabe](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)
+   muss für jede Sitzung erteilt werden. Manche eingebetteten Browser unterstützen die Auswahl
+   nicht. Eine normale Kanalseite ist keine direkte Medienadresse.
+2. Tisch und Seiten kontrollieren. „Spieler zuordnen“ blendet Schaltflächen an den Griffseiten ein.
+   Dort 1 gegen 1 oder 2 gegen 2 wählen und Spieler aus der Datenbank zuordnen. Im Doppel lassen
+   sich Sturm und Abwehr getrennt besetzen.
+3. „Spiel mit Video aufnehmen“ startet die Zeitmessung und die Aufnahme des Quellbildes ohne
+   Ton und ohne Analyse-Overlay. Tore werden automatisch markiert. Der Titel und die Besetzung
+   gelten für das ganze Spiel. Die manuelle Beobachtung unter „Spiel aufnehmen“ bietet weiterhin
+   Positionswechsel und Markierungen mit kurzen Clips.
+4. „Stopp & speichern“ schließt das Spiel ab. Auch beim Ende der Quelle wird gespeichert.
+   Während der Aufnahme den Tab geöffnet und sichtbar lassen. Der fertige Film wird erst beim
+   Stoppen lokal abgelegt. Bei zu wenig Speicher lässt sich die Datei herunterladen.
+
+Die Bildanalyse läuft regelbasiert im Browser, ohne KI-Dienst. Sie nutzt Farben, Kanten, kalibrierte
+Geometrie und zeitliche Verläufe. Für schnelle Schüsse möglichst mit 60 Bildern pro Sekunde und
+guter Beleuchtung aufnehmen. Bei niedriger Bildrate oder hoher Auslastung können Schüsse fehlen
+oder Abpraller als Tore erscheinen. Der Scan einer gespeicherten Aufnahme verarbeitet die
+verfügbaren Bilder der Reihe nach. Er verändert die archivierte Live-Wertung nicht automatisch.
+
+**Spielzüge nachprüfen**
+
+„Spielzüge“ zeigt unter dem Video die bisher erkannten Schüsse und Passversuche. Ein Klick springt
+in die Vorbereitung. Mit „Pässe“, „Angekommen“ oder „Gescheitert“ kannst du die Szenen filtern.
+Die App vergleicht Abspiel, Flugrichtung und Annahme. Sie unterscheidet etwa 5 → 3 und 2 → 5.
+Bei einem Block kann der Ball zwischen den Reihen bleiben, an die eigene Reihe zurückkommen
+oder vom Gegner übernommen werden. Eine kurze Berührung an der Zielreihe allein gilt noch nicht
+als Annahme. Die Quote für 5 → 3 wird getrennt von Abwehrpässen berechnet. Absicht und
+Fehlerursache lassen sich daraus allein nicht ableiten. Unbestätigte Wechsel und unklare Annahmen bleiben aus den Passquoten heraus, bis du sie
+bei „Spiele“ unter „Nachbearbeiten“ bestätigst oder korrigierst.
+
+Bei Schüssen zeigt die App die seitliche Bewegung von Torwart und Zweierreihe in den letzten
+2,5 Sekunden vor dem Abschuss. Ein Rhythmus erfordert mindestens vier Richtungswechsel mit
+ähnlichen Abständen. Ein Fuß auf der geschätzten Schusslinie beschreibt eine mögliche Deckung im
+Moment des Abschusses. Ob der Ball die Figur traf, prüfst du im Video.
+
+**Ohne Tisch spielen**
+
+Auf der Live-Seite „Simulator“ wählen. Der virtuelle Tisch speist einen automatisch kalibrierten
+Videostrom in die Erkennung ein. Ein Blick von oben hilft beim Platzieren vor dem Tor.
+Der Ball prallt an Banden, Pfosten und Figurenfüßen ab. Verschiebst du eine Stange, kann ein Fuß
+den Ball mitnehmen oder wegstoßen.
+Für die Kamera gibt es im Tab „Simulator“ Voreinstellungen (von oben, hinter jedem Tor, an der Seite jedes Spielers) oder Regler für Drehung,
 Neigung (10°–90°) und Zoom; alternativ „Kamera bewegen“ in der Werkzeugleiste und direkt im Bild ziehen (Zwei-Finger-Zoom bzw. Mausrad). Mit der Maus geht das auch im Modus „Ball spielen“: mit rechter
 oder
 mittlerer Taste (oder Alt) ziehen dreht und neigt den Tisch; Shift gedrückt halten für Feineinstellung (¼ Tempo), die Regler laufen in 0,5°-Schritten. Das Bildformat bleibt fest (Handy hochkant:
@@ -205,9 +372,13 @@ stimmt die Kalibrierung.
 **Hell/Dunkel:** Sonne/Mond oben rechts schaltet das Design um; die Wahl bleibt gespeichert, ohne Wahl
 folgt die App der Systemeinstellung.
 
-**Kamera schräg hinter dem Tor:** möglich. Dann bei der Kalibrierung unbedingt die 4 Stangenenden antippen (Figuren und Ballhöhe werden damit perspektivisch korrigiert) und die Auflösung auf 640 px
-stellen. Erkennt die
-Vorschau Längs- und Querseite falsch, „Drehen“ tippen.
+**Kamera schräg hinter dem Tor**
+
+Lass möglichst alle Stangen im Bild und die Kamera während des Spiels fest stehen.
+Nach einem Standortwechsel oder bei einer alten Kalibrierung prüft „Tisch erkennen“ das aktuelle
+Bild neu. Erst „Kalibrierung speichern“ ersetzt die vorherige Einstellung. Wenn das Ergebnis
+abweicht, unter „Kalibrieren“ die vier Ecken und die vier Stangenenden korrigieren.
+Bei vertauschter Längs- und Querseite hilft „Drehen“.
 
 **Schussart:** Pull/Push aus der seitlichen Bewegung vor dem Schuss (zum Spieler hin = Pull), „Pin“ wenn der
 Ball 1–4,5 cm vor der Stange unter dem Fuß lag, gerade (< 6°), schräg oder Bande. Eine Heuristik aus der
@@ -260,8 +431,8 @@ zählen weiter zur Statistik ihres Spielers.
 - *Szenen als Beleg:* Unter jeder Erkenntnis „Szenen (n)“: die Momente aus allen Spielen, auf denen sie
   beruht (z. B. die verschossenen Schüsse bei schwacher Torquote, die Lücken des oft offenen Drittels, die
   Gegentore). „ansehen“ spielt den Szenen-Clip ab, wenn einer die Szene zeigt (siehe unten); sonst öffnet
-  es die Live-Seite und springt im Video 1,5 s vor die Szene – das Video muss dort geöffnet werden (die App
-  fordert dazu auf), die Videos bleiben Dateien auf dem Gerät.
+  es die Live-Seite und springt im Video 1,5 s vor die Szene. Wenn keine lokale Kopie verfügbar ist,
+  fordert die App zum Öffnen der Originaldatei auf.
 - *Überholt:* Erkenntnisse aus Spielen, die die letzten drei Spiele des Spielers nicht mehr zeigten, stehen
   blass unten mit „zuletzt nicht mehr“.
 - *Wartezeit und Rhythmus:* Wie lange die 3er den Ball hält, bevor sie schießt (ab dem Moment, in dem der
@@ -326,29 +497,26 @@ Auflösung nachgemessen: quer zur Kante, wo die Feldfarbe beginnt, als Gerade ei
 und Ball fallen als Ausreißer heraus) – die Ecken sind die Schnittpunkte, auch wenn eine Stange die Ecke
 selbst verdeckt. Wo die Kante an der Wand endet, zählt das vor dem Rand einer Stange, die über ihr liegt.
 Die Teamfarben stammen aus Proben auf der Stangenachse (Figurenkörper; Stangenmetall fällt heraus).
-Die vollautomatische Kalibrierung (neue Videos und Fotos) findet die Stangenenden selbst (`vision/rod-calibration.ts`): Sie sucht die Stangen als helle graue Linien – auch über den Banden, damit
-keine Spielfeldlinie verwechselt wird – und passt an, wie sich Punkte im Bild verschieben, wenn sie vom
-Feld auf Stangenhöhe steigen (zum senkrechten Fluchtpunkt hin). Gemessen an 21 Bildern der sieben
-Testvideos (480 px breit, gegen die exakte Kalibrierung): Ecken auf 0,1–0,3 Pixel, wo die Wand die Kante
-bildet, und 1,3 Pixel, wo von oben eine Torwartstange über dem Feldende liegt; von oben und leicht schräg
-die Stangenenden auf 1,1–1,3 Pixel, die Teamfarben in allen Bildern richtig.
-Schräge Kamera: Die Senkrechte, die die Stangenenden braucht, schätzt die App für eine Kamera von oben; im
-schrägen Testvideo liegen die Stangenenden rund 10 Pixel daneben (die Ecken stimmen). Am echten Tisch
-verdeckt dazu die nahe Torwand einen Streifen des Feldes (in einer älteren Aufnahme mit hohen Banden lagen
-die nahen Ecken rund 5 Pixel zu weit innen). Schräg daher von Hand kalibrieren, mit Stangenenden. Der
-Simulator verschiebt den Bildmittelpunkt, um den Tisch zu zentrieren; eine Schätzung der Kamera aus der
-Feldfläche allein, die einen mittigen Bildmittelpunkt braucht, lässt sich an ihm daher nicht prüfen.
-Die Ballerkennung ignoriert die kalibrierten Stangen samt zwei zusätzlichen Bildpixeln auf jeder
-Seite. Ein Ball unter der Stange kann erfasst werden, wenn außerhalb der Maske genug davon sichtbar ist.
-Die Erkennung prüft auch den sichtbaren Kern eines Kandidaten, um Ecken von Spielfeldlinien von einem
-Ball zu unterscheiden. Der Tracker vergleicht plausible Kandidaten mit der vorausberechneten Position.
-Schwache Kontraste helfen nur kurz nach einem deutlichen Treffer; mehrdeutige Kandidaten beim
-Wiederfinden müssen in zwei verschiedenen Videobildern auftauchen. Bei kurzer Verdeckung zeigt ein
-gestrichelter Kreis bis zu einer halben Sekunde die geschätzte Position. Danach verschwindet er auch
-bei einem zuvor ruhenden Ball, bis der Ball wieder erkannt wird. Schüsse und Tore werden weiterhin
-nur aus Messungen abgeleitet.
-Mit automatischer Kalibrierung fand die App im Testvideo `schuesse-3er` alle 3 Schüsse statt einem, im langen Testvideo
-29 von 40 Schüssen und 13 von 15 Toren (exakt kalibriert 28 und 12).
+Bei neuen Videos, Fotos und Kameras sucht die App die Stangenenden selbst
+(`vision/rod-calibration.ts`). Dazu vergleicht sie helle und dunkle Streifen mit dem erwarteten
+Stangenmuster. Der Mittelkreis und die Spielfeldlinien helfen, die Lage einer verdeckten Kante
+zu schätzen. Aus der Spielfeldebene und der Stangenhöhe ergibt sich die Ebene der Ballmitte.
+
+**Sichtbarkeit und Tore**
+
+Die Ballerkennung berücksichtigt die perspektivische Ballgröße und blendet die Stangen und den von
+der Bande verdeckten Bereich aus. An Linien und Punkten prüft sie zusätzlich, ob die helle Fläche
+rund und groß genug ist. Ein neuer Ball muss sich bei einer zweiten Messung bestätigen.
+Ein gestrichelter Kreis im Original zeigt die geschätzte Position. Bei freier Bewegung endet die
+Schätzung spätestens 0,2 Sekunden nach der letzten Messung. Bei einem Frontpin können sichtbare
+Ballränder und die Haltung der Figur eine längere Schätzung stützen.
+
+Bei schnellen Schüssen eines weißen Balls prüft die App auch kurze Bewegungsspuren in mehreren
+Bildern. Für einen langsamen Einroller kann eine vorübergehende Aufhellung hinter der Torlinie
+den Treffer bestätigen. Nach der letzten Beobachtung wartet die App je nach Bildabstand 0,4 bis
+0,6 Sekunden auf einen Abpraller. Die Zeitmarke bleibt beim Anflug. Wähle bei Bedarf im Tab „Analyse“
+unter „Einstellungen“ ein Abspieltempo von 0,5×. Den Faktor „Zeitlupe“ nur für eine tatsächlich
+verlangsamt aufgenommene Datei ändern.
 
 **Ton bei offener Lücke:** Tab „Analyse“ › „Einstellungen“. Piept (und vibriert am Handy), sobald ein gerader
 Schuss aus der aktuellen Ballposition reingehen würde – als Timing-Hilfe für Pin-Shots.
@@ -366,8 +534,8 @@ sie nicht, unter „Kalibrieren“ die Seiten tauschen. Ohne Kalibrierung steht 
 Hinweis mit „Kalibrieren“; fehlen die Linien, steht dort der Grund (Ball nicht erkannt, Ball rollt).
 
 **Foto einer Spielsituation:** Live-Seite › „Foto“ und ein Bild wählen (Handyfotos werden richtig
-gedreht). Ein neues Foto wird automatisch kalibriert, wenn es von oben aufgenommen ist; ein schräges Foto
-von Hand kalibrieren, mit Stangenenden und Teamfarben. Danach zeigt es Linien und beste Ballpositionen wie
+gedreht). Die App versucht, neue Fotos direkt zu kalibrieren. Bei Bedarf die Stangenenden und
+Teamfarben von Hand korrigieren. Danach zeigt es Linien und beste Ballpositionen wie
 ein stehendes Videobild. „Mehr“ › „Im Simulator nachstellen“ (geht auch mit einem Video- oder Kamerabild) startet
 den Simulator mit derselben Situation: jede Stange so verschoben wie im Bild, hochgeklappte Stangen oben,
 der Ball liegt still an seiner Stelle. Die Teamfarben bleiben wie im Foto (grünes Team grün). Was im Bild
@@ -413,7 +581,9 @@ Median 4 % unter dem echten; etwa drei Viertel der Schüsse und fast alle Tore w
 Schüsse, die wenige Zentimeter nach dem Abschuss geblockt werden, und solche, die bis ins Tor unter den
 Stangen verschwinden.
 Genauer geht es mit **Zeitlupen-Videos** (120/240 fps) der Handykamera: „Video öffnen“, im Tab „Analyse“ ›
-„Einstellungen“ den Zeitlupenfaktor einstellen und mit Tempo 0,25× abspielen, damit jedes Frame analysiert wird.
+„Einstellungen“ den Zeitlupenfaktor der Aufnahme einstellen. Der Hintergrundscan untersucht alle
+dekodierten Bilder unabhängig vom Abspieltempo. Ohne Hintergrundscan hilft langsames Abspielen,
+damit die App weniger Bilder überspringt.
 
 ## Betrieb
 

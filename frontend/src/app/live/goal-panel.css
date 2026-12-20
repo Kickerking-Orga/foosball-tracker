@@ -1,0 +1,201 @@
+:host {
+  display: block;
+  min-width: 0;
+  margin: 0.45rem 0 0;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.chapter-head,
+.review-heading,
+.scan,
+.facts-row,
+.tools,
+.key,
+.cut,
+.time {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.chapter-head {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+strong {
+  color: var(--text);
+  font-size: 0.92rem;
+}
+strong span {
+  margin-left: 0.22rem;
+  color: var(--accent-strong);
+}
+progress {
+  width: 5rem;
+  height: 0.36rem;
+  accent-color: var(--accent);
+}
+.copy {
+  margin-left: auto;
+}
+.chapters {
+  display: flex;
+  gap: 0.42rem;
+  padding: 0.45rem 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.chapters button {
+  flex: none;
+  padding: 0.55rem 0.85rem;
+  display: grid;
+  justify-items: start;
+  gap: 0.1rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  min-width: 7rem;
+}
+.chapters .excluded .time {
+  text-decoration: line-through;
+}
+.chapters .chosen {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.time {
+  font-size: 0.94rem;
+  font-weight: 650;
+  gap: 0.25rem;
+  color: var(--text);
+}
+app-icon {
+  color: var(--accent-strong);
+}
+.review {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.78rem 0.9rem;
+  margin-bottom: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.review-heading {
+  gap: 0.35rem 0.7rem;
+}
+.scope {
+  grid-auto-columns: max-content;
+}
+.scope button[aria-pressed='true'] {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.range-info {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+.facts-row {
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+  color: var(--text-secondary);
+  gap: 0.6rem 1rem;
+}
+.facts-row strong {
+  color: var(--accent-strong);
+}
+.tools {
+  gap: 0.5rem;
+}
+.tools button {
+  min-height: 38px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.82rem;
+}
+.tools .primary app-icon {
+  color: inherit;
+}
+.switch {
+  gap: 0.4rem;
+  font-size: 0.81rem;
+}
+.key {
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+i {
+  border-top: solid 3px #ffb347;
+  width: 1.1rem;
+}
+.dashed {
+  border-top-style: dashed;
+}
+.cut {
+  flex-wrap: nowrap;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+.cut input {
+  flex: 1;
+  min-width: 0;
+}
+textarea {
+  width: 100%;
+  height: 100px;
+}
+@container (max-width: 38rem) {
+  .review {
+    padding: 0.55rem;
+  }
+  .scope {
+    width: 100%;
+    grid-auto-columns: auto;
+  }
+  .scope button {
+    padding: 0.25rem;
+    font-size: 0.81rem;
+  }
+  .review-heading .copy {
+    margin-left: auto;
+  }
+  .copy,
+  .key {
+    margin-left: 0;
+  }
+  .cut {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+  .cut input {
+    grid-column: 1/-1;
+    grid-row: 1;
+    width: 100%;
+    margin: 0;
+  }
+  .cut span:last-child {
+    justify-self: end;
+  }
+  .tools button {
+    padding: 0.3rem 0.45rem;
+  }
+  .chapter-head {
+    gap: 0.45rem;
+  }
+  progress {
+    width: 2.5rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .scope button,
+  .tools button,
+  .cut input {
+    min-height: var(--tap);
+  }
+}

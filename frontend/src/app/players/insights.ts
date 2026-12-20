@@ -6,6 +6,7 @@ import {goalieLabel, MIN_OPENING, openingLabel, passLabel, shotLabel} from '../g
 import {
   isAttackShot,
   PASS_LINE_LABELS,
+  confirmedMidfieldPass,
   scoutingReport,
   ZONE_LABELS,
   type PlayedPositions,
@@ -198,7 +199,7 @@ export function findInsights(
     }
     const passes = report.passes;
     if (passes >= MIN_PASSES) {
-      const rate = data.passes.filter((p) => p.success).length / passes;
+      const rate = data.passes.filter((p) => confirmedMidfieldPass(p) && p.success).length / passes;
       if (rate >= SAFE_PASSES) {
         add(
           'strength',
@@ -406,19 +407,20 @@ export function insightEvidence(
       break;
     case 'pass-success':
       evidence = own(
-        data.passes.filter((p) => p.success === strong),
+        data.passes.filter((p) => confirmedMidfieldPass(p) && p.success === strong),
         passLabel,
       );
       break;
     case 'pass-predictable': {
       const counts = new Map<string, number>();
       for (const p of data.passes) {
+        if (!confirmedMidfieldPass(p)) continue;
         const option = `${p.line}-${p.zone}`;
         counts.set(option, (counts.get(option) ?? 0) + 1);
       }
       const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
       evidence = own(
-        data.passes.filter((p) => `${p.line}-${p.zone}` === top),
+        data.passes.filter((p) => confirmedMidfieldPass(p) && `${p.line}-${p.zone}` === top),
         passLabel,
       );
       break;

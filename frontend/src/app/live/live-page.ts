@@ -1,3 +1,11 @@
+import {RouterLink} from '@angular/router';
+import {MatchVideo} from './match-video';
+import {mediaUrl, playStream} from './stream-source';
+import {PlayPanel} from './play-panel';
+import {PlaybackSpeed} from './playback-speed';
+import {PlayerSides} from './player-sides';
+import {suggestTableStyle, type TableStyle} from './table-styles';
+import {TEAM_LABELS} from '../vision/table';
 import {
   Component,
   computed,
@@ -11,11 +19,20 @@ import {
 } from '@angular/core';
 import {formatNumber} from '../core/format';
 import {Icon} from '../shared/icon';
-import {autoCalibrate} from '../vision/auto-calibration';
-import {isComplete, type Calibration} from '../vision/calibration';
-import {sampleColor, type Rgb} from '../vision/color';
+import {TableMaterials} from './table-materials';
+import {DEFAULT_APPEARANCE} from './table-renderer';
+import {GoalPath} from './goal-path';
+import {GoalPanel} from './goal-panel';
+import {VideoIndex} from './video-index';
+import {clockLabel, type GoalChapter} from './goal-chapters';
+import {forStatistics} from '../vision/scouting';
+import {restorePose, reviewFrame} from './goal-review';
 import type {FrameResult} from '../vision/frame-analyzer';
-import type {Point} from '../vision/geometry';
+import {rodAlignment} from '../vision/rod-calibration';
+import {autoCalibrate} from '../vision/auto-calibration';
+import {isComplete, swapSides, type Calibration} from '../vision/calibration';
+import {sampleColor, type Rgb} from '../vision/color';
+import {distance, type Point} from '../vision/geometry';
 import {TABLE_CONFIG} from '../../table-config';
 import {TABLE} from '../vision/active-table';
 import {rodLabel} from '../vision/table';
@@ -53,7 +70,9 @@ import {StageGestures, type PointerPhase} from './stage-gestures';
 import {TruthPanel} from './truth-panel';
 import {inSimulatorColors, situationFrom} from './situation';
 import {GapSignal, Sound} from './sound';
-import {CAMERA_PRESETS, SIMULATOR_TEAM_COLORS, TableSimulator} from './table-simulator';
+import {LiveTable} from './live-table';
+import {OVERVIEW} from './simulator-camera';
+import {SIMULATOR_TEAM_COLORS, TableSimulator} from './table-simulator';
 
 const PROFILE = TABLE;
 /** A scene starts this long before its moment, so the play leading to it is seen (s). */
@@ -68,30 +87,39 @@ const AUTO_CALIBRATION = {attempts: 6, delayMs: 300};
 const CLIP_NAME = 'kicker-clip';
 
 type Source =
-  | { kind: 'camera'; stream: MediaStream; deviceId: string | undefined }
-  | { kind: 'file'; url: string }
+  | {kind: 'stream'; stream: MediaStream | null; controller: AbortController}
+  | {kind: 'camera'; stream: MediaStream; deviceId: string | undefined}
+  | {kind: 'file'; url: string; file: File}
   /** A still picture, painted again and again into a stream so the analysis runs as for a camera. */
-  | { kind: 'photo'; stream: MediaStream; repaint: number }
-  | { kind: 'simulator'; stream: MediaStream; simulator: TableSimulator };
+  | {kind: 'photo'; stream: MediaStream; repaint: number}
+  | {kind: 'simulator'; stream: MediaStream; simulator: TableSimulator};
 
 export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
 
 @Component({
-             selector: 'app-live-page',
-             host: {'(document:keydown)': 'onKey($event)'},
-             imports: [
-               AnalysisPanel,
-               Calibrator,
-               CalibrationPanel,
-               ReplayDialog,
-               GamePanel,
-               MeasurePanel,
-               SimulatorPanel,
-               TruthPanel,
-               Icon,
-             ],
-             templateUrl: './live-page.html',
-           })
+  selector: 'app-live-page',
+  host: {'(document:keydown)': 'onKey($event)'},
+  imports: [
+    AnalysisPanel,
+    RouterLink,
+    PlayerSides,
+    PlayPanel,
+    PlaybackSpeed,
+    LiveTable,
+    GoalPath,
+    TableMaterials,
+    GoalPanel,
+    Calibrator,
+    CalibrationPanel,
+    ReplayDialog,
+    GamePanel,
+    MeasurePanel,
+    SimulatorPanel,
+    TruthPanel,
+    Icon,
+  ],
+  templateUrl: './live-page.html',
+})
 export class LivePage {
   private readonly videoRef = viewChild.required<ElementRef<HTMLVideoElement>>('video');
   private readonly overlayRef = viewChild.required<ElementRef<HTMLCanvasElement>>('overlay');
@@ -101,26 +129,36 @@ export class LivePage {
 
   protected readonly profile = PROFILE;
   protected readonly source = signal<Source | null>(null);
-  protected readonly videoSize = signal<{ width: number; height: number } | null>(null);
+  protected readonly videoSize = signal<{width: number; height: number} | null>(null);
   protected readonly cameras = signal<MediaDeviceInfo[]>([]);
   protected readonly cameraOpening = signal(false);
   protected readonly selectedCamera = computed(() => {
     const source = this.source();
     return source?.kind === 'camera' && this.cameras().some((c) => c.deviceId === source.deviceId)
-           ? source.deviceId
-           : '';
+      ? source.deviceId
+      : '';
   });
   private cameraRequest = 0;
   protected readonly calibration = signal<Calibration | null>(null);
   protected readonly calibrationSession = signal<CalibrationSession | null>(null);
   protected readonly calibrating = computed(() => this.calibrationSession() !== null);
-  /** The video's calibration was found automatically and not checked yet. */
+  protected readonly compare = signal(false);
+  protected readonly comparing = computed(
+    () =>
+      this.compare() &&
+      !!this.source() &&
+      !this.simulator() &&
+      this.calibrated() &&
+      !this.calibrating(),
+  );
+  private readonly liveTable = viewChild(LiveTable);
   protected readonly autoCalibrated = signal(false);
+  protected readonly unsavedCalibration = signal(false);
   protected readonly autoCalibrating = signal(false);
   /** Video whose calibration is shown and saved; null for the camera. */
   private calibrationKey: string | null = null;
   /** The opened video file, for noting its shots by hand. */
-  protected readonly videoFile = signal<{ key: string; name: string } | null>(null);
+  protected readonly videoFile = signal<{key: string; name: string} | null>(null);
   protected readonly settings = signal<LiveSettings>(loadSettings());
   protected readonly slowMotion = signal(1);
   protected readonly playbackRate = signal(1);
@@ -133,7 +171,7 @@ export class LivePage {
   });
   protected readonly error = signal<string | null>(null);
   /** Something to know about the current source, e.g. what a photo did not show. */
-  protected readonly notice = signal<{ text: string; openVideo?: boolean } | null>(null);
+  protected readonly notice = signal<{text: string; openVideo?: boolean} | null>(null);
   private readonly scenes = inject(SceneService);
   protected readonly panel = signal<LivePanel>('analysis');
   /** The short introduction, open until it was dismissed once. */
@@ -145,10 +183,54 @@ export class LivePage {
   /** The game being analysed; saved into the player database, with clips of its scenes. */
   protected readonly game = new GameAnalysis(PROFILE, new SceneClipper(this.replay));
   private readonly store = inject(ScoutingStore);
+  protected readonly match = new MatchVideo(this.store);
+  protected readonly streamOpen = signal(false);
+  protected readonly showSides = signal(false);
+  protected readonly styleSuggestion = signal<TableStyle | null>(null);
+  protected readonly teamLabels = TEAM_LABELS;
+  protected readonly liveInput = computed(
+    () => this.source()?.kind === 'camera' || this.source()?.kind === 'stream',
+  );
+  protected readonly savedSource = signal<string | null>(null);
+  protected readonly archived = computed(() => {
+    const id = this.match.saved() ?? this.savedSource();
+    return id ? this.store.game(id) : undefined;
+  });
+  protected readonly localVideo = computed(() =>
+    this.store.videoIds().includes(this.archived()?.id ?? ''),
+  );
+
+  protected async keepVideo(id: string, file: File): Promise<void> {
+    try {
+      await this.store.attachVideo(id, file);
+      this.error.set(null);
+    } catch {
+      this.error.set('Video konnte nicht gespeichert werden. Prüfe den freien Browserspeicher.');
+    }
+  }
+
   private readonly sound = new Sound();
   private readonly gapSignal = new GapSignal(this.sound);
 
   // Replay of the last shot and recording of the picture
+  protected readonly materials = signal(DEFAULT_APPEARANCE);
+  protected readonly index = new VideoIndex();
+  protected readonly clock = clockLabel;
+  private readonly shortGoal = signal<GoalChapter | null>(null);
+  protected readonly wholePlay = signal(false);
+  protected readonly reviewing = computed(() => {
+    const goal = this.shortGoal();
+    // The scan may find more goals while this one plays. Keep its long pose track stable.
+    return goal && this.wholePlay() ? untracked(() => this.index.fullPlay(goal)) : goal;
+  });
+  // Show the shot path only near the selected goal, even during a long review.
+  protected readonly replayPath = computed(() => {
+    const goal = this.shortGoal();
+    return goal && this.frames.time() >= goal.start ? goal : null;
+  });
+  protected readonly repeat = signal(false);
+  protected readonly drawPath = signal(true);
+  protected readonly originalCalibration = signal<Calibration | null>(null);
   protected readonly replayOpen = signal(false);
   protected readonly canRecord = canRecordClips();
   protected readonly clip = new PictureRecorder();
@@ -162,6 +244,21 @@ export class LivePage {
   /** Analysis of every frame, the lines over the picture and the heads-up display. */
   protected readonly loop = new AnalysisLoop(PROFILE, this.analysis, this.replay, {
     lanes: () => this.settings().lines,
+    review: (result) => {
+      const review = this.reviewing();
+      const goal = review ?? this.flightAt(result.time);
+      if (!goal) {
+        const pose =
+          this.source()?.kind === 'file' && !this.measuring() ? this.index.pose(result.time) : null;
+        return pose
+          ? restorePose(result, pose, this.slowMotion(), PROFILE, this.settings())
+          : result;
+      }
+      const frame = reviewFrame(result, goal, this.slowMotion(), PROFILE, this.settings());
+      // An indexed flight can fill a skipped frame in the live display. Only real
+      // playback events belong in the game and shot recorder.
+      return review ? frame : {...frame, event: result.event, goal: result.goal};
+    },
     measuring: () => this.measuring(),
     analysed: (result, time) => this.analysed(result, time),
     refreshPanels: () => {
@@ -172,7 +269,12 @@ export class LivePage {
         this.refreshMeasurement();
       }
     },
-    frameShown: () => this.clip.frame(),
+    frameShown: () => {
+      // A busy detector can skip pictures. Replay boundaries use the player clock.
+      this.advanceReview();
+      this.clip.frame();
+      this.match.frame();
+    },
   });
 
   // Simulator camera
@@ -205,6 +307,11 @@ export class LivePage {
   protected readonly formatNumber = formatNumber;
 
   constructor() {
+    effect(() => {
+      const sim = this.simulator(),
+        appearance = this.materials();
+      untracked(() => sim?.setAppearance(appearance));
+    });
     // Restart the analysis loop whenever its inputs change.
     effect((onCleanup) => {
       const source = this.source();
@@ -215,7 +322,7 @@ export class LivePage {
       }
       const cameraMoving = this.simulator()?.cameraMoving() ?? false;
       const config: LoopConfig = {
-        source: source.kind,
+        source: source.kind === 'stream' ? 'camera' : source.kind,
         ...size,
         calibration: this.activeCalibration(),
         analyze: !this.calibrating() && !cameraMoving,
@@ -231,9 +338,72 @@ export class LivePage {
       };
       onCleanup(
         untracked(() =>
-                    this.loop.start(config, this.videoRef().nativeElement, this.overlayRef().nativeElement),
+          this.loop.start(config, this.videoRef().nativeElement, this.overlayRef().nativeElement),
         ),
       );
+    });
+
+    // Scan only when the file, timing or geometry changes, independently of display options.
+    const scanWidth = computed(() => this.processingSize()?.width);
+    const scanHeight = computed(() => this.processingSize()?.height);
+    effect((onCleanup) => {
+      const source = this.source(),
+        calibration = this.activeCalibration();
+      const width = scanWidth(),
+        height = scanHeight(),
+        factor = this.slowMotion();
+      if (source?.kind !== 'file' || !width || !height || !isComplete(calibration)) return;
+      untracked(() =>
+        this.index.start({file: source.file, profile: PROFILE, calibration, width, height, factor}),
+      );
+      onCleanup(() => {
+        this.index.reset();
+        this.exitReview();
+      });
+    });
+
+    // A computed boolean avoids restarting the preview worker for each scan batch.
+    const scanned = computed(() => this.index.hasScanned(this.frames.time()));
+    effect((onCleanup) => {
+      if (
+        this.source()?.kind !== 'file' ||
+        !this.paused() ||
+        this.reviewing() ||
+        this.calibrating()
+      )
+        return;
+      // Seek context belongs to a particular file, calibration, resolution and media clock.
+      this.activeCalibration();
+      this.processingSize();
+      this.slowMotion();
+      if (scanned()) this.loop.refreshStill?.();
+      else onCleanup(this.index.preview(this.frames.time(), () => this.loop.refreshStill?.()));
+    });
+
+    effect(() => {
+      const source = this.source();
+      if (source?.kind === 'camera' || source?.kind === 'stream') {
+        untracked(() => this.index.startLive(PROFILE));
+      }
+    });
+    effect((onCleanup) => {
+      const source = this.source(),
+        cal = this.activeCalibration();
+      this.styleSuggestion.set(null);
+      if (!source || source.kind === 'simulator' || !isComplete(cal)) return;
+      let tries = 0;
+      const timer = setInterval(() => {
+        const frame = this.grabFrame();
+        if (frame) this.styleSuggestion.set(suggestTableStyle(frame, cal, PROFILE));
+        if (frame || ++tries > 8) clearInterval(timer);
+      }, 250);
+      onCleanup(() => clearInterval(timer));
+    });
+
+    // A paused frame has no upcoming callback when the comparison is opened.
+    effect(() => {
+      const table = this.liveTable();
+      if (table && this.loop.latest) untracked(() => table.show(this.loop.latest!));
     });
 
     effect(() => this.game.setSlowMotion(this.slowMotion()));
@@ -254,7 +424,7 @@ export class LivePage {
 
     // Keep the screen on while the camera is analysing.
     effect((onCleanup) => {
-      if (this.source()?.kind !== 'camera' || !('wakeLock' in navigator)) {
+      if (!this.liveInput() || !('wakeLock' in navigator)) {
         return;
       }
       let lock: WakeLockSentinel | null = null;
@@ -273,6 +443,81 @@ export class LivePage {
   }
 
   // ---------- sources ----------
+
+  protected async startStream(raw?: string): Promise<void> {
+    this.error.set(null);
+    let url: URL | undefined;
+    try {
+      if (raw !== undefined) url = mediaUrl(raw);
+    } catch (e) {
+      this.error.set((e as Error).message);
+      return;
+    }
+    if (!url && !navigator.mediaDevices?.getDisplayMedia) {
+      this.error.set(
+        'Dieser Browser bietet keine Tabfreigabe. Verwende eine direkte Medienadresse.',
+      );
+      return;
+    }
+    const controller = new AbortController();
+    const previous = this.cameraRequest;
+    let stream: MediaStream | null = null;
+    try {
+      if (!url) stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: false});
+      if (previous !== this.cameraRequest) {
+        stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      this.stopSource();
+      const video = this.videoRef().nativeElement;
+      const finish = () => {
+        if (!controller.signal.aborted) this.stopSource();
+      };
+      const failed = () => {
+        if (controller.signal.aborted) return;
+        finish();
+        this.error.set(
+          'Stream nicht lesbar. Medienadresse, Format und CORS prüfen oder den Tab teilen.',
+        );
+      };
+      this.calibration.set(null);
+      this.source.set({kind: 'stream', controller, stream});
+      this.streamOpen.set(false);
+      this.game.newSource('Stream ' + sessionStamp());
+      video.addEventListener('ended', finish, {once: true, signal: controller.signal});
+      if (url) await playStream(video, url, controller.signal, failed);
+      else if (stream) {
+        video.srcObject = stream;
+        stream
+          .getVideoTracks()[0]!
+          .addEventListener('ended', finish, {once: true, signal: controller.signal});
+        await video.play();
+      }
+      if (controller.signal.aborted) return;
+      this.paused.set(false);
+      await this.calibrateAutomatically(null);
+    } catch {
+      if (controller.signal.aborted || (!url && !stream && previous !== this.cameraRequest)) return;
+      if (this.source()?.kind === 'stream' && this.videoRef().nativeElement.srcObject === stream)
+        this.stopSource();
+      this.error.set(
+        url
+          ? 'Stream konnte nicht geöffnet werden. Prüfe CORS und das Videoformat.'
+          : 'Freigabe wurde abgebrochen oder ist hier nicht verfügbar.',
+      );
+    }
+  }
+
+  protected startMatch(): void {
+    this.match.start(this.videoRef().nativeElement, this.index, () => this.stopMatch());
+  }
+
+  protected stopMatch(): void {
+    if (!this.match.recording()) return;
+    void this.match.stop(this.game, this.index);
+    // Keep the saved goal list frozen until a new recording starts.
+    this.index.status.set('done');
+  }
 
   protected async startCamera(deviceId?: string): Promise<void> {
     const current = this.source();
@@ -294,16 +539,14 @@ export class LivePage {
     let stream: MediaStream | undefined;
     try {
       stream = await devices.getUserMedia({
-                                            audio: false,
-                                            video: {
-                                              ...(deviceId
-                                                  ? {deviceId: {exact: deviceId}}
-                                                  : {facingMode: {ideal: 'environment'}}),
-                                              width: {ideal: 1280},
-                                              height: {ideal: 720},
-                                              frameRate: {ideal: 60},
-                                            },
-                                          });
+        audio: false,
+        video: {
+          ...(deviceId ? {deviceId: {exact: deviceId}} : {facingMode: {ideal: 'environment'}}),
+          width: {ideal: 1280},
+          height: {ideal: 720},
+          frameRate: {ideal: 60},
+        },
+      });
       if (request !== this.cameraRequest) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -314,6 +557,13 @@ export class LivePage {
       const video = this.videoRef().nativeElement;
       video.srcObject = stream;
       this.source.set({kind: 'camera', stream, deviceId: activeDeviceId});
+      stream.getVideoTracks()[0]?.addEventListener(
+        'ended',
+        () => {
+          if (this.cameraRequest === request) this.stopSource();
+        },
+        {once: true},
+      );
       if (!switching) {
         this.game.newSource(`Kamera ${sessionStamp()}`);
       }
@@ -322,23 +572,21 @@ export class LivePage {
         return;
       }
       this.paused.set(false);
+      if (!this.calibration()) void this.calibrateAutomatically(null);
       await this.refreshCameras(devices, request);
-    }
-    catch (e) {
+    } catch (e) {
       if (request !== this.cameraRequest) {
         return;
       }
       if (this.source()?.kind === 'camera') {
         this.resetSource(switching);
-      }
-      else {
+      } else {
         stream?.getTracks().forEach((track) => track.stop());
       }
       this.error.set(
         `Kamera konnte nicht gestartet werden: ${e instanceof Error ? e.message : String(e)}`,
       );
-    }
-    finally {
+    } finally {
       if (request === this.cameraRequest) {
         this.cameraOpening.set(false);
       }
@@ -353,8 +601,7 @@ export class LivePage {
       if (request === this.cameraRequest) {
         this.cameras.set(cameras);
       }
-    }
-    catch (e) {
+    } catch (e) {
       if (request !== this.cameraRequest) {
         return;
       }
@@ -372,6 +619,10 @@ export class LivePage {
     if (!file) {
       return;
     }
+    await this.loadFile(file);
+  }
+
+  private async loadFile(file: File, scene?: VideoScene): Promise<void> {
     this.error.set(null);
     this.stopSource();
     const key = videoKey(file);
@@ -382,44 +633,90 @@ export class LivePage {
     this.game.newSource(file.name.replace(/\.[^.]+$/, ''), {key, name: file.name});
     this.videoFile.set({key, name: file.name});
     const video = this.videoRef().nativeElement;
-    this.frames.attach(video);
+    const requested = this.scenes.pending();
+    if (!scene && requested?.video.key === key) scene = requested;
+    this.frames.attach(video, scene?.video.duration);
+    if (scene?.gameId) {
+      this.savedSource.set(scene.gameId);
+      const saved = this.store.game(scene.gameId);
+      if (saved) {
+        const {homeAttackId, homeDefenseId, awayAttackId, awayDefenseId} = saved;
+        this.game.lineup.set({homeAttackId, homeDefenseId, awayAttackId, awayDefenseId});
+        this.game.format.set(saved.format);
+        this.game.title.set(saved.title);
+      }
+    }
     video.src = url;
     video.loop = true;
     video.playbackRate = this.playbackRate();
-    this.source.set({kind: 'file', url});
+    this.source.set({kind: 'file', url, file});
     try {
       await video.play();
       this.paused.set(false);
-    }
-    catch {
+    } catch {
       this.paused.set(true);
     }
-    const scene = this.scenes.pending();
-    if (scene) {
-      this.showScene(scene);
-    }
+    if (this.calibrationKey !== key || this.source()?.kind !== 'file') return;
+    if (stored) this.checkSavedTable(stored);
+    const pending = scene ?? this.scenes.pending();
+    if (pending) this.showScene(pending);
     if (!stored) {
       await this.calibrateAutomatically(key);
     }
   }
 
+  /** Replace only a clearly misaligned old shaft fit, for this viewing session. */
+  private checkSavedTable(saved: Calibration): void {
+    const frame = this.grabFrame();
+    if (!frame || !saved.rodEnds || saved.rodEnds.length !== 4) return;
+    const previous = rodAlignment(frame, PROFILE, saved.rodEnds);
+    if (previous > 12) return;
+    const fresh = autoCalibrate(frame, PROFILE);
+    if (!fresh?.rodEnds || rodAlignment(frame, PROFILE, fresh.rodEnds) < Math.max(14, previous * 2))
+      return;
+    const opposite =
+      distance(fresh.corners[2]!, saved.corners[0]!) <
+      distance(fresh.corners[0]!, saved.corners[0]!);
+    this.originalCalibration.set(saved);
+    this.calibration.set({
+      ...saved,
+      corners: opposite ? swapSides(fresh.corners) : fresh.corners,
+      rodEnds: opposite ? swapSides(fresh.rodEnds) : fresh.rodEnds,
+    });
+    this.autoCalibrated.set(true);
+    this.unsavedCalibration.set(true);
+  }
+
+  protected restoreCalibration(): void {
+    this.calibration.set(this.originalCalibration());
+    this.originalCalibration.set(null);
+    this.autoCalibrated.set(false);
+    this.unsavedCalibration.set(false);
+  }
+
   /** Shows a scene if its video is open; otherwise asks for it. */
   private showScene(request: VideoScene): void {
+    if (request.file && this.savedSource() !== request.gameId) {
+      this.scenes.pending.set(null);
+      void this.loadFile(request.file, request);
+      return;
+    }
     if (this.source()?.kind !== 'file' || this.calibrationKey !== request.video.key) {
       this.notice.set({
-                        text: `Szene „${request.label}“: bitte das Video „${request.video.name}“ öffnen.`,
-                        openVideo: true,
-                      });
+        text: `Szene „${request.label}“: bitte das Video „${request.video.name}“ öffnen.`,
+        openVideo: true,
+      });
       return;
     }
     this.scenes.pending.set(null);
+    this.exitReview();
     this.slowMotion.set(request.video.slowMotion);
     this.videoRef().nativeElement.pause();
     this.paused.set(true);
     this.frames.jump(Math.max(0, request.time * request.video.slowMotion - SCENE_LEAD));
     this.notice.set({
-                      text: `Szene: ${request.label}. Mit „Abspielen“ oder Bild für Bild ansehen.`,
-                    });
+      text: `Szene: ${request.label}. Mit „Abspielen“ oder Bild für Bild ansehen.`,
+    });
   }
 
   /**
@@ -439,8 +736,7 @@ export class LivePage {
     try {
       // Phone photos carry their rotation in the EXIF data.
       image = await createImageBitmap(file, {imageOrientation: 'from-image'});
-    }
-    catch {
+    } catch {
       this.error.set('Das Foto konnte nicht gelesen werden.');
       return;
     }
@@ -490,33 +786,39 @@ export class LivePage {
     ];
     if (missing.length > 0) {
       this.notice.set({
-                        text: `Im Bild nicht erkannt: ${missing.join(', ')}. Bitte im Simulator von Hand setzen (Stangen stehen in der Mitte).`,
-                      });
+        text: `Im Bild nicht erkannt: ${missing.join(', ')}. Bitte im Simulator von Hand setzen (Stangen stehen in der Mitte).`,
+      });
     }
   }
 
-  /** Calibrates a new video from its first frames; the user can still check and correct it. */
-  private async calibrateAutomatically(key: string): Promise<void> {
+  /** Calibrates a new source from its first frames; the user can still check and correct it. */
+  private async calibrateAutomatically(key: string | null): Promise<void> {
+    const source = this.source();
     this.autoCalibrating.set(true);
     try {
       for (let attempt = 0; attempt < AUTO_CALIBRATION.attempts; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, AUTO_CALIBRATION.delayMs));
         // Another video, or calibrated by hand in the meantime.
-        if (this.calibrationKey !== key || this.calibration() || this.calibrating()) {
+        if (
+          this.source() !== source ||
+          this.calibrationKey !== key ||
+          this.calibration() ||
+          this.calibrating()
+        ) {
           return;
         }
         const frame = this.grabFrame();
         const calibration = frame ? autoCalibrate(frame, PROFILE) : null;
         if (calibration) {
-          saveVideoCalibration(key, calibration);
+          if (key) saveVideoCalibration(key, calibration);
+          this.unsavedCalibration.set(!key);
           this.calibration.set(calibration);
           this.autoCalibrated.set(true);
           return;
         }
       }
-    }
-    finally {
-      if (this.calibrationKey === key) {
+    } finally {
+      if (this.source() === source) {
         this.autoCalibrating.set(false);
       }
     }
@@ -526,11 +828,7 @@ export class LivePage {
     this.error.set(null);
     this.stopSource();
     const upright = window.innerHeight > window.innerWidth;
-    const simulator = new TableSimulator(
-      PROFILE,
-      CAMERA_PRESETS[0]!.view(PROFILE),
-      upright ? 'upright' : 'wide',
-    );
+    const simulator = new TableSimulator(PROFILE, OVERVIEW, upright ? 'upright' : 'wide');
     simulator.start();
     const stream = simulator.canvas.captureStream(60);
     const video = this.videoRef().nativeElement;
@@ -547,6 +845,11 @@ export class LivePage {
   }
 
   private resetSource(keepGame = false): void {
+    if (this.match.recording()) this.stopMatch();
+    this.match.newSource();
+    this.savedSource.set(null);
+    this.showSides.set(false);
+    this.streamOpen.set(false);
     this.cameraRequest++;
     this.cameraOpening.set(false);
     this.notice.set(null);
@@ -556,6 +859,11 @@ export class LivePage {
       void saveAnalysedGame(this.game, this.store, PROFILE);
     }
     const current = this.source();
+    if (current?.kind === 'stream') {
+      current.controller.abort();
+      current.stream?.getTracks().forEach((t) => t.stop());
+    }
+    if (this.liveInput()) this.index.reset();
     if (current?.kind === 'simulator') {
       current.simulator.stop();
     }
@@ -568,10 +876,13 @@ export class LivePage {
     if (current?.kind === 'file') {
       URL.revokeObjectURL(current.url);
     }
+    this.exitReview();
+    this.originalCalibration.set(null);
     this.frames.detach();
     this.loop.latest = null;
     this.calibrationKey = null;
     this.videoFile.set(null);
+    this.unsavedCalibration.set(false);
     this.autoCalibrated.set(false);
     this.autoCalibrating.set(false);
     this.source.set(null);
@@ -585,6 +896,8 @@ export class LivePage {
     video.pause();
     video.srcObject = null;
     video.removeAttribute('src');
+    video.removeAttribute('crossorigin');
+    video.load();
   }
 
   protected showIntro(open: boolean): void {
@@ -592,12 +905,86 @@ export class LivePage {
     saveIntroDone(!open);
   }
 
+  protected resetMotion(): void {
+    this.liveTable()?.reset();
+  }
+
+  protected openGoal(goal: GoalChapter): void {
+    this.shortGoal.set(goal);
+    this.playScope(this.wholePlay());
+  }
+
+  protected playScope(whole: boolean): void {
+    this.wholePlay.set(whole);
+    this.compare.set(true);
+    this.playGoal();
+  }
+
+  protected playGoal(): void {
+    const goal = this.reviewing();
+    if (!goal) return;
+    const video = this.videoRef().nativeElement;
+    video.loop = false;
+    this.frames.jump(goal.start);
+    this.resume(video);
+  }
+
+  protected inspectPlay(time: number): void {
+    this.exitReview();
+    this.compare.set(true);
+    this.inspectMoment(Math.max(0, time - SCENE_LEAD * this.slowMotion()));
+  }
+
+  protected inspectMoment(time: number): void {
+    this.videoRef().nativeElement.pause();
+    this.frames.jump(time);
+  }
+
+  protected exitReview(): void {
+    if (!this.shortGoal()) return;
+    this.shortGoal.set(null);
+    this.wholePlay.set(false);
+    this.videoRef().nativeElement.loop = true;
+  }
+
+  private advanceReview(): void {
+    const goal = this.reviewing();
+    if (!goal) return;
+    const video = this.videoRef().nativeElement;
+    if (video.seeking || video.paused || !this.atReviewEnd(video, goal)) return;
+    if (this.repeat()) this.playGoal();
+    else video.pause();
+  }
+
+  private atReviewEnd(video: HTMLVideoElement, goal: GoalChapter): boolean {
+    const end = Math.min(goal.end, this.frames.duration() || Infinity);
+    return video.ended || video.currentTime >= end - 0.001;
+  }
+
+  protected onPause(): void {
+    this.paused.set(true);
+    if (this.source()?.kind === 'file') this.loop.refreshStill?.();
+  }
+
+  protected onVideoEnd(): void {
+    if (this.reviewing() && this.repeat()) this.playGoal();
+  }
+
+  private resume(video: HTMLVideoElement): void {
+    // Rapid timeline seeks and pause clicks may interrupt the pending play promise.
+    void video.play().catch(() => this.paused.set(video.paused));
+  }
+
   protected togglePause(): void {
     const video = this.videoRef().nativeElement;
     if (video.paused) {
-      void video.play().then(() => this.paused.set(false));
-    }
-    else {
+      const goal = this.reviewing();
+      if (goal && this.atReviewEnd(video, goal)) {
+        this.playGoal();
+        return;
+      }
+      this.resume(video);
+    } else {
       video.pause();
       this.paused.set(true);
     }
@@ -605,11 +992,21 @@ export class LivePage {
 
   protected stepFrames(frames: number): void {
     this.paused.set(true);
-    void this.frames.step(frames);
+    const goal = this.reviewing();
+    void this.frames.step(frames).then(() => {
+      if (!goal || this.reviewing() !== goal) return;
+      const time = this.frames.time();
+      if (time < goal.start - 0.001 || time > goal.end + 0.001) {
+        this.frames.jump(Math.min(goal.end, Math.max(goal.start, time)));
+      }
+    });
   }
 
   protected scrub(event: Event): void {
-    this.frames.jump(this.numberValue(event));
+    const time = this.numberValue(event);
+    const goal = this.reviewing();
+    if (goal && (time < goal.start || time > goal.end)) this.exitReview();
+    this.frames.jump(time);
   }
 
   /** ← / → one frame, with Shift ten; space plays and pauses. Only for an opened video. */
@@ -625,8 +1022,7 @@ export class LivePage {
       event.preventDefault();
       const frames = event.shiftKey ? 10 : 1;
       this.stepFrames(event.key === 'ArrowLeft' ? -frames : frames);
-    }
-    else if (event.key === ' ' && !target?.closest('button')) {
+    } else if (event.key === ' ' && !target?.closest('button')) {
       event.preventDefault();
       this.togglePause();
     }
@@ -658,11 +1054,38 @@ export class LivePage {
   }
 
   protected changePlaybackRate(rate: number): void {
-    this.playbackRate.set(rate);
-    this.videoRef().nativeElement.playbackRate = rate;
+    const video = this.videoRef().nativeElement;
+    try {
+      video.playbackRate = rate;
+      this.playbackRate.set(video.playbackRate);
+    } catch {
+      this.notice.set({text: 'Dieses Abspieltempo wird in deinem Browser nicht unterstützt.'});
+    }
   }
 
   // ---------- calibration ----------
+
+  /** Try the current camera angle without overwriting a saved manual calibration. */
+  protected detectTable(): void {
+    const frame = this.grabFrame();
+    const calibration = frame && autoCalibrate(frame, PROFILE);
+    if (!calibration) {
+      this.error.set(
+        'Tisch nicht vollständig erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
+      );
+      return;
+    }
+    this.error.set(null);
+    if (!this.unsavedCalibration()) this.originalCalibration.set(this.calibration());
+    this.calibration.set(calibration);
+    this.unsavedCalibration.set(true);
+    this.autoCalibrated.set(true);
+  }
+
+  protected saveDetectedTable(): void {
+    const calibration = this.calibration();
+    if (calibration) this.finishCalibration(calibration);
+  }
 
   protected startCalibration(): void {
     this.calibrationSession.set(
@@ -680,11 +1103,12 @@ export class LivePage {
     const source = this.source();
     if (this.calibrationKey) {
       saveVideoCalibration(this.calibrationKey, calibration);
-    }
-    else if (source?.kind === 'camera') {
+    } else if (source?.kind === 'camera') {
       saveCalibration(calibration, source.deviceId);
     }
+    this.originalCalibration.set(null);
     this.calibration.set(calibration);
+    this.unsavedCalibration.set(false);
     this.autoCalibrated.set(false);
     this.calibrationSession.set(null);
   }
@@ -730,9 +1154,26 @@ export class LivePage {
 
   // ---------- analysis ----------
 
+  private flightAt(time: number): GoalChapter | undefined {
+    if (this.source()?.kind !== 'file') return;
+    const mediaTime = time * this.slowMotion();
+    return this.index
+      .goals()
+      .find(
+        (g) =>
+          g.shot?.trail?.length && mediaTime >= g.release - 0.0001 && mediaTime <= g.at + 0.0001,
+      );
+  }
+
   /** Every analysed frame goes to the game, the gap signal and the measuring. */
   private analysed(result: FrameResult, time: number): void {
-    this.game.add(result, this.source()?.kind === 'file');
+    const flight = this.paused() || this.reviewing() ? undefined : this.flightAt(time);
+    this.liveTable()?.show(flight?.shot ? {...result, event: flight.shot} : result);
+    if (this.reviewing()) return;
+    const file = this.source()?.kind === 'file';
+    if ((file || this.liveInput()) && !this.videoRef().nativeElement.paused)
+      this.index.observe(result);
+    this.game.add(forStatistics(result), file);
     if (this.settings().gapSignal) {
       this.gapSignal.update(result.straightOpen, time);
     }

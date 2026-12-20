@@ -26,7 +26,7 @@ export const NO_PLAY_YET =
 /** Why a frame has no lines, for the hint below the picture. */
 export function missingLines(result: FrameResult): string {
   if (!(result.ball ?? result.tracked)) {
-    return 'Ball nicht erkannt – liegt er im Bild? Sonst die Kalibrierung prüfen.';
+    return 'Sobald der Ball sichtbar ist, erscheinen hier die Spieloptionen.';
   }
   if (!result.lanes) {
     return 'Ball rollt oder ist bei keiner Figur – die Linien erscheinen, sobald eine Figur ihn hat.';

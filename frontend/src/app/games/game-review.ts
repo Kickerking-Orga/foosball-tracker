@@ -18,13 +18,13 @@ export interface ReviewItem {
 }
 
 export type ReviewEdit =
-  | { action: 'remove' }
-  | { action: 'goal'; scored: boolean }
-  | { action: 'role'; role: RodRole }
-  | { action: 'success'; success: boolean };
+  | {action: 'remove'}
+  | {action: 'goal'; scored: boolean}
+  | {action: 'role'; role: RodRole}
+  | {action: 'success'; success: boolean};
 
 /** The shots and passes of a game that have a time, in order. */
-export function reviewItems(data: GameData): ReviewItem[] {
+export function reviewItems(data: Pick<GameData, 'teams'>): ReviewItem[] {
   const items: ReviewItem[] = [];
   for (const team of ['home', 'away'] as const) {
     for (const shot of data.teams[team].shots ?? []) {
@@ -53,15 +53,28 @@ export function editGameData(
   const fix = (counts: ScoutingData): ScoutingData => {
     if (item.kind === 'shot') {
       const shots = (counts.shots ?? []).flatMap((shot) =>
-                                                   shot.time !== item.time ? [shot] : edit.action === 'remove' ? [] : [editShot(shot, edit)],
+        shot.time !== item.time ? [shot] : edit.action === 'remove' ? [] : [editShot(shot, edit)],
       );
       return {...counts, shots};
     }
     const passes = counts.passes.flatMap((pass) =>
-                                           pass.time !== item.time ? [pass] : edit.action === 'remove' ? [] : [editPass(pass, edit)],
+      pass.time !== item.time ? [pass] : edit.action === 'remove' ? [] : [editPass(pass, edit)],
     );
     return {...counts, passes};
   };
+  if (item.kind === 'shot' && (edit.action === 'goal' || edit.action === 'remove') && data.goals) {
+    const scored = data.teams[item.team].shots?.find((s) => s.time === item.time)?.scored;
+    const goals = [...data.goals];
+    // A miss immediately before a goal must never erase the following goal's timestamp.
+    if (scored) {
+      const match = goals.findIndex(
+        (g) => g.team === item.team && g.time >= item.time - 0.01 && g.time - item.time <= 1.5,
+      );
+      if (match >= 0) goals.splice(match, 1);
+    }
+    if (edit.action === 'goal' && edit.scored) goals.push({time: item.time, team: item.team});
+    data = {...data, goals: goals.sort((a, b) => a.time - b.time)};
+  }
   const segments = data.segments ?? [];
   if (segments.length === 0) {
     return {...data, teams: {...data.teams, [item.team]: fix(data.teams[item.team])}};
@@ -91,5 +104,17 @@ function editShot(shot: ShotRecord, edit: ReviewEdit): ShotRecord {
 }
 
 function editPass(pass: PassRecord, edit: ReviewEdit): PassRecord {
-  return edit.action === 'success' ? {...pass, success: edit.success} : pass;
+  if (edit.action !== 'success') return pass;
+  // Confirming a suggested block keeps its explanation. Reversing the result clears it.
+  if (pass.success === edit.success && pass.outcome !== 'unseen') {
+    return {...pass, inferred: undefined};
+  }
+  return {
+    ...pass,
+    success: edit.success,
+    inferred: undefined,
+    returnedFromAttack: undefined,
+    outcome: undefined,
+    receivedBy: undefined,
+  };
 }

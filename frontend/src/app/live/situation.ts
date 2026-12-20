@@ -2,31 +2,50 @@ import {colorDistance, type Rgb} from '../vision/color';
 import type {FrameResult} from '../vision/frame-analyzer';
 import type {Point} from '../vision/geometry';
 import type {TableProfile, Team} from '../vision/table';
+import {tilt} from './simulator-camera';
 
 /** A game situation as the simulator can set it up: where rods, raised rods and ball are. */
 export interface Situation {
   /** Per rod: shift of its figures from the middle position (mm). */
   offsets: number[];
   raised: boolean[];
+  /** A raised foot can point towards either goal. The default is towards its own goal. */
+  raisedForward?: boolean[];
+  /** Display interpolation in quarter turns. Positive turns the head towards +x. */
+  tilts?: number[];
+  /** A figure on this rod has image-supported contact with the ball. */
+  heldRod?: number;
   ball: Point | null;
-  /** Rods none of whose figures was seen; they stand in the middle. */
+  /** Rods none of whose figures was seen; centred in photos, last known position in live mode. */
   unknown: number[];
 }
 
 /**
  * The situation an analysed picture shows, e.g. a photo: each rod's shift is the mean distance of
- * its located figures from their middle positions. A rod none of whose figures was seen stays in
- * the middle.
+ * its located figures from their middle positions. In live mode keep the analyser's remembered
+ * rod positions through occlusions. Never turn a predicted trajectory into a visible ball.
  */
-export function situationFrom(result: FrameResult, profile: TableProfile): Situation {
+export function situationFrom(
+  result: FrameResult,
+  profile: TableProfile,
+  mode: 'photo' | 'live' = 'photo',
+): Situation {
   const observed = profile.rods.map((rod) =>
-                                      result.rods.find(
-                                        (o) =>
-                                          o.rod.index === rod.index &&
-                                          o.figures.length === rod.figures.length &&
-                                          o.seen.some(Boolean),
-                                      ),
+    result.rods.find(
+      (o) =>
+        o.rod.index === rod.index &&
+        o.figures.length === rod.figures.length &&
+        (mode === 'live' || o.seen.some(Boolean)),
+    ),
   );
+  // Visible edges of a covered ball are evidence. A plain tracker prediction is invisible live.
+  const ball = result.goal
+    ? null
+    : (result.ball ??
+      (mode === 'photo' || result.estimatedPin || result.coveredBall ? result.tracked : null));
+  const holding = ball ? result.holding : undefined;
+  const raised = observed.map((o, i) => i !== holding?.rod && !!o?.raised);
+  const raisedForward = observed.map((o, i) => i !== holding?.rod && !!o?.raisedForward);
   return {
     offsets: profile.rods.map((rod, i) => {
       const figures = observed[i]?.figures;
@@ -36,9 +55,16 @@ export function situationFrom(result: FrameResult, profile: TableProfile): Situa
       const shift = figures.reduce((sum, y, k) => sum + y - rod.figures[k]!, 0) / figures.length;
       return Math.max(-rod.travel, Math.min(rod.travel, shift));
     }),
-    raised: observed.map((o) => o?.raised ?? false),
-    ball: result.ball ?? result.tracked ?? null,
-    unknown: profile.rods.filter((_, i) => !observed[i]).map((rod) => rod.index),
+    raised,
+    raisedForward,
+    heldRod: holding?.rod,
+    tilts: profile.rods.map((rod, i) =>
+      holding?.rod === i ? holding.tilt : tilt(rod, raised[i]!, raisedForward[i]),
+    ),
+    ball,
+    unknown: profile.rods
+      .filter((_, i) => !observed[i]?.seen.some(Boolean))
+      .map((rod) => rod.index),
   };
 }
 
@@ -49,6 +75,9 @@ export function turnedRound(situation: Situation, profile: TableProfile): Situat
   return {
     offsets: situation.offsets.map((_, i) => -(situation.offsets[n - 1 - i] ?? 0)),
     raised: situation.raised.map((_, i) => situation.raised[n - 1 - i] ?? false),
+    raisedForward: situation.raisedForward?.slice().reverse(),
+    tilts: situation.tilts?.map((v) => -v).reverse(),
+    heldRod: situation.heldRod === undefined ? undefined : n - 1 - situation.heldRod,
     ball: ball && {x: profile.length - ball.x, y: profile.width - ball.y},
     unknown: situation.unknown.map((index) => n - 1 - index),
   };

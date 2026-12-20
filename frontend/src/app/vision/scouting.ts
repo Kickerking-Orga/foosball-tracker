@@ -1,8 +1,31 @@
+import {DefenceMotion, type DefencePattern} from './defence-motion';
 import type {FrameResult} from './frame-analyzer';
+import type {Point} from './geometry';
 import {INNER_POST_FACTOR} from './lanes';
 import {shotCrossing, type ShotEvent} from './shot-detector';
 import {shotStyleLabel, type ShotStyle} from './shot-style';
-import {goalMouth, type RodRole, type TableProfile, type Team} from './table';
+import {
+  attackDirection,
+  goalMouth,
+  type Rod,
+  type RodRole,
+  type TableProfile,
+  type Team,
+} from './table';
+
+/** Keep image timing and rod observations when a position is for display only. */
+export function forStatistics(frame: FrameResult): FrameResult {
+  return frame.reconstructed
+    ? {
+        ...frame,
+        reconstructed: false,
+        coveredBall: false,
+        tracked: null,
+        holding: undefined,
+        lanes: null,
+      }
+    : frame;
+}
 
 /** Resolution of the goal mouth and goalie position histograms (mm). */
 const GAP_BIN = 5;
@@ -13,8 +36,14 @@ const MAX_FRAME_TIME = 0.1;
 const STILL_RANGE = 8;
 /** ... for at least this long (s); then the position counts as a stop. */
 const STOP_MIN = 0.2;
-/** A pass that is not under control at the 3-man rod this long after it was played failed (s). */
+/** After this long without a reception, leave the outcome unknown (s). */
 const PASS_WINDOW = 2;
+/** A possession change on its own is weaker evidence than a measured pass. */
+const TRANSFER_WINDOW = 1;
+/** Two positions further apart in time cannot establish the direction of a kick. */
+const KICK_GAP = 0.16;
+/** A rod must keep the ball this long to distinguish a catch from a deflection. */
+const RECEPTION_TIME = 0.13;
 /** A slower ball is under control (mm/s). */
 const CONTROL_SPEED = 600;
 /** Ball this far from the rod axis is not at the rod's figures (mm). */
@@ -60,34 +89,37 @@ export interface ScoutingReport {
    * straight shot there would have passed goalie and 2-man rod. y is the distance from the
    * observer's side wall.
    */
-  open: { y: number; share: number }[];
+  open: {y: number; share: number}[];
   /** Per goalie position, from near to far: share of the time it stood there. */
-  goalie: { y: number; share: number }[];
+  goalie: {y: number; share: number}[];
   /** Times the goalie went from one zone to another. */
   goalieMoves: number;
   /** Most frequent runs of three goalie zones, e.g. middle → far → middle. */
-  sequences: { zones: Zone[]; count: number; share: number }[];
+  sequences: {zones: Zone[]; count: number; share: number}[];
   /** How often the goalie went from one zone (first key) to another (second key). */
   transitions: Record<Zone, Record<Zone, number>>;
   /** How long the goalie stays put (s) and how regular that is (spread / mean). */
-  dwell: { mean: number; variation: number } | null;
+  dwell: {mean: number; variation: number} | null;
   /** Share of the time the goalie stood in the zone the ball was in. */
   followsBall: number | null;
   /** How often a straight gap opened in each third of the goal and how long it stayed open (s). */
-  gapOpenings: { zone: Zone; count: number; meanDuration: number }[];
+  gapOpenings: {zone: Zone; count: number; meanDuration: number}[];
+  /** All routes, including attempts awaiting review. */
+  passAttempts: number;
+  /** Confirmed 5 → 3 attempts only, like passOptions and passFrom. */
   passes: number;
   /** Pass options of the scouted 5-man rod, most frequent first. */
   passOptions: PassOption[];
   /** Where on the 5-man rod the passes started. */
-  passFrom: { zone: Zone; share: number }[];
+  passFrom: {zone: Zone; share: number}[];
   shots: number;
   goals: number;
   /** Where the shots of the 3-man rod went (thirds from near to far, null = wide). */
-  shotZones: { zone: Zone | null; count: number; share: number; goals: number }[];
+  shotZones: {zone: Zone | null; count: number; share: number; goals: number}[];
   /** Shot types, most frequent first. */
   shotTypes: ShotType[];
   /** How the shots were set up: pulled, pushed or from standing. */
-  shotSetups: { setup: ShotStyle['setup']; share: number }[];
+  shotSetups: {setup: ShotStyle['setup']; share: number}[];
   avgKmh: number | null;
   maxKmh: number | null;
   /** How long the 3-man rod held the ball before a shot, on average (s). */
@@ -97,22 +129,45 @@ export interface ScoutingReport {
 }
 
 export interface PassRecord {
+  /** Older recordings contain only midfield → attack. */
+  fromRod?: RodRole;
+  targetRod?: RodRole;
+  outcome?: 'received' | 'intercepted' | 'recovered' | 'blocked' | 'unseen';
+  /** Possession or a deflection suggests a pass whose flight could not be verified. */
+  inferred?: boolean;
+  /** A short touch at the attack rod was followed by possession at the opposing midfield. */
+  returnedFromAttack?: boolean;
+  receivedBy?: RodRole;
   from: Zone;
   line: PassLine;
   zone: Zone;
   success: boolean;
   /** Stream time of the pass (s); missing in older recordings. */
   time?: number;
-  /** How long the 5-man rod had the ball before (s), if it was seen. */
+  /** How long the passing rod had the ball before (s), if it was seen. */
   hold?: number;
+}
+
+interface PassOrigin extends Point {
+  rod: Rod;
+  since: number;
+  last: number;
+  /** Furthest measured point in the initial forward movement, before a possible rebound. */
+  flight?: {point: Point; time: number; measured: boolean};
+  coveredAtOpponent?: number;
+  blocked?: boolean;
+  attackContact?: number;
+  event?: ShotEvent;
 }
 
 /** A shot of the scouted team. */
 export interface ShotRecord {
+  defence?: DefencePattern[];
   /** Rod it came from; missing in recordings made when only the 3-man rod was scouted. */
   role?: RodRole;
   /** Third of the goal it went at, seen from the observer; null if wide. */
   zone: Zone | null;
+  estimated?: boolean;
   setup: ShotStyle['setup'];
   pinned: boolean;
   line: ShotStyle['line'];
@@ -185,6 +240,7 @@ export interface ScoutingData {
  * its 5-man rod uses to pass to the 3-man rod, and the shots of all its rods.
  */
 export class Scouting {
+  private readonly defenceMotion = new DefenceMotion();
   private team: Team = 'away';
   private openTime = new Float64Array(0);
   private goalieTime = new Float64Array(0);
@@ -195,7 +251,7 @@ export class Scouting {
   private goalieRange = 0;
 
   // Goalie stops and moves
-  private anchor: { y: number; since: number; stop: boolean } | null = null;
+  private anchor: {y: number; since: number; stop: boolean} | null = null;
   private run: Zone[] = [];
   private transitions = emptyTransitions();
   private sequences = new Map<string, number>();
@@ -211,14 +267,15 @@ export class Scouting {
   private openingEvents: OpeningEvent[] = [];
 
   /** Which of the team's rods has the ball, since when, and when it was last there. */
-  private control: { role: RodRole; since: number; last: number } | null = null;
+  private control: {role: RodRole; since: number; last: number} | null = null;
 
-  // Passes from the 5-man rod
-  private pendingPass: (Omit<PassRecord, 'success'> & { until: number | null }) | null = null;
+  // Forward passes between own rods
+  private origin: PassOrigin | null = null;
   private passRecords: PassRecord[] = [];
+  private reception: {since: number; last: number; rod: number; x: number} | null = null;
 
   // Shots of the 3-man rod
-  private pendingShot: { record: ShotRecord; until: number | null } | null = null;
+  private pendingShot: {record: ShotRecord; until: number | null} | null = null;
   private shotRecords: ShotRecord[] = [];
 
   constructor(
@@ -235,6 +292,7 @@ export class Scouting {
   /** Starts over, optionally with the other team. */
   reset(team: Team = this.team): void {
     this.team = team;
+    this.defenceMotion.clear();
     const mouth = goalMouth(this.profile);
     const inset = (this.profile.ballDiameter / 2) * INNER_POST_FACTOR;
     this.gapFrom = mouth.min + inset;
@@ -258,13 +316,15 @@ export class Scouting {
     this.goalieStops = [];
     this.goalieRuns = [];
     this.control = null;
-    this.pendingPass = null;
     this.passRecords = [];
+    this.origin = this.reception = null;
     this.pendingShot = null;
     this.shotRecords = [];
   }
 
   add(result: FrameResult): void {
+    result = forStatistics(result);
+    this.defenceMotion.observe(result, this.team);
     this.trackControl(result);
     this.trackPass(result);
     this.trackShot(result);
@@ -341,7 +401,7 @@ export class Scouting {
       followFrames: this.followFrames,
       sameZoneFrames: this.sameZoneFrames,
       openings: this.openings.map((list) => [...list]),
-      passes: [...this.passRecords],
+      passes: [...this.passRecords, ...this.unresolvedPass()],
       // The last shot counts already while its goal may still come, e.g. when saving right after it.
       shots: [...this.shotRecords, ...(this.pendingShot ? [{...this.pendingShot.record}] : [])],
       openingEvents: [...this.openingEvents],
@@ -465,14 +525,16 @@ export class Scouting {
       this.pendingShot = {
         record: {
           role: rod.role,
+          defence: this.defenceMotion.describe(this.profile, event),
           zone: inside
-                ? this.zoneIn(Math.min(mouth.max, Math.max(mouth.min, y)), mouth.min, mouth.max)
-                : null,
+            ? this.zoneIn(Math.min(mouth.max, Math.max(mouth.min, y)), mouth.min, mouth.max)
+            : null,
+          estimated: style?.estimated,
           setup: style?.setup ?? 'stand',
           pinned: style?.pinned ?? false,
           line: style?.line ?? 'straight',
           speedKmh: event.speedKmh,
-          scored: false,
+          scored: result.goal === this.team,
           time: event.time,
           hold: this.holdFor(event),
         },
@@ -500,59 +562,231 @@ export class Scouting {
     this.pendingShot = null;
   }
 
-  /** Passes of the scouted 5-man rod and whether its 3-man rod got the ball. */
+  private unresolvedPass(): PassRecord[] {
+    const start = this.origin;
+    if (!start?.event) return [];
+    return [{...this.describePass(start), success: false, outcome: 'unseen'}];
+  }
+
+  private clearPass(): void {
+    this.passRecords.push(...this.unresolvedPass());
+    this.origin = this.reception = null;
+  }
+
+  /**
+   * The shot detector deliberately ignores slower kicks. Follow their forward component from
+   * settled possession instead. Only raw positions can establish a launch or a change of hands.
+   */
   private trackPass(result: FrameResult): void {
-    const event = result.event;
+    const {event, time, ball} = result;
+    const direction = attackDirection(this.team);
+    if (result.goal || event?.kind === 'shot') {
+      this.clearPass();
+      return;
+    }
+    const previous = this.origin;
+    if (previous) {
+      const window = previous.event ? PASS_WINDOW : TRANSFER_WINDOW;
+      const settling = this.reception && time - this.reception.last <= KICK_GAP;
+      const until = previous.last + window + (settling ? RECEPTION_TIME + KICK_GAP : 0);
+      if (time < previous.last || time > until) this.clearPass();
+    }
     if (
-      event &&
-      event.kind !== 'move' &&
+      event?.kind === 'pass' &&
       event.rod?.team === this.team &&
-      event.rod.role === 'midfield'
+      event.rod.role !== 'attack' &&
+      (event.to.x - event.from.x) * direction >= this.profile.ballDiameter * 2
     ) {
-      this.pendingPass = {
-        ...this.describePass(event),
-        time: event.time,
-        hold: this.holdFor(event),
-        until: null,
+      this.clearPass();
+      this.origin = {
+        ...event.from,
+        rod: event.rod,
+        since: event.time - (this.holdFor(event) ?? 0),
+        last: event.time,
+        event,
+        flight: {point: event.to, time, measured: true},
       };
       return;
     }
-    const pending = this.pendingPass;
-    if (!pending) {
+    const rod = result.lanes?.rod;
+    const start = this.origin;
+    if (!ball) {
+      // Partial edges behind the next row can support a block. They can neither start a pass
+      // nor establish the result. Wait for the ball to reappear on the other side of the gap.
+      const opponent = start && this.profile.rods[start.rod.index + direction];
+      if (
+        start?.flight &&
+        result.coveredBall &&
+        result.tracked &&
+        opponent &&
+        opponent.team !== this.team &&
+        Math.abs(result.tracked.x - opponent.x) <= AT_ROD &&
+        time - start.flight.time < KICK_GAP
+      ) {
+        start.coveredAtOpponent = time;
+      }
       return;
     }
-    pending.until ??= result.time + PASS_WINDOW;
-    const ball = result.ball ?? result.tracked;
-    const rod = result.lanes?.rod;
-    const controlled =
-      !!ball && !!rod && result.speed < CONTROL_SPEED && Math.abs(ball.x - rod.x) <= AT_ROD;
-    if (controlled || result.time >= pending.until) {
-      this.passRecords.push({
-                              from: pending.from,
-                              line: pending.line,
-                              zone: pending.zone,
-                              success: controlled && rod!.team === this.team && rod!.role === 'attack',
-                              time: pending.time,
-                              hold: pending.hold,
-                            });
-      this.pendingPass = null;
+    if (start && !start.event) this.observeLaunch(start, ball, time);
+    if (!rod || result.speed >= CONTROL_SPEED) return;
+    const atRod = Math.abs(ball.x - rod.x) <= AT_ROD;
+    const own = rod.team === this.team;
+    const canStart = atRod && own && rod.role !== 'attack';
+    const blocked = start && this.isBlock(start, ball, time);
+    if (start && blocked) start.blocked = true;
+    if (!atRod && !blocked) return;
+
+    if (!start || (rod.index === start.rod.index && !blocked)) {
+      if (!canStart || start?.event) return;
+      // Do not move the origin onto a departing ball just because the smoothed speed lags.
+      if (start?.flight && time - start.flight.time < KICK_GAP) return;
+      const since =
+        start && time - start.last < 0.25 && Math.abs(ball.x - start.x) < this.profile.ballDiameter
+          ? start.since
+          : time;
+      this.origin = {rod, since, last: time, ...ball};
+      this.reception = null;
+      return;
+    }
+
+    const success = own && (rod.x - start.rod.x) * direction > 0;
+    // A drive through all friendly rows into the opposing goal area may be a shot.
+    const intercepted =
+      !own &&
+      (rod.x - start.rod.x) * direction > 0 &&
+      (rod.role === 'midfield' || rod.role === 'attack');
+    const dx = (ball.x - start.x) * direction;
+    // The goalie and the defence are adjacent. The ball can enter the second rod's
+    // reach before it has moved far enough to distinguish a pass from a short dribble.
+    if (!start.event && success && start.rod.role === 'goalie' && dx < 90) return;
+    if (
+      !start.event &&
+      (start.last - start.since < 0.08 || (!blocked && ((!success && !intercepted) || dx < 90)))
+    ) {
+      this.origin = canStart ? {rod, since: time, last: time, ...ball} : null;
+      this.reception = null;
+      return;
+    }
+
+    // A hand restart can appear on opposite sides of the centre spot. An interception
+    // needs a quick crossing or an observed kick. A brush at the three isn't a catch.
+    if (success && rod.role === 'attack') start.attackContact = time;
+    const returned =
+      intercepted &&
+      rod.role === 'midfield' &&
+      start.attackContact !== undefined &&
+      time - start.attackContact <= 0.4;
+    const arrival = this.reception;
+    const fresh =
+      !arrival ||
+      arrival.rod !== rod.index ||
+      time - arrival.last > KICK_GAP ||
+      Math.abs(ball.x - arrival.x) > this.profile.ballDiameter * 0.75;
+    if (fresh && intercepted && !start.flight && !returned && time - start.last > 0.35) {
+      this.clearPass();
+      return;
+    }
+    const reception = fresh ? {since: time, last: time, rod: rod.index, x: ball.x} : arrival;
+    reception.last = time;
+    this.reception = reception;
+    // A measured trip to the opponent and back proves the block even if the ball keeps rolling.
+    const rebounded =
+      blocked &&
+      own &&
+      start.flight?.measured &&
+      (start.flight.point.x - ball.x) * direction > 2 * this.profile.ballDiameter;
+    if (!start.event && !rebounded && time - reception.since < (returned ? 0.075 : RECEPTION_TIME))
+      return;
+
+    this.passRecords.push({
+      ...this.describePass(start, atRod ? rod : undefined, ball),
+      success,
+      outcome: success ? 'received' : !atRod ? 'blocked' : own ? 'recovered' : 'intercepted',
+      receivedBy: atRod ? rod.role : undefined,
+      returnedFromAttack: returned || undefined,
+    });
+    this.origin = canStart ? {rod, since: reception.since, last: time, ...ball} : null;
+    this.reception = null;
+  }
+
+  private observeLaunch(start: PassOrigin, ball: Point, time: number): void {
+    const dt = time - start.last;
+    if (dt <= 0 || dt > 2 * KICK_GAP || start.last - start.since < 0.08) return;
+    const direction = attackDirection(this.team);
+    const dx = (ball.x - start.x) * direction;
+    const previous = start.flight;
+    if (dx < this.profile.ballDiameter * 0.8 || dx / dt < CONTROL_SPEED) return;
+    if (!previous) {
+      if (dt <= KICK_GAP) start.flight = {point: ball, time, measured: false};
+      return;
+    }
+    // A lone change between two still rods only establishes a possible pass.
+    const advance = (ball.x - previous.point.x) * direction;
+    const gap = time - previous.time;
+    if (gap > 0 && gap <= KICK_GAP && advance / gap > CONTROL_SPEED / 2) {
+      start.flight = {point: ball, time, measured: true};
     }
   }
 
-  private describePass(event: ShotEvent): Omit<PassRecord, 'success'> {
-    const W = this.profile.width;
-    const attack = this.profile.rods.find((r) => r.team === this.team && r.role === 'attack')!;
-    const dx = event.to.x - event.from.x;
-    const slope = Math.abs(event.to.y - event.from.y) / Math.max(1, Math.abs(dx));
-    // A bank pass ends where the ball went after the wall; a direct one is followed to the 3-man rod.
+  /** A kick stops short of the target and reverses or is deflected between the two rows. */
+  private isBlock(start: PassOrigin, ball: Point, time: number): boolean {
+    const {flight} = start;
+    if (!flight || time - (start.event?.time ?? flight.time) < 0.05) return false;
+    const direction = attackDirection(this.team);
+    const next = this.profile.rods[start.rod.index + direction];
+    if (!next || next.team === this.team) return false;
+    const diameter = this.profile.ballDiameter;
+    const reached = (flight.point.x - start.rod.x) * direction;
+    if (
+      reached < diameter * 1.25 ||
+      (ball.x - next.x) * direction > AT_ROD ||
+      (ball.x - start.rod.x) * direction < -AT_ROD
+    )
+      return false;
+    if (start.blocked) return true;
+    if (
+      start.coveredAtOpponent !== undefined &&
+      time - start.coveredAtOpponent < CONTROL_GAP &&
+      Math.abs(ball.x - start.rod.x) < Math.abs(ball.x - next.x)
+    )
+      return true;
+    const retreat = (flight.point.x - ball.x) * direction;
+    const deflected =
+      (flight.point.y - start.y) * (ball.y - flight.point.y) < 0 &&
+      Math.abs(ball.y - flight.point.y) >= diameter &&
+      retreat > -diameter;
+    return retreat >= diameter / 2 || deflected;
+  }
+
+  private describePass(
+    start: PassOrigin,
+    receiver?: Rod,
+    arrival?: Point,
+  ): Omit<PassRecord, 'success'> {
+    const direction = attackDirection(this.team);
+    const point = start.flight?.point ?? arrival!;
+    // A longer pass can skip a friendly rod. If intercepted, use the next own row ahead
+    // of the block. The actual receiving row always takes precedence.
+    const targets = this.profile.rods
+      .filter((r) => r.team === this.team && (r.x - start.rod.x) * direction > 0)
+      .sort((a, b) => (a.x - b.x) * direction);
     const target =
-      event.bank || dx === 0
-      ? event.to.y
-      : event.from.y + ((event.to.y - event.from.y) * (attack.x - event.from.x)) / dx;
+      targets.find((r) => r.index === receiver?.index) ??
+      targets.find((r) => (r.x - point.x) * direction >= -AT_ROD) ??
+      targets[targets.length - 1]!;
+    const dx = point.x - start.x;
+    const slope = (point.y - start.y) / dx;
+    const bank = start.event?.bank;
+    const y = bank ? point.y : start.y + slope * (target.x - start.x);
     return {
-      from: this.zoneIn(event.from.y, 0, W),
-      line: event.bank ? 'bank' : slope <= STRAIGHT_SLOPE ? 'straight' : 'angled',
-      zone: this.zoneIn(Math.min(W, Math.max(0, target)), 0, W),
+      fromRod: start.rod.role,
+      targetRod: target.role,
+      time: start.last,
+      hold: start.since < start.last ? start.last - start.since : undefined,
+      inferred: !start.flight?.measured || undefined,
+      from: this.zoneIn(start.y, 0, this.profile.width),
+      line: bank ? 'bank' : Math.abs(slope) <= STRAIGHT_SLOPE ? 'straight' : 'angled',
+      zone: this.zoneIn(Math.min(this.profile.width, Math.max(0, y)), 0, this.profile.width),
     };
   }
 
@@ -578,7 +812,7 @@ function average(values: number[]): number {
   return values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
 }
 
-function dwellOf(times: number[]): { mean: number; variation: number } | null {
+function dwellOf(times: number[]): {mean: number; variation: number} | null {
   if (times.length < 3) {
     return null;
   }
@@ -625,6 +859,19 @@ export function mergeScoutingData(list: ScoutingData[]): ScoutingData | null {
   };
 }
 
+export function confirmedPass(pass: PassRecord): boolean {
+  return !pass.inferred && pass.outcome !== 'unseen';
+}
+
+/** Player reports and historical rates are specifically for 5 → 3. */
+export function confirmedMidfieldPass(pass: PassRecord): boolean {
+  return (
+    (pass.fromRod ?? 'midfield') === 'midfield' &&
+    (pass.targetRod ?? 'attack') === 'attack' &&
+    confirmedPass(pass)
+  );
+}
+
 /** Shares, habits and pass options from raw counts. */
 export function scoutingReport(data: ScoutingData, profile: TableProfile): ScoutingReport {
   // In observer coordinates (distance from the observer's side wall); the goal and the goalie's
@@ -635,7 +882,8 @@ export function scoutingReport(data: ScoutingData, profile: TableProfile): Scout
   const goalieFrom = Math.min(...goalie.figures) - goalie.travel;
   const goalieTotal = data.goalieTime.reduce((a, b) => a + b, 0);
   const sequenceTotal = Object.values(data.sequences).reduce((a, b) => a + b, 0);
-  const passes = data.passes;
+  // Only confirmed outcomes contribute to player statistics.
+  const passes = data.passes.filter(confirmedMidfieldPass);
   const options = new Map<string, PassOption>();
   for (const pass of passes) {
     const key = `${pass.line}-${pass.zone}`;
@@ -683,6 +931,7 @@ export function scoutingReport(data: ScoutingData, profile: TableProfile): Scout
       count: data.openings[i]!.length,
       meanDuration: average(data.openings[i]!),
     })),
+    passAttempts: data.passes.length,
     passes: passes.length,
     passOptions: [...options.values()]
       .map((o) => ({...o, share: o.count / passes.length}))
@@ -727,7 +976,7 @@ export function playsRole(positions: PlayedPositions, role: RodRole): boolean {
  */
 export function slicePositions(data: ScoutingData, positions: PlayedPositions): ScoutingData {
   const shots = (data.shots ?? []).filter((shot) => playsRole(positions, shot.role ?? 'attack'));
-  const passes = positions.attack ? data.passes : [];
+  const passes = data.passes.filter((pass) => playsRole(positions, pass.fromRod ?? 'midfield'));
   if (positions.defense) {
     return {...data, passes, shots};
   }

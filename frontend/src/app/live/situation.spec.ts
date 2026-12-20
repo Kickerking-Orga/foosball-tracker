@@ -21,6 +21,24 @@ function picture(shift: number): FrameResult {
 }
 
 describe('situation from a picture', () => {
+  it('turns the head away from a held ball and mirrors its rod and angle together', () => {
+    const frame = picture(0);
+    const rod = table.rods[6]!;
+    frame.ball = {x: rod.x - 40, y: rod.figures[0]!};
+    frame.holding = {rod: 6, tilt: 0.6};
+    const pose = situationFrom(frame, table, 'live');
+    expect(pose.raised[6]).toBe(false);
+    expect(pose.heldRod).toBe(6);
+    expect(pose.tilts![6]).toBe(0.6);
+    const inverse = turnedRound(pose, table);
+    expect(inverse.heldRod).toBe(1);
+    expect(inverse.tilts![1]).toBe(-0.6);
+    frame.goal = 'away';
+    const empty = situationFrom(frame, table, 'live');
+    expect(empty.heldRod).toBeUndefined();
+    expect(empty.ball).toBeNull();
+  });
+
   it('reads the shift of every rod, the raised rods and the ball', () => {
     const situation = situationFrom(picture(40), table);
     expect(situation.offsets.slice(0, 7)).toEqual([40, 40, 40, 40, 40, 40, 40]);
@@ -29,6 +47,27 @@ describe('situation from a picture', () => {
     expect(situation.unknown).toEqual([7]);
     expect(situation.raised[6]).toBe(true);
     expect(situation.ball).toEqual({x: table.rods[1]!.x + 30, y: 300});
+  });
+
+  it('mirrors an unseen rod at its remembered position but never invents a live ball', () => {
+    const frame = picture(-38);
+    frame.rods[7]!.raised = true;
+    frame.rods[7]!.raisedForward = true;
+    frame.tracked = frame.ball;
+    frame.ball = null;
+
+    const live = situationFrom(frame, table, 'live');
+    expect(live.offsets[7]).toBe(-38);
+    expect(live.raised[7]).toBe(true);
+    expect(live.raisedForward?.[7]).toBe(true);
+    expect(turnedRound(live, table).raisedForward?.[0]).toBe(true);
+    expect(live.unknown).toEqual([7]);
+    expect(live.ball).toBeNull();
+
+    frame.rods = [];
+    const empty = situationFrom(frame, table, 'live');
+    expect(empty.unknown).toEqual(table.rods.map((rod) => rod.index));
+    expect(empty.offsets.every((offset) => offset === 0)).toBe(true);
   });
 
   it('keeps a shift within the stroke of the rod', () => {
@@ -45,20 +84,10 @@ describe('situation from a picture', () => {
     expect(turned.unknown).toEqual([0]);
     expect(turned.ball).toEqual({x: table.length - table.rods[1]!.x - 30, y: table.width - 300});
     expect(
-      inSimulatorColors(
-        situation,
-        {home: black, away: green},
-        {home: green, away: black},
-        table,
-      ),
+      inSimulatorColors(situation, {home: black, away: green}, {home: green, away: black}, table),
     ).toEqual(turned);
     expect(
-      inSimulatorColors(
-        situation,
-        {home: green, away: black},
-        {home: green, away: black},
-        table,
-      ),
+      inSimulatorColors(situation, {home: green, away: black}, {home: green, away: black}, table),
     ).toBe(situation);
   });
 });

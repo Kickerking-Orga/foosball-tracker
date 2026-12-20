@@ -1,0 +1,152 @@
+@if (goal(); as g) {
+  <section class="review">
+    <div class="review-heading">
+      <div class="segmented scope" role="group" aria-label="Replay-Ausschnitt">
+        <button
+          type="button"
+          [class.active]="!wholePlay()"
+          [attr.aria-pressed]="!wholePlay()"
+          (click)="scope.emit(false)"
+        >
+          Kurzreplay
+        </button>
+        <button
+          type="button"
+          [class.active]="wholePlay()"
+          [attr.aria-pressed]="wholePlay()"
+          [title]="selected() > 0 ? 'Ab Tor ' + selected() : 'Ab Videobeginn'"
+          (click)="scope.emit(true)"
+        >
+          Ganzer Spielzug
+        </button>
+      </div>
+      <span class="range-info">
+        @if (wholePlay()) {
+          {{ selected() > 0 ? 'Ab Tor ' + selected() : 'Ab Videobeginn' }} ·
+        }
+        {{ clock(end() - g.start, true) }}
+      </span>
+      <button type="button" class="link copy" (click)="leave.emit()">Zurück zum Video</button>
+    </div>
+    <div class="cut">
+      <span>{{ clock(g.start, true) }}</span>
+      <input
+        type="range"
+        aria-label="Position im Tor-Replay"
+        [attr.aria-valuetext]="clock(current(), true)"
+        [min]="g.start"
+        [max]="end()"
+        step="any"
+        [value]="current()"
+        (input)="inspect.emit(+$any($event.target).value)"
+      />
+      <span>{{ clock(end(), true) }}</span>
+    </div>
+    <div class="tools">
+      <button
+        type="button"
+        class="primary"
+        [attr.aria-label]="paused() ? 'Replay fortsetzen' : 'Replay pausieren'"
+        (click)="togglePlayback.emit()"
+      >
+        <app-icon [name]="paused() ? 'play' : 'pause'" [size]="16" />
+        {{ paused() ? (current() >= end() - 0.025 ? 'Wiederholen' : 'Weiter') : 'Pause' }}
+      </button>
+      <button type="button" (click)="play.emit()" title="Replay von vorn">
+        <app-icon name="replay" [size]="16" />Von vorn
+      </button>
+      <button type="button" (click)="inspectFrame(stance())">Aufstellung</button>
+      <button type="button" (click)="inspectFrame(g.release)">
+        {{ g.shot ? 'Schuss' : 'Letzte Sichtung' }}
+      </button>
+      <label class="switch"
+        ><input
+          type="checkbox"
+          [checked]="repeat()"
+          (change)="repeat.set(!repeat())"
+        />Schleife</label
+      >
+      <label class="switch"
+        ><input
+          type="checkbox"
+          [checked]="drawPath()"
+          (change)="drawPath.set(!drawPath())"
+        />Ballweg</label
+      >
+      @if (drawPath()) {
+        <span class="key"><i></i>Gemessen <i class="dashed"></i>Geschätzt</span>
+      }
+    </div>
+    <div class="facts-row">
+      <strong>Tor {{ selected() + 1 }} · {{ team[g.team] }}</strong>
+      @if (g.shot; as shot) {
+        @if (shot.rod) {
+          <span>{{ rod[shot.rod.role] }}</span>
+        }
+        @if (shot.style) {
+          <span>{{ style(shot.style) }}</span>
+        }
+        <span>≈ {{ number(shot.speedKmh) }} km/h</span>
+        @if (aim()) {
+          <span title="Aus Sicht der schießenden Mannschaft">{{ aim() }}</span>
+        }
+      } @else {
+        <span>Schussart unklar</span>
+      }
+      <label class="switch" title="Nur ausgewählte Szenen in die Zeitmarkenliste kopieren">
+        <input type="checkbox" [checked]="index().includes(g)" (change)="index().toggleExport(g)" />
+        In Zeitmarken aufnehmen
+      </label>
+    </div>
+  </section>
+}
+<div class="chapter-head">
+  <strong
+    >Tore <span>{{ goals().length }}</span></strong
+  >
+  @switch (index().status()) {
+    @case ('scanning') {
+      <div class="scan" [title]="index().frames() + ' Bilder geprüft'">
+        <progress [value]="percent()" max="100" aria-label="Videoanalyse"></progress>
+        <span>Analyse {{ percent() }} %</span>
+      </div>
+      <button class="link" (click)="index().stop()" title="Suche nur beim Abspielen fortsetzen">
+        Scan stoppen
+      </button>
+    }
+    @case ('done') {
+      <span>{{ index().frames().toLocaleString('de-DE') }} Bilder geprüft</span>
+    }
+    @case ('playback') {
+      <span>Erkennung beim Abspielen</span>
+    }
+  }
+  @if (goals().length) {
+    <button class="link copy" type="button" (click)="copy()">{{ copyLabel() }}</button>
+  }
+</div>
+@if (showText()) {
+  <textarea
+    aria-label="Zeitmarken"
+    readonly
+    [value]="text()"
+    (click)="$any($event.target).select()"
+  ></textarea>
+}
+@if (goals().length) {
+  <div class="chapters" aria-label="Tore im Video">
+    @for (g of goals(); track g.at; let i = $index) {
+      <button
+        type="button"
+        [class.chosen]="selected() === i"
+        [class.excluded]="!index().includes(g)"
+        [attr.aria-pressed]="selected() === i"
+        [title]="'Tor ' + (i + 1) + ' · ' + team[g.team] + ' · ' + clock(g.at, true)"
+        (click)="open.emit(g)"
+      >
+        <span class="time"><app-icon name="play" [size]="14" />{{ clock(g.at, true) }}</span>
+        <span>Tor {{ i + 1 }} · {{ team[g.team] }}</span>
+      </button>
+    }
+  </div>
+}

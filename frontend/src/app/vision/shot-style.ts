@@ -4,6 +4,8 @@ import {attackDirection} from './table';
 
 /** How a shot was set up and how it went. */
 export interface ShotStyle {
+  /** Set-up inferred while a foot or shaft concealed the centre of the ball. */
+  estimated?: boolean;
   /** Lateral move with the ball before the shot: towards the player (pull), away (push) or none. */
   setup: 'pull' | 'push' | 'stand';
   /** Ball held under the foot in front of the rod (pin shot). */
@@ -71,5 +73,5 @@ export function shotStyleLabel(style: ShotStyle): string {
                   ? 'Pin'
                   : `Pin-${SETUP_LABELS[style.setup]}`
                 : SETUP_LABELS[style.setup];
-  return `${setup} · ${LINE_LABELS[style.line]}`;
+  return `${style.estimated ? '≈ ' : ''}${setup} · ${LINE_LABELS[style.line]}`;
 }

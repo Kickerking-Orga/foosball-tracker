@@ -15,6 +15,8 @@ export interface SceneRequest {
 
 /** A scene for the live page, shown once its video is opened there. */
 export interface VideoScene {
+  gameId?:string;
+  file?: File;
   video: GameVideo;
   time: number;
   label: string;
@@ -54,7 +56,8 @@ export class SceneService {
     if (!request.video) {
       return;
     }
-    this.pending.set({video: request.video, time: request.time, label: request.label});
+    const file = await this.store.video(request.gameId);
+    this.pending.set({gameId:request.gameId,file, video: request.video, time: request.time, label: request.label});
     void this.router.navigate(['/']);
   }
 }

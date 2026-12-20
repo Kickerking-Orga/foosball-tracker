@@ -30,6 +30,15 @@ function data(): GameData {
 }
 
 describe('game review', () => {
+  it('preserves the next goal when a nearby miss is removed',()=>{
+    const g=data();
+    g.teams.home.shots=[shot(1),shot(2,true)];
+    g.goals=[{team:'home',time:2.1}];
+    const remove=(time:number)=>editGameData(g,{kind:'shot',team:'home',time},{action:'remove'});
+    expect(remove(1).goals).toEqual(g.goals);
+    expect(remove(2).goals).toEqual([]);
+  });
+
   it('lists the shots and passes with a time, in order', () => {
     expect(reviewItems(data()).map((i) => `${i.kind} ${i.team} ${i.time}`)).toEqual([
                                                                                       'shot home 5',

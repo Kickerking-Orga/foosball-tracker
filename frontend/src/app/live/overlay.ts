@@ -1,3 +1,4 @@
+import {tableCorners} from '../vision/calibration';
 import {formatNumber} from '../core/format';
 import type {Rgb} from '../vision/color';
 import {toCss} from '../vision/color';
@@ -107,7 +108,14 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
   ctx.globalAlpha = 1;
   ctx.setLineDash([]);
 
-  // Rods and figures
+  // Stop projected axes at the inside of the raised rim. Keep the observation markers
+  // separate so a tilted view cannot cut off a figure's status ring.
+  ctx.save();
+  polygon(
+    ctx,
+    tableCorners(profile).map((p) => projection.toImageAtHeight(p, profile.cabinet.wallHeight)),
+  );
+  ctx.clip();
   for (const observation of result.rods) {
     const {rod} = observation;
     const active = result.lanes?.rod.index === rod.index;
@@ -124,7 +132,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+  ctx.restore();
 
+  for (const observation of result.rods) {
+    const {rod} = observation;
     observation.figures.forEach((y, i) => {
       const p = rodPx({x: rod.x, y});
       const figureRadius = (profile.figureWidth / 2) * projection.pixelsPerMm({x: rod.x, y});
@@ -157,13 +169,16 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
     const p = ballPx(ball);
     ctx.beginPath();
     ctx.arc(p.x, p.y, ballRadius * projection.pixelsPerMm(ball) + line(3), 0, Math.PI * 2);
-    ctx.strokeStyle = result.ball ? '#ff9f43' : 'rgba(255, 159, 67, 0.5)';
+    ctx.strokeStyle = result.ball || result.estimatedPin || result.coveredBall ? '#ff9f43' : 'rgba(255, 159, 67, 0.5)';
     ctx.lineWidth = line(3);
     if (!result.ball) {
       ctx.setLineDash([line(4), line(3)]);
     }
     ctx.stroke();
     ctx.setLineDash([]);
+    if (result.estimatedPin || result.coveredBall) {
+      text(ctx, '≈', p, line(13), '#ffd089');
+    }
   }
   const numbers =
     lanes && ball && result.positions ? drawBestPositions(ctx, input, ball, line) : [];

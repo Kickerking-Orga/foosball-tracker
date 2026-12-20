@@ -57,21 +57,23 @@ export class FrameStepper {
   /** Frames per second; null until the video played for a moment. */
   readonly frameRate = signal<number | null>(null);
 
+  private durationHint = 0;
   private video: HTMLVideoElement | null = null;
   private durations: number[] = [];
-  private previous: { mediaTime: number; presentedFrames: number } | null = null;
+  private previous: {mediaTime: number; presentedFrames: number} | null = null;
   private refreshedAt = 0;
   private handle = 0;
   /** Steps run one after the other, so quick taps add up instead of racing. */
   private queue: Promise<void> = Promise.resolve();
 
-  attach(video: HTMLVideoElement): void {
+  attach(video: HTMLVideoElement, durationHint = 0): void {
+    this.durationHint = durationHint;
     this.detach();
     this.video = video;
     this.durations = [];
     this.previous = null;
     this.time.set(0);
-    this.duration.set(0);
+    this.duration.set(this.durationHint);
     this.frameRate.set(null);
     video.addEventListener('durationchange', this.onDuration);
     video.addEventListener('timeupdate', this.onTime);
@@ -141,7 +143,7 @@ export class FrameStepper {
     const frame = this.frameDuration();
     // Beyond the next frame's start, but before its end even if the shown frame is short.
     let target = shown + 1.5 * frame;
-    for (let probe = 0; probe < MAX_PROBES && target < video.duration; probe++) {
+    for (let probe = 0; probe < MAX_PROBES && target < this.duration(); probe++) {
       const time = await this.show(target);
       if (time > shown + SAME_FRAME) {
         return time;
@@ -221,7 +223,7 @@ export class FrameStepper {
 
   private readonly onDuration = () => {
     const duration = this.video?.duration ?? 0;
-    this.duration.set(Number.isFinite(duration) ? duration : 0);
+    this.duration.set(Number.isFinite(duration) && duration > 0 ? duration : this.durationHint);
   };
 
   private readonly onTime = () => {

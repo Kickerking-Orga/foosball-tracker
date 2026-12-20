@@ -3,7 +3,7 @@ import {isComplete, type Calibration} from '../vision/calibration';
 import {TableProjection, type FrameResult} from '../vision/frame-analyzer';
 import type {Point} from '../vision/geometry';
 import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
-import type {TableProfile} from '../vision/table';
+import {TEAM_LABELS, type TableProfile} from '../vision/table';
 import type {AnalysisClient} from './analysis-client';
 import {drawOverlay} from './overlay';
 import {missingLines, NO_PLAY_YET, positionHints, type PositionHint} from './position-hints';
@@ -47,6 +47,7 @@ export interface LoopConfig {
 export interface LoopHost {
   /** Whether lanes and best positions are drawn; read at every drawing. */
   lanes(): boolean;
+  review(result: FrameResult): FrameResult;
 
   /** While the table is measured, the analysis measures the rods, too. */
   measuring(): boolean;
@@ -69,6 +70,9 @@ export interface LoopHost {
 export class AnalysisLoop {
   readonly fps = signal(0);
   // Heads-up display, refreshed at HUD_INTERVAL_MS.
+  readonly goalLabel = signal<string | null>(null);
+  readonly ballVisible = signal(false);
+  readonly estimatedPin = signal(false);
   readonly ballKmh = signal(0);
   readonly lastShotKmh = signal<number | null>(null);
   readonly positionHints = signal<PositionHint[]>([]);
@@ -76,6 +80,8 @@ export class AnalysisLoop {
   readonly missingLines = signal(NO_PLAY_YET);
   /** Result of the last analysed frame, for setting the situation up in the simulator. */
   latest: FrameResult | null = null;
+  /** Re-evaluate the paused frame after decoding its preceding movement. */
+  refreshStill: (() => void) | null = null;
   /** Draws the last analysed frame again, e.g. a paused one after the lines were switched. */
   private redrawOverlay: (() => void) | null = null;
 
@@ -138,7 +144,9 @@ export class AnalysisLoop {
       return (metadata?.captureTime ?? metadata?.expectedDisplayTime ?? now) / 1000;
     };
 
+    let seekGeneration = 0;
     let lastTime = 0;
+    let goalUntil = 0;
     let lastResult: FrameResult | null = null;
     // Only called once the frame was analysed, so projection and colours exist.
     const draw = (result: FrameResult) =>
@@ -161,6 +169,8 @@ export class AnalysisLoop {
      * frame is still being analysed, this one is skipped.
      */
     const analyse = async (now: number, time: number) => {
+      if (video.seeking) return;
+      const generation = seekGeneration;
       fitCanvas(overlay);
       // Right after a size change (e.g. the simulator turned the phone) frames would be distorted
       // until the analysis restarts with the new size; they must not reach the background model.
@@ -175,16 +185,29 @@ export class AnalysisLoop {
       }
       lastTime = time;
       const snapshot = this.replay.capture(video, time);
-      const result = await this.analysis.analyse(video, width, height, time, this.host.measuring());
-      if (!result || cancelled) {
+      const raw = await this.analysis.analyse(video, width, height, time, this.host.measuring());
+      if (!raw || cancelled || video.seeking || generation !== seekGeneration) {
         void snapshot?.then((bitmap) => bitmap.close());
         return;
       }
+      const result = this.host.review(raw);
+      this.estimatedPin.set(!!result.estimatedPin || !!result.coveredBall);
       frames++;
       if (now - windowStart >= 1000) {
         this.fps.set(Math.round((frames * 1000) / (now - windowStart)));
         frames = 0;
         windowStart = now;
+      }
+      if (lastResult && (time < lastResult.time || time - lastResult.time > 1)) {
+        trail.length = 0;
+        goalUntil = 0;
+        this.lastShotKmh.set(null);
+      }
+      if (result.goal) {
+        this.goalLabel.set(TEAM_LABELS[result.goal]);
+        goalUntil = time + 1.5;
+      } else if (time >= goalUntil || result.ball) {
+        this.goalLabel.set(null);
       }
       lastResult = result;
       this.latest = result;
@@ -208,8 +231,9 @@ export class AnalysisLoop {
       }
       this.host.analysed(result, time);
 
-      if (now - hudAt >= HUD_INTERVAL_MS) {
+      if (video.paused || now - hudAt >= HUD_INTERVAL_MS || this.ballVisible() !== !!result.ball) {
         hudAt = now;
+        this.ballVisible.set(!!result.ball);
         this.ballKmh.set(result.speed * 0.0036);
         this.positionHints.set(positionHints(result));
         this.missingLines.set(missingLines(result));
@@ -221,6 +245,13 @@ export class AnalysisLoop {
       draw(result);
     };
 
+    // Resizing the split view also changes the canvas on paused frames.
+    const resize = new ResizeObserver(() => {
+      fitCanvas(overlay);
+      this.redraw();
+    });
+    resize.observe(overlay);
+
     const onFrame = (now: number, metadata?: VideoFrameCallbackMetadata) => {
       if (cancelled) {
         return;
@@ -231,7 +262,14 @@ export class AnalysisLoop {
         return;
       }
       lastMediaTime = video.currentTime;
-      void analyse(now, frameTime(now, metadata));
+      const time = frameTime(now, metadata);
+      // A seek target can be halfway through the frame. The first still pass may
+      // already be busy when the browser reports the exact presentation time.
+      if (metadata && source === 'file' && video.paused && !video.seeking && time !== lastTime) {
+        lastTime = time;
+        stillPasses = 0;
+      }
+      void analyse(now, time);
       this.host.frameShown();
     };
 
@@ -247,12 +285,26 @@ export class AnalysisLoop {
     let stillAt = -1;
     let stillPasses = 0;
     let stillHandle = 0;
+    this.refreshStill = () => { stillPasses = 0; };
+    // Also invalidate a pending worker reply on single-frame and short forward seeks.
+    const onSeek = () => {
+      seekGeneration++;
+      lastTime = -Infinity;
+      lastMediaTime = -1;
+      stillAt = -1;
+      lastResult = null;
+      trail.length = 0;
+      goalUntil = 0;
+      this.goalLabel.set(null);
+      this.lastShotKmh.set(null);
+    };
+    if (source === 'file') video.addEventListener('seeking', onSeek);
     const onStill = (now: number) => {
       if (cancelled) {
         return;
       }
       stillHandle = requestAnimationFrame(onStill);
-      if (source === 'simulator' || !video.paused) {
+      if (source === 'simulator' || !video.paused || video.seeking) {
         return;
       }
       if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
@@ -265,6 +317,7 @@ export class AnalysisLoop {
       if (stillPasses >= STILL_FRAME_PASSES) {
         return;
       }
+      if (this.analysis.working) return;
       stillPasses++;
       // The frame callback may already have analysed this picture under its exact media time.
       const time = source === 'file' ? video.currentTime / slowMotion : lastTime;
@@ -281,7 +334,15 @@ export class AnalysisLoop {
         cancelAnimationFrame(handle);
       }
       cancelAnimationFrame(stillHandle);
+      video.removeEventListener('seeking', onSeek);
+      resize.disconnect();
+      this.latest = null;
+      this.ballVisible.set(false);
+      this.estimatedPin.set(false);
+      this.goalLabel.set(null);
+      this.lastShotKmh.set(null);
       this.redrawOverlay = null;
+      this.refreshStill = null;
       this.positionHints.set([]);
     };
   }

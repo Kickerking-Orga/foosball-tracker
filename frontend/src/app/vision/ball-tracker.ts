@@ -51,10 +51,9 @@ const MIN_SCORE_LEAD = 0.35;
 export class BallTracker {
   private state: BallState | null = null;
   private lastStrong = -Infinity;
-  private pending: { position: Point; time: number } | null = null;
+  private pending: {position: Point; time: number} | null = null;
 
-  constructor(private readonly options: BallTrackerOptions = DEFAULT_OPTIONS) {
-  }
+  constructor(private readonly options: BallTrackerOptions = DEFAULT_OPTIONS) {}
 
   reset(): void {
     this.state = null;
@@ -89,8 +88,8 @@ export class BallTracker {
       best &&
       best.sizeCost <= MAX_RELIABLE_COST &&
       (!strong[1] || strong[1].sizeCost - best.sizeCost >= MIN_SCORE_LEAD)
-      ? best
-      : null;
+        ? best
+        : null;
 
     if (state && prediction) {
       const age = Math.max(0, time - state.lastSeen);
@@ -127,14 +126,13 @@ export class BallTracker {
         return this.accept(clear, time, false);
       }
     }
-    else if (clear) {
-      return this.accept(clear, time, true);
-    }
 
     const pending = this.pending;
-    if (pending && time > pending.time && time - pending.time <= MAX_CONFIRMATION_GAP) {
+    // Confirm a fresh track before turning a single bright flash into a ball.
+    // Repeated passes at the same timestamp are used for still photos.
+    if (pending && time >= pending.time && time - pending.time <= MAX_CONFIRMATION_GAP) {
       const match = strong.find(
-        (observation) => distance(observation, pending.position) <= 2 * diameter,
+        (observation) => distance(observation, pending.position) <= diameter,
       );
       if (match) {
         return this.accept(match, time, true);

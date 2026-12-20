@@ -1,4 +1,10 @@
 import {BallDetector, DEFAULT_BALL_OPTIONS} from './ball-detector';
+import {BallTransit} from './ball-transit';
+import {ShaftBall} from './shaft-ball';
+import {CoveredTrack} from './covered-track';
+import {OccludedBall} from './occluded-ball';
+import {GoalFlight} from './goal-flight';
+import {GoalPassage} from './goal-passage';
 import {BallTracker} from './ball-tracker';
 import {rodEndPoints, tableCorners, type Calibration} from './calibration';
 import {sampleColor, type FrameData, type Rgb} from './color';
@@ -38,6 +44,9 @@ const FIELD_LINE_TOLERANCE = 10;
 const GOAL_ZONE = 70;
 /** ... once it has stayed away this long (s) ... */
 const GOAL_CONFIRM = 0.4;
+/** A sparse stream needs a few extra images to rule out a rebound. */
+const MAX_GOAL_CONFIRM = 0.6;
+const GOAL_CHECK_FRAMES = 18;
 /** ... and was moving towards the goal (mm/s), so a ball hidden by the goalie is not a goal. */
 const GOAL_MIN_SPEED = 400;
 /**
@@ -52,9 +61,9 @@ const ROD_MEMORY_SECONDS = 5;
 /** How far beyond the side walls rods are masked (mm). */
 const ROD_BEYOND_WALL = 250;
 /** Extra masked image pixels on each side of a rod, for calibration offsets and highlights. */
-const ROD_MARGIN = 2;
+const ROD_MARGIN = 1;
 /** mm/s; a faster ball is in flight and not controlled by any rod. */
-const LANE_MAX_BALL_SPEED = 2000;
+export const LANE_MAX_BALL_SPEED = 2000;
 /** Ball positions kept for classifying shots (s). */
 const HISTORY_SECONDS = 2;
 /** When measuring the table, rods are searched this far beyond their configured stroke (mm). */
@@ -70,6 +79,16 @@ export interface FrameResult {
   ball: Point | null;
   /** Smoothed or estimated ball position in table mm; not a new measurement when `ball` is null. */
   tracked: Point | null;
+  /** Tactical estimate from partial edges on either side of a figure or its shaft. */
+  estimatedPin?: boolean;
+  /** Inferred continuation behind a rod, separate from a measured ball or a front pin. */
+  coveredBall?: boolean;
+  /** A display-only reconstruction must never contribute to possession or a block. */
+  reconstructed?: boolean;
+  /** First motion streak of a newly confirmed departure, for the display buffer only. */
+  departure?: BallSample;
+  /** Index and signed head rotation in quarter-turns for a foot touching a held ball. */
+  holding?: {rod: number; tilt: number};
   /** mm/s from the tracker. */
   speed: number;
   rods: RodObservation[];
@@ -110,8 +129,8 @@ export class TableProjection {
     this.imageToField = invertMat3(this.fieldToImage);
     this.rodsToImage =
       calibration.rodEnds?.length === 4
-      ? computeHomography(rodEndPoints(profile), calibration.rodEnds.map(scale))
-      : this.fieldToImage;
+        ? computeHomography(rodEndPoints(profile), calibration.rodEnds.map(scale))
+        : this.fieldToImage;
     this.ballsToImage = interpolateHomography(
       this.fieldToImage,
       this.rodsToImage,
@@ -171,15 +190,22 @@ export class FrameAnalyzer {
   private readonly detector: BallDetector;
   private readonly tracker = new BallTracker();
   private readonly shots: ShotDetector;
+  private readonly flight: GoalFlight;
+  private readonly cover: CoveredTrack;
+  private readonly shaft: ShaftBall;
+  private lastRim: BallSample | null = null;
+  private readonly transit: BallTransit;
+  private readonly occlusion: OccludedBall;
   private readonly figures: FigureLocator;
   private lastTime: number | null = null;
-  private lastBall: { p: Point; v: Point; time: number } | null = null;
+  private lastBall: {p: Point; v: Point; time: number; interval: number} | null = null;
   private readonly history: BallSample[] = [];
-  private lastPositions: { analysis: PositionAnalysis | null; time: number } | null = null;
+  private lastPositions: {analysis: PositionAnalysis | null; time: number} | null = null;
   private goalArmed = true;
+  private passage: GoalPassage | null = null;
   private readonly lastRods = new Map<
     number,
-    { figures: number[]; raised: boolean | undefined; time: number }
+    {figures: number[]; raised: boolean | undefined; raisedForward?: boolean; time: number}
   >();
 
   constructor(
@@ -197,6 +223,11 @@ export class FrameAnalyzer {
       {...DEFAULT_BALL_OPTIONS, ballColor: calibration.ballColor},
       this.fieldLinesMask(width, height),
     );
+    this.flight = new GoalFlight(profile);
+    this.transit = new BallTransit(profile);
+    this.cover = new CoveredTrack(profile, this.projection);
+    this.shaft = new ShaftBall(profile, this.projection);
+    this.occlusion = new OccludedBall(profile, this.projection);
     this.shots = new ShotDetector(profile, {...DEFAULT_SHOT_OPTIONS, reach: laneOptions.reach});
     this.figures = new FigureLocator(
       profile,
@@ -226,25 +257,55 @@ export class FrameAnalyzer {
       (x, y) => this.ballRadiusAt(x, y),
       predicted,
     );
-    const {measurement: ball, state, restarted} = this.tracker.observe(
-      observations.map((candidate) => ({
-        ...this.projection.ballToTable(candidate),
-        sizeCost: candidate.sizeCost,
-        strong: candidate.strong,
-      })),
+    const {
+      measurement: ball,
+      state,
+      restarted,
+    } = this.tracker.observe(
+      observations
+        .map((candidate) => ({
+          ...this.projection.ballToTable(candidate),
+          sizeCost: candidate.sizeCost,
+          strong: candidate.strong,
+        }))
+        .filter(({x, y}) => {
+          // A ball centre cannot lie on a wall. Allow for partial occlusion and calibration error.
+          const margin = this.profile.ballDiameter * 0.36;
+          if (Math.min(x, y, this.profile.length - x, this.profile.width - y) < margin)
+            return false;
+          // A newly uncovered goal lip or the white base of a post can stay
+          // bright for seconds. A ball there needs an observed approach.
+          const {length, width, goalWidth, ballDiameter} = this.profile;
+          const depth = Math.min(x, length - x);
+          const postDistance = Math.abs(Math.abs(y - width / 2) - goalWidth / 2);
+          const nearGoal =
+            depth < ballDiameter || (depth < 1.5 * ballDiameter && postDistance < ballDiameter);
+          return (
+            !nearGoal ||
+            !!(predictedTable && distance(predictedTable, {x, y}) < 2 * this.profile.ballDiameter)
+          );
+        }),
       time,
       dt,
       this.profile.ballDiameter,
     );
-    const event = restarted && ball ? this.shots.startTrack(ball, time) : this.shots.push(ball, time);
+    const streaks = ball
+      ? []
+      : this.detector
+          .streaks((x, y) => this.ballRadiusAt(x, y))
+          .map((p) => this.projection.ballToTable(p));
+    const flight = this.flight.observe(ball, streaks, time);
+    const move =
+      restarted && ball ? this.shots.startTrack(ball, time) : this.shots.push(ball, time);
     if (ball && !restarted) {
       this.history.push({p: ball, t: time});
     }
     while (this.history.length > 0 && time - this.history[0]!.t > HISTORY_SECONDS) {
       this.history.shift();
     }
-    if (event && event.kind !== 'move') {
-      event.style = shotStyle(event, this.history) ?? undefined;
+    const event = move ?? flight;
+    if (move && move.kind !== 'move') {
+      move.style = shotStyle(move, this.history) ?? undefined;
     }
     if (restarted && ball) {
       this.history.length = 0;
@@ -254,27 +315,96 @@ export class FrameAnalyzer {
     const {homeColor, awayColor} = this.calibration;
     const colors = homeColor && awayColor ? {home: homeColor, away: awayColor} : null;
     const field = colors ? this.fieldColor(frame) : null;
-    const rods = colors ? this.withMemory(this.figures.locate(frame, colors, field), time) : [];
+    const recent = this.history.at(-1);
+    const measuredBall = ball ?? (recent && time - recent.t <= 0.25 ? recent.p : null);
+    const rods = colors
+      ? this.withMemory(this.figures.locate(frame, colors, field, measuredBall), time)
+      : [];
     const measured =
       measure && colors ? this.figures.measure(frame, colors, field, MEASURE_MARGIN) : null;
 
-    // Lanes only make sense while a rod controls the ball: skip them for a ball in flight and
-    // for a ball that has been gone for longer than a short occlusion by a figure.
+    if (flight) {
+      flight.style = this.occlusion.style(flight);
+      this.passage = null;
+      this.goalArmed = true;
+      const duration = time - flight.time;
+      this.lastBall = {
+        p: flight.to,
+        v: {
+          x: (flight.to.x - flight.from.x) / duration,
+          y: (flight.to.y - flight.from.y) / duration,
+        },
+        time,
+        interval: dt,
+      };
+    }
+    const goal = this.detectGoal(frame, ball, time, dt);
+    if (goal) {
+      this.flight.reset();
+      this.tracker.reset();
+    }
+
+    // A tactical estimate can explain a hold and its release, never cause a shot or goal.
     const currentSpeed = state ? Math.hypot(state.velocity.x, state.velocity.y) : 0;
+    const released = !!flight || !!goal || event?.kind === 'shot' || event?.kind === 'pass';
+    const continuing = !restarted || (ball && this.occlusion.matches(ball, time));
+    if (ball || released) this.transit.reset();
+    const search = !ball && !released && !this.passage && colors && !this.calibration.ballColor;
+    const moving = search ? this.transit.estimate(streaks, time) : null;
+    if (ball || released || moving) this.occlusion.reset();
+    if (released || moving) this.cover.reset();
+    else if (ball && state) this.cover.observe(ball, state.velocity, time, frame);
+    const covered = moving ?? (search ? this.cover.estimate(frame, rods, time) : null);
+    if (ball || moving || released) this.lastRim = null;
+    else if (covered) this.lastRim = {p: covered, t: time};
+    const lastBall = this.lastBall && time - this.lastBall.time < 0.35 ? this.lastBall.p : null;
+    const rim = this.lastRim && time - this.lastRim.t < 0.3 ? this.lastRim.p : null;
+    const pin =
+      search && !moving
+        ? this.occlusion.estimate(frame, rods, colors, time, covered ?? lastBall, streaks, {
+            speed: currentSpeed,
+            rim,
+          })
+        : null;
+
+    if (pin) this.cover.reset();
+    // A rim on the shaft is display evidence only. Never feed an inferred centre
+    // back to the motion detector, the lane analysis or the shot statistics.
+    const seed = ball ?? pin;
+    if (released || moving) this.shaft.reset();
+    else if (seed) this.shaft.observe(seed, time);
+    const shaft = search && !pin && !covered ? this.shaft.estimate(frame, rods, time) : null;
+    const evidence = ball ?? pin ?? covered;
+    if (evidence && !released && !moving) this.transit.observe(evidence, time);
+    const holding = pin
+      ? this.occlusion.holding(pin, rods)
+      : covered
+        ? this.cover.holding
+        : ball && continuing && currentSpeed <= RESTING_SPEED && !released
+          ? this.occlusion.holding(ball, rods, time)
+          : undefined;
     const estimated =
       state && currentSpeed <= RESTING_SPEED && this.onField(state.position)
-      ? state.position
-      : predictedTable;
-    const recentlySeen = state !== null && time - state.lastSeen <= LANE_MAX_LOST_TIME;
-    const anchor = ball ?? (recentlySeen ? estimated : null);
+        ? state.position
+        : predictedTable;
+    // A streak-confirmed flight supersedes the older track at the releasing foot.
+    const recentlySeen =
+      state !== null &&
+      state.lastSeen === this.lastBall?.time &&
+      time - state.lastSeen <= LANE_MAX_LOST_TIME;
+    const anchor =
+      ball ?? pin ?? covered ?? shaft ?? (!released && recentlySeen ? estimated : null);
+    // A rolling rim can cross the middle line repeatedly behind a shaft.
+    // The nearest row is not necessarily in control of that ball.
     const lanes =
-      anchor && currentSpeed <= LANE_MAX_BALL_SPEED
-      ? findLanes(anchor, rods, this.profile, this.laneOptions)
-      : null;
+      anchor && !shaft && (!covered || holding) && currentSpeed <= LANE_MAX_BALL_SPEED
+        ? findLanes(anchor, rods, this.profile, this.laneOptions)
+        : null;
+    if (pin && lanes && this.occlusion.confirmedAt(time)) this.flight.setSetup(lanes.rod, time);
     const positions =
       lanes && anchor && this.laneOptions.bestPositions
-      ? this.bestPositions(anchor, rods, lanes, time)
-      : null;
+        ? this.bestPositions(anchor, rods, lanes, time)
+        : null;
     if (!positions) {
       this.lastPositions = null;
     }
@@ -284,16 +414,16 @@ export class FrameAnalyzer {
       straightShotGaps(anchor.x, lanes.rod, rods, this.profile).some(
         (gap) => anchor.y >= gap.from && anchor.y <= gap.to,
       );
-    const goal = this.detectGoal(ball, time);
-    if (goal) {
-      this.tracker.reset();
-    }
-
     return {
       time,
       ball,
-      tracked: ball ? (state?.position ?? ball) : goal ? null : estimated,
-      speed: currentSpeed,
+      tracked: ball ? (state?.position ?? ball) : anchor,
+      estimatedPin: !!pin,
+      coveredBall: !!(covered || shaft) && !pin,
+      reconstructed: !!shaft,
+      departure: moving ? this.transit.departure : undefined,
+      holding,
+      speed: pin ? 0 : currentSpeed,
       rods,
       lanes,
       positions,
@@ -331,19 +461,47 @@ export class FrameAnalyzer {
    * A ball that disappears into a goal mouth while moving towards it scores. Its velocity comes
    * from the last two detections: the smoothed track lags behind a hard shot.
    */
-  private detectGoal(ball: Point | null, time: number): Team | null {
+  private detectGoal(
+    frame: FrameData,
+    ball: Point | null,
+    time: number,
+    interval: number,
+  ): Team | null {
     if (ball) {
-      this.lastBall = {p: ball, v: this.rawVelocity(), time};
+      this.lastBall = {p: ball, v: this.rawVelocity(), time, interval};
       this.goalArmed = true;
+      this.passage = this.watchGoalLine(frame, ball, time);
       return null;
     }
     const last = this.lastBall;
-    if (!last || !this.goalArmed || time - last.time < GOAL_CONFIRM) {
+    if (!last || !this.goalArmed) return null;
+    const wait = Math.max(
+      GOAL_CONFIRM,
+      Math.min(MAX_GOAL_CONFIRM, GOAL_CHECK_FRAMES * last.interval),
+    );
+    if (time - last.time < wait) {
+      this.passage?.observe(frame, time);
       return null;
+    }
+    if (this.passage?.confirmed) {
+      this.goalArmed = false;
+      return this.passage.scorer;
     }
     const mouth = goalMouth(this.profile);
     const r = this.profile.ballDiameter / 2;
-    const {p, v} = last;
+    const {p} = last;
+    let v = last.v;
+    // A slowly rolling ball can advance by less than one pixel in its last
+    // frame. Use a longer baseline if several measurements agree near the line.
+    if (Math.abs(v.x) < GOAL_MIN_SPEED && Math.min(p.x, this.profile.length - p.x) < GOAL_ZONE) {
+      const start = this.history.find((s) => s.t >= last.time - VELOCITY_GAP);
+      if (start && last.time - start.t >= 0.06) {
+        v = {
+          x: (p.x - start.p.x) / (last.time - start.t),
+          y: (p.y - start.p.y) / (last.time - start.t),
+        };
+      }
+    }
     // The goal the ball is heading for and how far it still had to go.
     const towardsHome = v.x < -GOAL_MIN_SPEED;
     const towardsAway = v.x > GOAL_MIN_SPEED;
@@ -351,16 +509,39 @@ export class FrameAnalyzer {
       return null;
     }
     const distance = towardsHome ? p.x : this.profile.length - p.x;
-    if (distance > GOAL_ZONE + Math.abs(v.x) * GOAL_LOOKAHEAD) {
+    // Outside the immediate goal area a slow ball hidden behind the keeper
+    // must not be extrapolated farther in time than its measured velocity.
+    if (distance > GOAL_ZONE && distance > Math.abs(v.x) * VELOCITY_GAP) return null;
+    if (distance > Math.min(this.profile.length / 5, GOAL_ZONE + Math.abs(v.x) * GOAL_LOOKAHEAD)) {
       return null;
     }
     const y = p.y + (v.y * distance) / Math.abs(v.x);
-    if (y < mouth.min - r || y > mouth.max + r) {
+    // For a long extrapolation the whole centreline must point through the mouth.
+    const tolerance = distance > GOAL_ZONE ? 0 : r;
+    if (y < mouth.min - tolerance || y > mouth.max + tolerance) {
       return null;
     }
     this.goalArmed = false;
     // A ball in the home goal is a goal for the away team.
     return towardsHome ? 'away' : 'home';
+  }
+
+  private watchGoalLine(frame: FrameData, ball: Point, time: number): GoalPassage | null {
+    // The extra check is specific to a white ball that actually approached the mouth.
+    const {length, ballDiameter} = this.profile;
+    if (this.calibration.ballColor || Math.min(ball.x, length - ball.x) > GOAL_ZONE) return null;
+    const mouth = goalMouth(this.profile);
+    if (ball.y < mouth.min || ball.y > mouth.max) return null;
+    const start = this.history.find((s) => s.t >= time - DEFAULT_SHOT_OPTIONS.maxGap);
+    const direction = ball.x < length / 2 ? -1 : 1;
+    if (!start || (ball.x - start.p.x) * direction < ballDiameter / 2) return null;
+    return new GoalPassage(
+      frame,
+      this.profile,
+      ball,
+      (p) => this.projection.ballToImage(p),
+      direction < 0 ? 'away' : 'home',
+    );
   }
 
   /** Velocity between the last two detections (mm/s), zero if they are too far apart. */
@@ -374,13 +555,20 @@ export class FrameAnalyzer {
 
   reset(): void {
     this.lastRods.clear();
+    this.lastRim = null;
     this.history.length = 0;
     this.lastPositions = null;
     this.lastBall = null;
+    this.passage = null;
     this.goalArmed = true;
     this.detector.reset();
     this.tracker.reset();
     this.shots.reset();
+    this.flight.reset();
+    this.occlusion.reset();
+    this.cover.reset();
+    this.shaft.reset();
+    this.transit.reset();
     this.lastTime = null;
   }
 
@@ -393,14 +581,20 @@ export class FrameAnalyzer {
     return rods.map((observation) => {
       const {rod} = observation;
       if (observation.figures.length > 0) {
-        const {figures, raised} = observation;
-        this.lastRods.set(rod.index, {figures, raised, time});
+        const {figures, raised, raisedForward} = observation;
+        this.lastRods.set(rod.index, {figures, raised, raisedForward, time});
         return observation;
       }
       const last = this.lastRods.get(rod.index);
       const recent = last && time - last.time <= ROD_MEMORY_SECONDS ? last : null;
       const figures = recent?.figures ?? rod.figures;
-      return {rod, figures, seen: figures.map(() => false), raised: recent?.raised};
+      return {
+        rod,
+        figures,
+        seen: figures.map(() => false),
+        raised: recent?.raised,
+        raisedForward: recent?.raisedForward,
+      };
     });
   }
 
@@ -447,7 +641,7 @@ export class FrameAnalyzer {
       if (marking.kind === 'dot') {
         const scale = this.projection.pixelsPerMm(marking.center);
         const c = toImage(marking.center);
-        markSegment(mask, width, height, c, c, (marking.radius + tolerance) * scale);
+        markSegment(mask, width, height, c, c, (marking.radius + tolerance) * scale, 2);
         continue;
       }
       const path = markingPath(marking);
@@ -478,9 +672,14 @@ export class FrameAnalyzer {
       {x: 0, y: W},
     ];
     const field = convexHull([
-                               ...corners.map((p) => this.projection.toImage(p)),
-                               ...corners.map((p) => this.projection.ballToImage(p)),
-                             ]);
+      ...corners.map((p) => this.projection.toImage(p)),
+      ...corners.map((p) => this.projection.ballToImage(p)),
+    ]);
+    // Only the area inside the raised rim is visible. From behind a goal the
+    // near wall otherwise contributes the cabinet, score counters and glare.
+    const rim = corners.map((p) =>
+      this.projection.toImageAtHeight(p, this.profile.cabinet.wallHeight),
+    );
     const {rodHeight} = this.profile;
     const radius = this.profile.rodDiameter / 2 + 1;
     const rods = this.profile.rods.map((rod) => {
@@ -513,7 +712,11 @@ export class FrameAnalyzer {
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const p = {x: x + 0.5, y: y + 0.5};
-        if (insideConvexPolygon(field, p) && !rods.some((rod) => insideConvexPolygon(rod, p))) {
+        if (
+          insideConvexPolygon(field, p) &&
+          insideConvexPolygon(rim, p) &&
+          !rods.some((rod) => insideConvexPolygon(rod, p))
+        ) {
           mask[y * width + x] = 1;
         }
       }
@@ -530,6 +733,7 @@ function markSegment(
   a: Point,
   b: Point,
   radius: number,
+  marking = 1,
 ): void {
   const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - radius));
   const x1 = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x) + radius));
@@ -544,7 +748,7 @@ function markSegment(
       const py = y + 0.5 - a.y;
       const t = length2 > 0 ? Math.max(0, Math.min(1, (px * dx + py * dy) / length2)) : 0;
       if (Math.hypot(px - t * dx, py - t * dy) <= radius) {
-        mask[y * width + x] = 1;
+        mask[y * width + x] = Math.max(mask[y * width + x]!, marking);
       }
     }
   }

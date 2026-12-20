@@ -1,0 +1,96 @@
+import {describe, expect, it} from 'vitest';
+import {autoCalibrate} from './auto-calibration';
+import {rodEndPoints, tableCorners} from './calibration';
+import {applyHomography, computeHomography, distance, type Point} from './geometry';
+import {LEONHART_PRO_TOURNAMENT as table} from './leonhart';
+import {findRodEnds} from './rod-calibration';
+
+/** An independently projected table with a shaded pitch, dark shafts and a hidden near goal. */
+function scene(elevation: number, roll: number) {
+  const {length: L, width: W, rodHeight} = table;
+  const width = 480,
+    height = 360;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const corners = tableCorners(table);
+  function project(p: Point, z = 0) {
+    const x = p.x - L / 2,
+      y = p.y - W / 2;
+    const c = Math.cos(elevation),
+      s = Math.sin(elevation);
+    const scale = 390 / (1600 - x * c - z * s);
+    const v = x * s - z * c;
+    return {
+      x: width / 2 + scale * (y * Math.cos(roll) - v * Math.sin(roll)),
+      y: height / 2 + scale * (y * Math.sin(roll) + v * Math.cos(roll)),
+    };
+  }
+  const floor = computeHomography(
+    corners.map((p) => project(p)),
+    corners,
+  );
+  const shafts = computeHomography(
+    corners.map((p) => project(p, rodHeight)),
+    corners,
+  );
+  for (let i = 0; i < width * height; i++) {
+    const pt = {x: (i % width) + 0.5, y: Math.floor(i / width) + 0.5};
+    const p = applyHomography(floor, pt);
+    let rgb = [25, 20, 20];
+    if (p.x >= 0 && p.x < L - 75 && p.y >= 0 && p.y < W) {
+      const shade = 78 + (52 * p.x) / L;
+      rgb = [shade, shade + 9, shade - 5];
+      if (
+        p.x < 6 ||
+        p.y < 6 ||
+        p.y > W - 6 ||
+        Math.abs(Math.hypot(p.x - L / 2, p.y - W / 2) - 90) < 4
+      ) {
+        rgb = [200, 200, 200];
+      }
+    }
+    const q = applyHomography(shafts, pt);
+    const rod = table.rods.find((r) => Math.abs(q.x - r.x) < 22);
+    if (rod && q.y > -100 && q.y < W + 100) {
+      if (Math.abs(q.x - rod.x) < 8) rgb = [38, 38, 38];
+      if (rod.figures.some((y) => Math.abs(y - q.y) < 18)) {
+        rgb = rod.team === 'home' ? [25, 25, 20] : [145, 175, 82];
+      }
+    }
+    data.set([...rgb, 255], 4 * i);
+  }
+  const normal = (p: Point) => ({x: p.x / width, y: p.y / height});
+  return {
+    frame: {data, width, height},
+    corners: corners.map((p) => normal(project(p))),
+    rodEnds: rodEndPoints(table).map((p) => normal(project(p, rodHeight))),
+  };
+}
+
+describe('camera calibration on a shaded pitch', () => {
+  it.each([
+    [0.92, 0],
+    [1.08, 1.5],
+    [0.97, -1.34],
+  ])('recovers the hidden end and shaft plane at elevation %f, roll %f', (elevation, roll) => {
+    const {frame, corners, rodEnds} = scene(elevation, roll);
+    const cal = autoCalibrate(frame, table)!;
+    expect(cal).not.toBeNull();
+    // A half-turn can swap the team names. The rods and colours must turn with the corners.
+    const offset = distance(cal.corners[0]!, corners[0]!) < 0.02 ? 0 : 2;
+    for (let i = 0; i < 4; i++) {
+      const expected = (i + offset) % 4;
+      expect(distance(cal.corners[i]!, corners[expected]!)).toBeLessThan(0.01);
+      expect(distance(cal.rodEnds![i]!, rodEnds[expected]!)).toBeLessThan(0.01);
+    }
+    const dark = offset ? cal.awayColor : cal.homeColor;
+    const green = offset ? cal.homeColor : cal.awayColor;
+    expect(dark!.g).toBeLessThan(45);
+    expect(green!.g).toBeGreaterThan(150);
+  });
+  it('does not fit an imaginary rod plane on a blank image', () => {
+    const {frame, corners} = scene(0.95, 0);
+    frame.data.fill(100);
+    expect(findRodEnds(frame, table, corners)).toBeNull();
+    expect(autoCalibrate(frame, table)).toBeNull();
+  });
+});

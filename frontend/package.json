@@ -21,14 +21,18 @@
     "@angular/platform-browser": "^22.2.0",
     "@angular/router": "^22.2.0",
     "@angular/service-worker": "^22.2.0",
+    "hls.js": "^1.7.5",
     "idb": "^8.0.4",
+    "mediabunny": "^1.66.8",
     "rxjs": "~7.8.0",
+    "three": "^0.187.0",
     "tslib": "^2.3.0"
   },
   "devDependencies": {
     "@angular/build": "^22.2.6",
     "@angular/cli": "^22.2.6",
     "@angular/compiler-cli": "^22.2.0",
+    "@types/three": "^0.187.0",
     "jsdom": "^30.0.0",
     "playwright-core": "^1.65.0",
     "prettier": "^3.8.1",

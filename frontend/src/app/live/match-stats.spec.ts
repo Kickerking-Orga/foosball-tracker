@@ -1,0 +1,161 @@
+import {describe, it, expect} from 'vitest';
+import {TABLE} from '../vision/active-table';
+import {Scouting} from '../vision/scouting';
+import type {FrameResult} from '../vision/frame-analyzer';
+import type {ShotEvent} from '../vision/shot-detector';
+import {assignSlot, MatchStats, relativeFrame} from './match-stats';
+import {VideoIndex} from './video-index';
+import {mediaUrl} from './stream-source';
+import {editGameData} from '../games/game-review';
+
+const five = TABLE.rods[4]!;
+function frame(time: number, extras: Partial<FrameResult> = {}): FrameResult {
+  return {
+    time,
+    ball: null,
+    tracked: null,
+    rods: [],
+    measured: null,
+    speed: 0,
+    straightOpen: false,
+    event: null,
+    goal: null,
+    positions: null,
+    lanes: null,
+    ...extras,
+  };
+}
+function at(time: number, index: number, delta = 0) {
+  const rod = TABLE.rods[index]!;
+  return frame(time, {ball: {x: rod.x + delta, y: 260}, lanes: {rod, lanes: []}});
+}
+const event: ShotEvent = {
+  kind: 'pass',
+  time: 4,
+  rod: five,
+  bank: false,
+  speedKmh: 8,
+  from: {x: five.x, y: 260},
+  to: {x: five.x - 180, y: 257},
+};
+
+describe('reviewing possession and movement', () => {
+  it('distinguishes an intercepted five-to-three pass from a goal attempt', () => {
+    const s = new Scouting(TABLE);
+    s.add(frame(4.1, {event}));
+    s.add(at(4.2, 3));
+    s.add(frame(5, {event: {...event, kind: 'shot', time: 4.9}}));
+    expect(s.snapshot().passes).toMatchObject([
+      {receivedBy: 'midfield', outcome: 'intercepted', success: false},
+    ]);
+    expect(s.snapshot().shots).toHaveLength(1);
+  });
+  it('does not count a sideways pull or an unseen reception as a lost pass', () => {
+    const s = new Scouting(TABLE);
+    s.add(frame(4, {event: {...event, to: {x: five.x - 15, y: 590}}}));
+    expect(s.snapshot().passes).toHaveLength(0);
+    s.add(frame(4.1, {event}));
+    s.add(
+      frame(5, {tracked: {x: TABLE.rods[2]!.x, y: 260}, lanes: {rod: TABLE.rods[2]!, lanes: []}}),
+    );
+    s.add(frame(6.5));
+    expect(s.snapshot().passes[0]?.outcome).toBe('unseen');
+    expect(s.report().passes).toBe(0);
+  });
+  it('labels inferred transfers and waits for manual confirmation for player statistics', () => {
+    const s = new MatchStats(TABLE);
+    for (const f of [at(0, 4), at(0.1, 4), at(0.34, 2), at(0.44, 2), at(0.52, 2)]) s.add(f);
+    const data = {teams: s.snapshot()};
+    const p = data.teams.away.passes[0]!;
+    expect(p).toMatchObject({inferred: true, success: true, time: 0.1});
+    const revised = editGameData(
+      data,
+      {time: p.time!, team: 'away', kind: 'pass'},
+      {action: 'success', success: true},
+    );
+    expect(revised.teams.away.passes[0]?.inferred).toBeUndefined();
+  });
+  it('requires control, no pause or shot and sustained contact to infer an interception', () => {
+    for (const samples of [
+      [at(0.3, 3), at(0.36, 3)],
+      [at(0.3, 3), at(0.4, 3, 33), at(0.45, 3, 48)],
+      [at(5, 3), at(5.1, 3), at(5.2, 3)],
+      [frame(0.2, {event: {...event, kind: 'shot'}}), at(0.3, 3), at(0.4, 3), at(0.5, 3)],
+    ]) {
+      const s = new Scouting(TABLE);
+      for (const f of [at(0, 4), at(0.1, 4), ...samples]) s.add(f);
+      expect(s.snapshot().passes).toHaveLength(0);
+    }
+    const s = new Scouting(TABLE);
+    for (const f of [at(0, 4), at(0.1, 4), at(0.3, 3), at(0.4, 3), at(0.5, 3)]) s.add(f);
+    expect(s.snapshot().passes).toMatchObject([{inferred: true, outcome: 'intercepted'}]);
+    expect(s.report().passes).toBe(0);
+  });
+  it('excludes a central restart after a gap and distinguishes a rebound at the three', () => {
+    const s = new Scouting(TABLE);
+    for (const f of [at(0, 4), at(0.16, 4), at(0.69, 3), at(0.79, 3), at(0.89, 3)]) s.add(f);
+    expect(s.snapshot().passes).toHaveLength(0);
+    for (const f of [at(2, 4), at(2.15, 4), at(2.42, 2), at(2.52, 2), at(2.64, 3), at(2.74, 3)])
+      s.add(f);
+    expect(s.snapshot().passes).toMatchObject([
+      {success: false, returnedFromAttack: true, outcome: 'intercepted'},
+    ]);
+  });
+
+  it('resumes a stopped scan without counting previous events twice', () => {
+    const first = new MatchStats(TABLE),
+      second = new MatchStats(TABLE);
+    const shot = frame(5, {event: {...event, kind: 'shot'}});
+    first.add(shot);
+    second.resume(first.snapshot(), 5);
+    second.add(shot);
+    second.add(frame(9, {event: {...event, kind: 'shot', time: 8}}));
+    expect(second.snapshot().away.shots?.map((s) => s.time)).toEqual([4, 8]);
+  });
+});
+
+describe('live sources and archive', () => {
+  it('shifts shots, movement, pin and goal chapters together at record start', () => {
+    const index = new VideoIndex();
+    index.startLive(TABLE, 3);
+    const shot: ShotEvent = {...event, kind: 'shot', trail: [{p: event.from, t: 4}]};
+    index.observe(frame(2, {goal: 'home'}));
+    index.observe(
+      frame(3.9, {estimatedPin: true, tracked: shot.from, holding: {rod: 4, tilt: 0.6}}),
+    );
+    index.observe(frame(4.05, {event: shot}));
+    index.observe(frame(4.5, {goal: 'away'}));
+    const g = index.goals()[0]!;
+    expect(g.shot?.time).toBe(1);
+    expect(g.shot?.trail?.[0]?.t).toBe(1);
+    expect(g.poses[0]?.holding?.tilt).toBe(0.6);
+    expect(g.at).toBeCloseTo(1.05);
+    expect(index.snapshot()?.away.shots?.[0]).toMatchObject({time: 1, scored: true});
+    expect(relativeFrame(frame(5, {event: shot}), 4.5).event).toBeNull();
+    index.startLive(TABLE, 10);
+    expect(index.goals()).toHaveLength(0);
+  });
+  it('moves a player between sides without duplicating them', () => {
+    const previous = {
+      homeAttackId: 'x',
+      homeDefenseId: null,
+      awayAttackId: null,
+      awayDefenseId: 'y',
+    };
+    const next = assignSlot(previous, 'awayAttackId', 'x');
+    expect(next).toEqual({...previous, homeAttackId: null, awayAttackId: 'x'});
+    expect(previous.homeAttackId).toBe('x');
+  });
+  it('requires direct media and rejects credentials and platform pages', () => {
+    for (const url of [
+      'https://twitch.tv/game',
+      'https://youtu.be/abcd',
+      'https://www.youtube.com/watch?v=12',
+      'https://x:y@video.example.org/stream',
+      'file:///movie',
+      'data:,test',
+    ])
+      expect(() => mediaUrl(url)).toThrow();
+    expect(mediaUrl(' https://example.org/a.m3u8?x=3 ').pathname).toBe('/a.m3u8');
+  });
+});

@@ -1,5 +1,5 @@
 import {distance, type Point} from './geometry';
-import type {ShotStyle} from './shot-style';
+import type {BallSample, ShotStyle} from './shot-style';
 import {
   attackDirection,
   controllingRod,
@@ -25,6 +25,8 @@ export interface ShotEvent {
   heading?: Point;
   /** Set-up and line of the shot, added by the frame analyser. */
   style?: ShotStyle;
+  /** Observed motion streaks in chronological order, for reviewing a blurred shot. */
+  trail?: BallSample[];
 }
 
 export interface ShotDetectorOptions {

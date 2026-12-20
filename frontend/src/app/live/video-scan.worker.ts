@@ -1,0 +1,96 @@
+/// <reference lib="webworker" />
+import {BlobSource, Input, MATROSKA, MP4, QTFF, VideoSampleSink, WEBM} from 'mediabunny';
+import {restoreDeparture} from './departure';
+import {bridgeHeldBall} from './held-ball';
+import {ShaftHold, SHAFT_WINDOW} from './shaft-hold';
+import {MatchStats} from './match-stats';
+import {FrameAnalyzer} from '../vision/frame-analyzer';
+import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
+import {
+  framePose,
+  bridgePass,
+  type Pose,
+  GoalCollector,
+  type ScanMessage,
+  type ScanRequest,
+} from './goal-chapters';
+
+const send = (message: ScanMessage) => postMessage(message);
+
+// Decode in presentation order. Playback rate, seeking and 3D rendering have no
+// influence on the input frames of this separate analysis.
+addEventListener('message', async ({data}: MessageEvent<ScanRequest>) => {
+  const {file, profile, calibration, width, height, factor} = data;
+  const input = new Input({formats: [MP4, QTFF, WEBM, MATROSKA], source: new BlobSource(file)});
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) return send({type: 'unavailable'});
+    const context = new OffscreenCanvas(width, height).getContext('2d', {
+      willReadFrequently: true,
+    })!;
+    const analyzer = new FrameAnalyzer(profile, calibration, width, height, {
+      ...DEFAULT_LANE_OPTIONS,
+      bestPositions: false,
+      shots: false,
+      bankShots: false,
+      passes: false,
+    });
+    const shaft = new ShaftHold(profile, analyzer.projection, factor);
+    const goals = new GoalCollector(factor, profile, shaft);
+    const stats = new MatchStats(profile);
+    let lastStats = -Infinity;
+    let frames = 0,
+      last = 0;
+    // Warm up the same detector on real preceding frames after a seek. Keep only a small
+    // window around the target for stepping, independent of the full scan and its statistics.
+    const target = data.previewAt;
+    const poses: Pose[] = [];
+    const from = target === undefined ? undefined : Math.max(0, target - SHAFT_WINDOW * factor);
+    const to = target === undefined ? undefined : target + SHAFT_WINDOW * factor;
+    for await (const sample of new VideoSampleSink(track).samples(from, to)) {
+      const time = sample.timestamp;
+      try {
+        sample.draw(context, 0, 0, width, height);
+      } finally {
+        sample.close();
+      }
+      const result = analyzer.process(context.getImageData(0, 0, width, height), time / factor);
+      poses.push(framePose(result, time));
+      if (result.departure) restoreDeparture(poses, result.departure, factor);
+      bridgePass(poses, factor, profile.ballDiameter);
+      bridgeHeldBall(poses, factor, profile);
+      shaft.bridge(poses);
+      if (target !== undefined) {
+        // Decode further only while the paused picture belongs to an unresolved hold.
+        if (time >= target + 0.55 * factor && poses[shaft.cut(poses)]!.time > target) break;
+        continue;
+      }
+      stats.add(result);
+      const goal = goals.push(result);
+
+      frames++;
+      if (goal || time - last >= 1 || frames === 1) {
+        last = time;
+        const teams = goal || time - lastStats >= 3 ? stats.snapshot() : undefined;
+        if (teams) lastStats = time;
+        const cut = goal ? poses.length : shaft.cut(poses);
+        send({type: 'progress', time, frames, teams, poses: poses.splice(0, cut)});
+        if (goal) send({type: 'goal', goal});
+      }
+    }
+    if (target !== undefined)
+      return send({
+        type: 'preview',
+        poses: poses.filter(
+          (p) => p.time >= target - 0.7 * factor && p.time <= target + 0.55 * factor,
+        ),
+      });
+    if (poses.length) send({type: 'progress', time: poses.at(-1)!.time, frames, poses});
+    send(frames ? {type: 'done', frames, teams: stats.snapshot()} : {type: 'unavailable'});
+  } catch (error) {
+    console.warn('Hintergrundanalyse des Videos nicht verfügbar', error);
+    send({type: 'unavailable'});
+  } finally {
+    input.dispose();
+  }
+});

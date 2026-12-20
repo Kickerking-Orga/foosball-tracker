@@ -1,8 +1,15 @@
-import {orderCorners, type Calibration} from './calibration';
+import {swapSides, tableCorners, turnCorners, orderCorners, type Calibration} from './calibration';
 import {luminance, type FrameData, type Rgb} from './color';
 import {TableProjection} from './frame-analyzer';
 import {findRodEnds} from './rod-calibration';
-import {convexHull, insideConvexPolygon, type Point} from './geometry';
+import {
+  distance,
+  computeHomography,
+  applyHomography,
+  convexHull,
+  insideConvexPolygon,
+  type Point,
+} from './geometry';
 import type {Team, TableProfile} from './table';
 
 /** The picture is searched on a grid about this many cells wide. */
@@ -13,12 +20,8 @@ const FIELD_TOLERANCE = 35;
 const CLOSE_CELLS = 3;
 /** Thin field-coloured fringes (rod edges, shadows) are cut off by shrinking this far first (cells). */
 const OPEN_CELLS = 2;
-/**
- * Colour samples across the rod axis, within the rod's width (mm): on a figure they hit its body,
- * elsewhere the rod metal, which is left out. Further out, at the rod's edges, the blend of metal
- * and field outnumbers the figures, seen from above.
- */
-const CHEST_OFFSETS = [-5, 0, 5];
+/** Sample across the rod (mm), including the visible body either side of dark metal. */
+const CHEST_OFFSETS = [-24, -16, 0, 16, 24];
 /** Near the side walls a camera at an angle sees the wall instead of the figures (share of width). */
 const WALL_MARGIN = 0.15;
 /** Two team colours closer than this cannot be told apart (RGB distance). */
@@ -49,10 +52,10 @@ const MIN_CLEAN_SHARE = 0.15;
 const MAX_CORNER_SHIFT = 0.06;
 
 /**
- * Finds the four corners of the playing field (frame pixels) from its colour, or null. Assumes
- * the field fills the middle of the picture; the order of the corners is left to the caller.
+ * Finds the four field corners in frame pixels, or null. Assumes the pitch covers the middle
+ * of the image. With a profile, returns table order and checks the centre circle for occlusion.
  */
-export function findFieldCorners(frame: FrameData): Point[] | null {
+export function findFieldCorners(frame: FrameData, profile?: TableProfile): Point[] | null {
   const step = Math.max(1, Math.round(frame.width / GRID_WIDTH));
   const gw = Math.floor(frame.width / step);
   const gh = Math.floor(frame.height / step);
@@ -66,14 +69,15 @@ export function findFieldCorners(frame: FrameData): Point[] | null {
   for (let gy = 0; gy < gh; gy++) {
     for (let gx = 0; gx < gw; gx++) {
       const [r, g, b] = pixel(gx, gy);
-      if (rgbDistance(r, g, b, field) <= FIELD_TOLERANCE) {
+      if (fieldDistance(r, g, b, field) <= FIELD_TOLERANCE) {
         mask[gy * gw + gx] = 1;
       }
     }
   }
 
-  // Closing bridges rods and lines, opening then removes thin fringes that touch the field.
-  const closed = erode(dilate(mask, gw, gh, CLOSE_CELLS), gw, gh, CLOSE_CELLS);
+  // Remove sparse reflections before bridging the rods on low-contrast fields.
+  const open = mutedGreen(field) ? dilate(erode(mask, gw, gh, 1), gw, gh, 1) : mask;
+  const closed = erode(dilate(open, gw, gh, CLOSE_CELLS), gw, gh, CLOSE_CELLS);
   const opened = dilate(erode(closed, gw, gh, OPEN_CELLS), gw, gh, OPEN_CELLS);
   const region = componentAt(opened, gw, gw >> 1, gh >> 1);
   if (!region) {
@@ -93,9 +97,18 @@ export function findFieldCorners(frame: FrameData): Point[] | null {
   for (const search of EDGE_SEARCH) {
     refined = refineCorners(frame, refined, field, search * frame.width) ?? refined;
   }
-  return farFrom(refined, quad, MAX_CORNER_SHIFT * Math.hypot(frame.width, frame.height))
-         ? quad
-         : refined;
+  const limit = mutedGreen(field) ? 0.1 : MAX_CORNER_SHIFT;
+  const result = farFrom(refined, quad, limit * Math.hypot(frame.width, frame.height))
+    ? quad
+    : refined;
+  if (!profile) return result;
+  const ordered = orderCorners(result, 1);
+  // From behind a goal foreshortening can make the goal lines look longer than the sides.
+  return (
+    extrapolateHiddenGoal(frame, profile, ordered, field) ??
+    extrapolateHiddenGoal(frame, profile, turnCorners(ordered), field) ??
+    ordered
+  );
 }
 
 /**
@@ -127,9 +140,12 @@ function refineCorners(
     }
     const points: Point[] = [];
     const clean: Point[] = [];
+    const whites: Point[] = [];
     for (let k = 0; k < EDGE_SAMPLES; k++) {
       const t = EDGE_MARGIN + ((1 - 2 * EDGE_MARGIN) * k) / (EDGE_SAMPLES - 1);
       const at = {x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t};
+      const white = mutedGreen(field) ? brightEdge(frame, at, normal, field, search) : null;
+      if (white) whites.push(white);
       const edge = edgeOffset(frame, at, normal, field, search);
       if (!edge) {
         continue;
@@ -141,9 +157,10 @@ function refineCorners(
       }
     }
     lines.push(
-      fitLine(clean, EDGE_SAMPLES * MIN_CLEAN_SHARE) ??
-      fitLine(points, EDGE_SAMPLES * MIN_EDGE_SHARE) ??
-      lineThrough(a, b)!,
+      fitLine(whites, EDGE_SAMPLES * MIN_EDGE_SHARE) ??
+        fitLine(clean, EDGE_SAMPLES * MIN_CLEAN_SHARE) ??
+        fitLine(points, EDGE_SAMPLES * MIN_EDGE_SHARE) ??
+        lineThrough(a, b)!,
     );
   }
   const corners: Point[] = [];
@@ -155,6 +172,30 @@ function refineCorners(
     corners.push(corner);
   }
   return corners;
+}
+
+/** On a muted pitch with white boundary lines, find a peak backed by darker turf. */
+function brightEdge(
+  frame: FrameData,
+  at: Point,
+  n: Point,
+  field: Rgb,
+  search: number,
+): Point | null {
+  let best = field.g + 36;
+  let p = null;
+  for (let i = search; i >= -search; i -= EDGE_STEP) {
+    const c = sampleRgb(frame, at.x + n.x * i, at.y + n.y * i);
+    if (!c || !isMetalOrWhite(c.r, c.g, c.b)) continue;
+    const value = luminance(c.r, c.g, c.b);
+    if (value <= best) continue;
+    const inside = i - Math.max(2, frame.width * 0.006);
+    const inner = sampleRgb(frame, at.x + n.x * inside, at.y + n.y * inside);
+    if (!inner || inner.g < inner.r || luminance(inner.r, inner.g, inner.b) > value - 30) continue;
+    best = value;
+    p = {x: at.x + n.x * i, y: at.y + n.y * i};
+  }
+  return p;
 }
 
 /**
@@ -169,12 +210,12 @@ function edgeOffset(
   normal: Point,
   field: Rgb,
   search: number,
-): { offset: number; underRod: boolean } | null {
+): {offset: number; underRod: boolean} | null {
   const run = Math.round(EDGE_RUN / EDGE_STEP);
   const distances: number[] = [];
   for (let s = search; s >= -search; s -= EDGE_STEP) {
     const c = sampleRgb(frame, at.x + normal.x * s, at.y + normal.y * s);
-    distances.push(c ? rgbDistance(c.r, c.g, c.b, field) : Infinity);
+    distances.push(c ? fieldDistance(c.r, c.g, c.b, field) : Infinity);
   }
   for (let i = 1; i + run <= distances.length; i++) {
     if (distances[i - 1]! <= FIELD_TOLERANCE) {
@@ -257,8 +298,8 @@ function fitLine(points: Point[], minInliers: number): Line | null {
 function lineThrough(a: Point, b: Point): Line | null {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   return length < 1e-6
-         ? null
-         : {point: a, direction: {x: (b.x - a.x) / length, y: (b.y - a.y) / length}};
+    ? null
+    : {point: a, direction: {x: (b.x - a.x) / length, y: (b.y - a.y) / length}};
 }
 
 function distanceTo(line: Line, p: Point): number {
@@ -302,24 +343,25 @@ function sampleRgb(frame: FrameData, x: number, y: number): Rgb | null {
 }
 
 /**
- * Complete calibration of a frame without any tap: field corners, orientation as for tapped
- * corners, rod ends (if the rods are found), team colours and the white ball. Null if the field or the team colours are not found.
+ * Calibrates a frame automatically when the pitch, rods and both teams are identifiable.
  * The rod layout is the same from both ends, so a home side guessed the wrong way round only
  * swaps the team names, not the lines.
  */
 export function autoCalibrate(frame: FrameData, profile: TableProfile): Calibration | null {
-  const found = findFieldCorners(frame);
+  const found = findFieldCorners(frame, profile);
   if (!found) {
     return null;
   }
-  const corners = orderCorners(
-    found.map((p) => ({x: p.x / frame.width, y: p.y / frame.height})),
-    frame.width / frame.height,
-  );
-  // The rod ends make figures and rod masks fit the picture, especially from an angle.
-  const rodEnds = findRodEnds(frame, profile, corners) ?? undefined;
-  const colors = findTeamColors(frame, profile, {corners, rodEnds});
-  return colors ? {corners, rodEnds, homeColor: colors.home, awayColor: colors.away} : null;
+  const normalized = found.map((p) => ({x: p.x / frame.width, y: p.y / frame.height}));
+  for (const corners of [normalized, turnCorners(normalized)]) {
+    // Without a coherent rod pattern there may be a hand over the field. Let the next
+    // frame retry instead of storing a spurious angle and colours for the whole video.
+    const rodEnds = findRodEnds(frame, profile, corners);
+    if (!rodEnds) continue;
+    const colors = findTeamColors(frame, profile, {corners, rodEnds});
+    if (colors) return {corners, rodEnds, homeColor: colors.home, awayColor: colors.away};
+  }
+  return null;
 }
 
 /**
@@ -361,18 +403,28 @@ export function findTeamColors(
       }
     }
   }
-  const home = dominantOf(samples.home);
-  const away = dominantOf(samples.away);
+  const home = dominantOf(samples.home, samples.away, field);
+  const away = dominantOf(samples.away, samples.home, field);
   if (!home || !away) {
     return null;
   }
   return rgbDistance(home.r, home.g, home.b, away) >= MIN_TEAM_CONTRAST ? {home, away} : null;
 }
 
-/**
- * Plain RGB distance. Unlike `colorDistance` it weighs brightness fully: the blue-green field is
- * so unsaturated that by hue alone it would match a dark floor or black figures.
- */
+function mutedGreen(ref: Rgb): boolean {
+  return ref.g - Math.max(ref.r, ref.b) >= 4 && ref.g - Math.min(ref.r, ref.b) <= 30;
+}
+
+/** Accept illumination gradients on grey-green pitches while excluding grey or warm walls. */
+function fieldDistance(r: number, g: number, b: number, ref: Rgb): number {
+  if (mutedGreen(ref)) {
+    const d = g - ref.g;
+    if (g <= Math.max(r + 1, b + 3)) return 60;
+    return Math.hypot(r - ref.r - d, b - ref.b - d, 0.7 * d);
+  }
+  return rgbDistance(r, g, b, ref);
+}
+
 function rgbDistance(r: number, g: number, b: number, ref: Rgb): number {
   return Math.hypot(r - ref.r, g - ref.g, b - ref.b);
 }
@@ -383,7 +435,7 @@ function dominantColor(
   gw: number,
   gh: number,
 ): Rgb {
-  const bins = new Map<number, { count: number; r: number; g: number; b: number }>();
+  const bins = new Map<number, {count: number; r: number; g: number; b: number}>();
   for (let gy = Math.floor(gh / 3); gy < (2 * gh) / 3; gy++) {
     for (let gx = Math.floor(gw / 3); gx < (2 * gw) / 3; gx++) {
       const [r, g, b] = pixel(gx, gy);
@@ -505,42 +557,49 @@ function sampleInside(
 }
 
 /**
- * Mean of the most frequent colour: the figures, not the odd wall or shadow pixel. Colours are
- * counted in coarse bins together with the neighbouring bins, so a figure colour that shading
- * spreads over several bins still outnumbers a darker one that falls into a single bin.
+ * Subtract colours shared by both teams (shafts, background and shadows) per bin. Pool
+ * neighbours to allow for shading, favouring saturated colours and strongly contrasting kits.
  */
-function dominantOf(colors: Rgb[]): Rgb | null {
-  if (colors.length < MIN_COLOR_SAMPLES) {
-    return null;
-  }
-  const key = (r: number, g: number, b: number) => (r << 6) | (g << 3) | b;
-  const bins = new Map<number, Rgb[]>();
+function dominantOf(colors: Rgb[], other: Rgb[], field: Rgb): Rgb | null {
+  // Space out the 16 bins per channel so a neighbour cannot wrap to the next channel.
+  const votes = new Map<number, Rgb[]>();
+  const opposition = new Map<number, number>();
+  const key = (r: number, g: number, b: number) => r * 1024 + g * 32 + b;
+  const bin = (c: Rgb) => key(c.r >> 4, c.g >> 4, c.b >> 4);
+  for (const c of other) opposition.set(bin(c), (opposition.get(bin(c)) ?? 0) + 1);
   for (const c of colors) {
-    const k = key(c.r >> 5, c.g >> 5, c.b >> 5);
-    bins.set(k, [...(bins.get(k) ?? []), c]);
+    const k = bin(c);
+    if (!votes.has(k)) votes.set(k, []);
+    votes.get(k)!.push(c);
   }
-  let best: Rgb[] = [];
-  for (const k of bins.keys()) {
-    const [r, g, b] = [k >> 6, (k >> 3) & 7, k & 7];
+  let bestScore = 0;
+  let best: Rgb | null = null;
+  for (const k of votes.keys()) {
     const near: Rgb[] = [];
     for (let dr = -1; dr <= 1; dr++) {
       for (let dg = -1; dg <= 1; dg++) {
         for (let db = -1; db <= 1; db++) {
-          const [nr, ng, nb] = [r + dr, g + dg, b + db];
-          if (Math.min(nr, ng, nb) < 0 || Math.max(nr, ng, nb) > 7) {
-            continue;
-          }
-          near.push(...(bins.get(key(nr, ng, nb)) ?? []));
+          const i = k + key(dr, dg, db);
+          const samples = votes.get(i);
+          if (samples) near.push(...samples.slice(opposition.get(i) ?? 0));
         }
       }
     }
-    if (near.length > best.length) {
-      best = near;
+    const c = medianColor(near);
+    if (!c) continue;
+    const chroma = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+    // When the same colour appears in light and shade, prefer the illuminated kit.
+    const light = Math.max(0, luminance(c.r, c.g, c.b) - luminance(field.r, field.g, field.b));
+    const score =
+      near.length *
+      (1 + Math.min(1, light / 60)) *
+      Math.min(2.5, Math.max((chroma / 40) ** 2, rgbDistance(c.r, c.g, c.b, field) / 70));
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
     }
   }
-  const mean = (pick: (c: Rgb) => number) =>
-    best.reduce((sum, c) => sum + pick(c), 0) / best.length;
-  return {r: mean((c) => c.r), g: mean((c) => c.g), b: mean((c) => c.b)};
+  return best;
 }
 
 function medianColor(colors: Rgb[]): Rgb | null {
@@ -553,4 +612,92 @@ function medianColor(colors: Rgb[]): Rgb | null {
     g: median(colors.map((c) => c.g)),
     b: median(colors.map((c) => c.b)),
   };
+}
+
+/**
+ * A near goal wall can hide the actual edge. The centre circle locates the halfway point even
+ * with no visible halfway line. Keep the farther goal line fixed and extrapolate the nearer one
+ * along both sidelines. Return null if the marking cannot confirm this orientation.
+ */
+function extrapolateHiddenGoal(
+  frame: FrameData,
+  profile: TableProfile,
+  corners: Point[],
+  field: Rgb,
+): Point[] | null {
+  const circle = profile.markings.find((m) => m.kind === 'circle');
+  if (!circle) return null;
+  const first = distance(corners[0]!, corners[3]!);
+  const last = distance(corners[1]!, corners[2]!);
+  if (Math.max(first, last) < 1.15 * Math.min(first, last)) return null;
+  const ordered = first > last ? swapSides(corners) : corners;
+  const h = computeHomography(tableCorners(profile), ordered);
+  const {length: L, width: W} = profile;
+
+  // Projective correction in table mm. This sends the centre to (L/2+dx, W/2+dy)
+  // while keeping the far corners and both sidelines on their original image lines.
+  function project(x: number, y: number, dx: number, dy: number): Point {
+    const denominator = 1 + (4 * dy * (y - W / 2)) / (W * W);
+    return applyHomography(h, {
+      x: (x * (1 + (2 * dx) / L)) / denominator,
+      y: (y * (1 + (2 * dy) / W)) / denominator,
+    });
+  }
+
+  const fieldLum = luminance(field.r, field.g, field.b);
+  function white(p: Point): number {
+    const c = sampleRgb(frame, p.x, p.y);
+    if (!c || !isMetalOrWhite(c.r, c.g, c.b)) return 0;
+    const contrast = luminance(c.r, c.g, c.b) - fieldLum;
+    return Math.max(0, Math.min(1, (contrast - 16) / 45));
+  }
+
+  // Contrast against both sides of the printed line rejects broad reflections.
+  const around = Array.from({length: 84}, (_, i) => ({
+    x: Math.cos((i * Math.PI) / 42),
+    y: Math.sin((i * Math.PI) / 42),
+  }));
+  function ringScore(dx: number, dy: number, r: number, stride: number): number {
+    let score = 0;
+    for (let i = 0; i < around.length; i += stride) {
+      const v = around[i]!;
+      const at = (d: number) => white(project(L / 2 + d * v.x, W / 2 + d * v.y, dx, dy));
+      score += at(r) - 0.5 * (at(r - 15) + at(r + 15));
+    }
+    return (score * stride) / around.length;
+  }
+
+  // The actual radius can differ a little from the configured one. Coarse search in
+  // 8 mm steps, then 2 mm with three times as many samples around the best ring.
+  function scan(
+    x: [number, number],
+    y: [number, number],
+    radius: [number, number],
+    step: number,
+    stride: number,
+  ) {
+    let best = {score: 0, dx: 0, dy: 0, r: 0};
+    for (let dx = x[0]; dx <= x[1]; dx += step) {
+      for (let dy = y[0]; dy <= y[1]; dy += step) {
+        for (let r = radius[0]; r <= radius[1]; r += step) {
+          const score = ringScore(dx, dy, r, stride);
+          if (score > best.score) best = {score, dx, dy, r};
+        }
+      }
+    }
+    return best;
+  }
+  const {dx, dy, r} = scan(
+    [-24, 80],
+    [-32, 32],
+    [Math.round(circle.radius * 0.85), circle.radius * 1.25],
+    8,
+    3,
+  );
+  if (!r) return null;
+  const best = scan([dx - 6, dx + 6], [dy - 6, dy + 6], [r - 6, r + 6], 2, 1);
+  if (best.score < 0.35) return null;
+  if (Math.hypot(best.dx, best.dy) < 3) return corners;
+  const result = tableCorners(profile).map((p) => project(p.x, p.y, best.dx, best.dy));
+  return first > last ? swapSides(result) : result;
 }

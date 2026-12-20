@@ -41,7 +41,7 @@ export class CalibrationSession {
   /** Finds the field corners by the field colour; the orientation is confirmed as usual. */
   autoCorners(): void {
     const frame = this.grabFrame();
-    const corners = frame ? findFieldCorners(frame) : null;
+    const corners = frame ? findFieldCorners(frame, this.profile) : null;
     if (!frame || !corners) {
       this.autoError.set('Spielfeld nicht gefunden – bitte die Ecken antippen.');
       return;
@@ -49,7 +49,7 @@ export class CalibrationSession {
     this.autoError.set(null);
     this.taps.set([]);
     const normalised = corners.map((p) => ({x: p.x / frame.width, y: p.y / frame.height}));
-    this.draft.set({corners: orderCorners(normalised, this.aspect)});
+    this.draft.set({corners: normalised});
     this.step.set('orientation');
   }
 

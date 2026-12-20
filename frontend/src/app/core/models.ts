@@ -107,6 +107,9 @@ export interface GameVideo {
   name: string;
   /** Stream time × slowMotion = time in the video file. */
   slowMotion: number;
+  /** MediaRecorder containers may not report a finite duration. */
+  duration?: number;
+  coverage?: 'complete' | 'partial' | 'live';
 }
 
 export interface GameMarker {

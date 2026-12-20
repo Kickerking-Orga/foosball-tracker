@@ -34,7 +34,7 @@ export interface FigureShape {
   footDepth: number;
 }
 
-/** Cabinet parts that only matter for drawing the table (simulator). */
+/** Cabinet geometry for rendering and for masking the area hidden behind the rim. */
 export interface CabinetShape {
   wallThickness: number;
   /** Depth of the goal boxes behind the goal lines. */

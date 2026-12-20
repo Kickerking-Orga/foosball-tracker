@@ -31,6 +31,7 @@ interface ScoutingDb extends DBSchema {
   games: { key: string; value: StoredGame };
   notes: { key: string; value: StoredNote };
   meta: { key: string; value: string };
+  videos: { key: string; value: File };
   clips: { key: string; value: SceneClip; indexes: { gameId: string } };
 }
 
@@ -66,9 +67,10 @@ const LEGACY_RECORDINGS_KEY = 'kicker.scouting.recordings';
 export class ScoutingStore {
   private readonly db: Promise<IDBPDatabase<ScoutingDb>> = openDB<ScoutingDb>(
     'kicker-scouting',
-    3,
+    4,
     {
       upgrade(db, oldVersion) {
+        if (oldVersion < 4) db.createObjectStore('videos');
         if (oldVersion < 1) {
           db.createObjectStore('players', {keyPath: 'id'});
           db.createObjectStore('recordings', {keyPath: 'id'});
@@ -89,6 +91,7 @@ export class ScoutingStore {
   private readonly allGames = signal<StoredGame[]>([]);
   private readonly allNotes = signal<StoredNote[]>([]);
   /** The scene clips of this device, without their pictures. */
+  readonly videoIds = signal<string[]>([]);
   readonly clips = signal<SceneClipInfo[]>([]);
 
   /** Resolves once the stored data has been loaded. */
@@ -254,17 +257,13 @@ export class ScoutingStore {
   }
 
   /** Saves an analysed game together with what was found out about its players. */
-  async saveGame(input: GameInput, autoNotes: AutoNote[]): Promise<StoredGame> {
+  async saveGame(input: GameInput, autoNotes: AutoNote[], video?: File): Promise<StoredGame> {
     await this.ready;
     const time = now();
     const game = await this.writeGame({
-                                        ...input,
-                                        id: crypto.randomUUID(),
-                                        teamId: this.activeTeamId(),
-                                        updatedAt: time,
-                                        deleted: false,
-                                        dirty: true,
-                                      });
+      ...input, id: crypto.randomUUID(), teamId: this.activeTeamId(), updatedAt: time,
+      deleted: false, dirty: true,
+    }, true, video);
     for (const note of autoNotes) {
       await this.writeNote({
                              ...note,
@@ -337,6 +336,22 @@ export class ScoutingStore {
     await this.pruneClips();
   }
 
+  async video(id: string): Promise<File | undefined> {
+    return (await this.db).get('videos', id);
+  }
+
+  async attachVideo(id: string, file: File): Promise<void> {
+    const db = await this.db;
+    if (!this.game(id)) throw new Error('Das Spiel ist nicht mehr verfügbar.');
+    await db.put('videos', file, id);
+    this.videoIds.update(ids => [...ids.filter(key => key !== id), id]);
+  }
+
+  async removeVideo(id: string): Promise<void> {
+    await (await this.db).delete('videos', id);
+    this.videoIds.update(ids => ids.filter(key => key !== id));
+  }
+
   // ---------- scene clips ----------
 
   async saveClips(gameId: string, clips: Omit<SceneClip, 'id' | 'gameId'>[]): Promise<void> {
@@ -384,6 +399,9 @@ export class ScoutingStore {
    */
   private async pruneClips(): Promise<void> {
     const games = new Map(this.games().map((g) => [g.id, g]));
+    for (const id of this.videoIds()) {
+      if (!games.has(id)) await this.removeVideo(id);
+    }
     const kept = (clip: SceneClipInfo) => {
       const game = games.get(clip.gameId);
       if (!game) {
@@ -605,6 +623,8 @@ export class ScoutingStore {
     await db.clear('games');
     await db.clear('notes');
     await db.clear('meta');
+    await db.clear('videos');
+    this.videoIds.set([]);
     await db.clear('clips');
     this.clips.set([]);
     this.allPlayers.set([]);
@@ -658,8 +678,14 @@ export class ScoutingStore {
     return recording;
   }
 
-  private async writeGame(game: StoredGame, notify = true): Promise<StoredGame> {
-    await (await this.db).put('games', game);
+  private async writeGame(game: StoredGame, notify = true, video?: File): Promise<StoredGame> {
+    const db = await this.db;
+    if (video) {
+      // Fail atomically on quota exhaustion. The video always remains local.
+      const tx = db.transaction(['games', 'videos'], 'readwrite');
+      await Promise.all([tx.objectStore('videos').put(video, game.id), tx.objectStore('games').put(game), tx.done]);
+      this.videoIds.update(ids => [...ids, game.id]);
+    } else await db.put('games', game);
     this.allGames.update((list) => [...list.filter((g) => g.id !== game.id), game]);
     if (notify) {
       this.changed.next();
@@ -680,6 +706,7 @@ export class ScoutingStore {
     this.allPlayers.set(await db.getAll('players'));
     this.allRecordings.set(await db.getAll('recordings'));
     this.allGames.set(await db.getAll('games'));
+    this.videoIds.set(await db.getAllKeys('videos'));
     this.allNotes.set(await db.getAll('notes'));
     // The pictures are only read when a clip is played.
     this.clips.set((await db.getAll('clips')).map(clipInfo));

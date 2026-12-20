@@ -32,6 +32,10 @@ const MIN_CORE_FILL = 0.7;
 const STRONG_CANDIDATE = 1;
 const WEAK_CANDIDATE = 2;
 const VISITED = 4;
+const DIRECTIONS = Array.from({length: 12}, (_, i) => {
+  const angle = (i * Math.PI) / 6;
+  return [Math.cos(angle), Math.sin(angle)] as const;
+});
 
 export const DEFAULT_BALL_OPTIONS: BallDetectorOptions = {
   minBrightness: 150,
@@ -79,6 +83,9 @@ export class BallDetector {
   private background: Float32Array | null = null;
   private skipped = 0;
   private readonly candidates: Uint8Array;
+  private readonly previous: Uint8Array;
+  private readonly motion: Uint8Array;
+  private movingPixels = 0;
   private readonly stack: Int32Array;
   /** Pixel indices of all fragments of the current frame. */
   private readonly pixels: Int32Array;
@@ -89,10 +96,12 @@ export class BallDetector {
     /** 1 for visible playing field, 0 outside it or behind a rod and its margin. */
     private readonly fieldMask: Uint8Array,
     private readonly options: BallDetectorOptions = DEFAULT_BALL_OPTIONS,
-    /** 1 at printed lines and dots, including the tolerance for calibration offsets. */
+    /** 1 at printed lines, 2 at dots, including the tolerance for calibration offsets. */
     private readonly fieldLines?: Uint8Array,
   ) {
     this.candidates = new Uint8Array(width * height);
+    this.previous = new Uint8Array(width * height);
+    this.motion = new Uint8Array(width * height);
     this.stack = new Int32Array(width * height);
     this.pixels = new Int32Array(width * height);
   }
@@ -100,6 +109,8 @@ export class BallDetector {
   reset(): void {
     this.background = null;
     this.skipped = 0;
+    this.previous.fill(0);
+    this.movingPixels = 0;
   }
 
   /**
@@ -122,8 +133,8 @@ export class BallDetector {
       predicted,
     )) {
       const proximity = predicted
-                        ? Math.min(1, Math.hypot(x - predicted.x, y - predicted.y) / gate)
-                        : 0;
+        ? Math.min(1, Math.hypot(x - predicted.x, y - predicted.y) / gate)
+        : 0;
       const score = sizeCost + (strong ? 0 : 1) + proximity;
       if (score < bestScore) {
         bestScore = score;
@@ -146,11 +157,17 @@ export class BallDetector {
         return [];
       }
       this.background = this.initialBackground(data);
+      for (let i = 0; i < n; i++)
+        this.previous[i] = Math.min(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!);
       return [];
     }
 
     const bg = this.background;
     const {ballColor, minContrast, backgroundRate, candidateRate} = this.options;
+    // Printed lines can swallow a whole resting ball in the initial background.
+    // Test the footprint independently wherever the print mask overlaps white pixels.
+    let disc: BallCandidate | null = null;
+    this.movingPixels = 0;
     const localReach = predicted ? 2 * expectedRadiusAt(predicted.x, predicted.y) : 0;
     const localContrast = minContrast * TRACKED_CONTRAST_FACTOR;
     for (let i = 0; i < n; i++) {
@@ -162,13 +179,35 @@ export class BallDetector {
       const g = data[i * 4 + 1]!;
       const b = data[i * 4 + 2]!;
       const lum = luminance(r, g, b);
+      const min = Math.min(r, g, b);
+      // A fast white ball can be much dimmer than a stationary one. Keep
+      // transient changes separate: they are never enough to start a track alone.
+      const moving =
+        !ballColor && min >= 112 && min - this.previous[i]! >= 25 && Math.max(r, g, b) - min < 34;
+      this.motion[i] = moving ? STRONG_CANDIDATE : 0;
+      if (moving) this.movingPixels++;
+      this.previous[i] = min;
+      if (!ballColor && this.fieldLines?.[i] && isWhitish(r, g, b, 150, 40)) {
+        const x = i % this.width;
+        const y = (i - x) / this.width;
+        const radius = expectedRadiusAt(x, y);
+        const cost = this.discCost(data, x, y, radius);
+        if (cost < (disc?.sizeCost ?? Infinity)) {
+          disc = {
+            x: x + 0.5,
+            y: y + 0.5,
+            area: Math.PI * radius ** 2,
+            sizeCost: cost,
+            strong: true,
+          };
+        }
+      }
       const contrast = ballColor ? Math.abs(lum - bg[i]!) : lum - bg[i]!;
       let candidate = 0;
       if (contrast >= localContrast && this.ballColored(r, g, b)) {
         if (contrast >= minContrast) {
           candidate = STRONG_CANDIDATE;
-        }
-        else if (
+        } else if (
           predicted &&
           !this.fieldLines?.[i] &&
           Math.hypot(
@@ -190,21 +229,112 @@ export class BallDetector {
       if (
         !group.parts.some((part) => part.hasClearFieldPixel) ||
         !this.ballLike(group, radius, expectedArea) ||
-        !this.hasSolidCore(group, radius, data)
+        !this.hasSolidCore(group, radius, data) ||
+        (!ballColor && this.onWarmSurface(data, group, radius))
       ) {
         // Rejected highlights and uncovered lines would otherwise stay "new" for a long time.
         this.learn(group.parts, frame);
         continue;
       }
+      // When a figure uncovers a printed dot, its bright edge can extend beyond
+      // the marking mask. Such a small patch may support an existing track only.
+      const onDot = this.fieldLines?.[Math.floor(group.y) * this.width + Math.floor(group.x)] === 2;
       matches.push({
-                     x: group.x,
-                     y: group.y,
-                     area: group.area,
-                     sizeCost: Math.abs(Math.log(group.area / expectedArea)),
-                     strong: group.parts.some((part) => part.hasStrongFieldPixel),
-                   });
+        x: group.x,
+        y: group.y,
+        area: group.area,
+        sizeCost: Math.abs(Math.log(group.area / expectedArea)),
+        strong:
+          (!onDot || group.area >= expectedArea / 3) &&
+          group.parts.some((part) => part.hasStrongFieldPixel),
+      });
+    }
+    if (
+      disc &&
+      !matches.some(
+        (p) => p.strong && Math.hypot(p.x - disc!.x, p.y - disc!.y) < expectedRadiusAt(p.x, p.y),
+      )
+    ) {
+      matches.push(disc);
     }
     return matches;
+  }
+
+  /** Dim, transient streaks. The caller must confirm their motion across frames. */
+  streaks(radiusAt: (x: number, y: number) => number): Blob[] {
+    if (this.movingPixels < 4) return [];
+    return mergeFragments([...this.fragments(this.motion)], radiusAt).filter((g) => {
+      const r = radiusAt(g.x, g.y);
+      return g.area >= Math.max(4, 0.2 * Math.PI * r * r) && g.area <= 3 * Math.PI * r * r;
+    });
+  }
+
+  /** A coin or a ball held above the field can match the shape test. A surrounding
+   * patch of warm, reddish pixels is evidence for a hand rather than the pitch. */
+  private onWarmSurface(data: Uint8ClampedArray, p: Point, radius: number): boolean {
+    let warm = 0;
+    for (const [dx, dy] of DIRECTIONS) {
+      const x = Math.floor(p.x + dx * radius * 1.65);
+      const y = Math.floor(p.y + dy * radius * 1.65);
+      if (x < 0 || y < 0 || x >= this.width || y >= this.height) continue;
+      const j = (y * this.width + x) * 4;
+      if (data[j]! - data[j + 1]! > 18 && data[j + 1]! - data[j + 2]! > 6) warm++;
+    }
+    return warm >= DIRECTIONS.length / 3;
+  }
+
+  /** Sample two concentric rings in units of the local projected radius. Lines
+   * are too narrow to fill the inner ring, larger white surfaces fill both. */
+  private discCost(data: Uint8ClampedArray, x: number, y: number, radius: number): number {
+    const margin = Math.ceil(1.7 * radius);
+    if (
+      radius < 2 ||
+      x < margin ||
+      y < margin ||
+      x >= this.width - margin ||
+      y >= this.height - margin
+    )
+      return Infinity;
+    // A solid centre separates the ball from printed line corners or a patterned token.
+    const core = Math.max(1, Math.round(radius * 0.3));
+    for (let dy = -core; dy <= core; dy++) {
+      for (let dx = -core; dx <= core; dx++) {
+        const j = ((y + dy) * this.width + x + dx) * 4;
+        if (!isWhitish(data[j]!, data[j + 1]!, data[j + 2]!, 150, 40)) return Infinity;
+      }
+    }
+    // A round spot can also have a solid centre. Require evidence closer
+    // to the perimeter than on narrow lines where the ball blends into print.
+    const innerRadius = radius * (this.fieldLines?.[y * this.width + x] === 2 ? 0.84 : 0.66);
+    let hits = 0,
+      clear = 0,
+      spill = 0,
+      contrast = 0;
+    for (const [dx, dy] of DIRECTIONS) {
+      const inner =
+        (y + Math.round(innerRadius * dy)) * this.width + x + Math.round(innerRadius * dx);
+      const outer =
+        (y + Math.round(1.38 * radius * dy)) * this.width + x + Math.round(1.38 * radius * dx);
+      const j = inner * 4,
+        k = outer * 4;
+      // Near a rod its safety margin can hide the rim of a full disk.
+      // Keep the centre on the field and require most of the disk in clear view.
+      if (isWhitish(data[j]!, data[j + 1]!, data[j + 2]!, 135, 40)) {
+        hits++;
+        if (this.fieldMask[inner]) clear++;
+      }
+      if (isWhitish(data[k]!, data[k + 1]!, data[k + 2]!, 140, 50)) spill++;
+      contrast += data[j + 1]! - data[k + 1]!;
+    }
+    if (
+      hits < 11 ||
+      clear < 7 ||
+      spill > 4 ||
+      contrast < 12 * 32 ||
+      this.onWarmSurface(data, {x, y}, radius)
+    )
+      return Infinity;
+    return 0.15 + (12 - hits + spill) / 16;
   }
 
   /**
@@ -227,8 +357,7 @@ export class BallDetector {
       }
       if (this.ballColored(r, g, b) && !this.fieldLines?.[i]) {
         ball[i] = 1;
-      }
-      else {
+      } else {
         histogram[Math.min(255, Math.round(background[i]!))]!++;
       }
     }
@@ -244,8 +373,8 @@ export class BallDetector {
   private ballColored(r: number, g: number, b: number): boolean {
     const {ballColor, colorTolerance, minBrightness, maxSpread} = this.options;
     return ballColor
-           ? colorDistance(r, g, b, ballColor) <= colorTolerance
-           : isWhitish(r, g, b, minBrightness, maxSpread);
+      ? colorDistance(r, g, b, ballColor) <= colorTolerance
+      : isWhitish(r, g, b, minBrightness, maxSpread);
   }
 
   /**
@@ -272,14 +401,14 @@ export class BallDetector {
       h = Math.min(
         2 * radius,
         h +
-        this.hiddenRows(minX, maxX, minY - 1, -1, limit) +
-        this.hiddenRows(minX, maxX, maxY + 1, 1, limit),
+          this.hiddenRows(minX, maxX, minY - 1, -1, limit) +
+          this.hiddenRows(minX, maxX, maxY + 1, 1, limit),
       );
       w = Math.min(
         2 * radius,
         w +
-        this.hiddenColumns(minY, maxY, minX - 1, -1, limit) +
-        this.hiddenColumns(minY, maxY, maxX + 1, 1, limit),
+          this.hiddenColumns(minY, maxY, minX - 1, -1, limit) +
+          this.hiddenColumns(minY, maxY, maxX + 1, 1, limit),
       );
     }
     const minSide = Math.min(w, h);
@@ -297,7 +426,11 @@ export class BallDetector {
     return minSide >= (elongated ? 1.4 : 0.9) * radius && group.area / Math.max(1, visible) >= 0.35;
   }
 
-  private hasSolidCore(group: BlobGroup<Fragment>, radius: number, data: Uint8ClampedArray): boolean {
+  private hasSolidCore(
+    group: BlobGroup<Fragment>,
+    radius: number,
+    data: Uint8ClampedArray,
+  ): boolean {
     const r = radius * CORE_RADIUS;
     const r2 = r * r;
     const inCore = (x: number, y: number) =>
@@ -382,8 +515,8 @@ export class BallDetector {
   }
 
   /** 4-connected components of the candidate mask. Consumes the mask. */
-  private* fragments(): Generator<Fragment> {
-    const {width, height, candidates, stack, pixels, fieldLines} = this;
+  private *fragments(candidates = this.candidates): Generator<Fragment> {
+    const {width, height, stack, pixels, fieldLines} = this;
     const unvisited = (i: number) => candidates[i]! > 0 && candidates[i]! < VISITED;
     let stored = 0;
     for (let seed = 0; seed < candidates.length; seed++) {

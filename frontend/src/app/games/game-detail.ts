@@ -1,3 +1,4 @@
+import {GameVideoPanel} from './game-video';
 import {Component, computed, inject, input, signal} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {formatDate} from '../core/format';
@@ -33,7 +34,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
  */
 @Component({
              selector: 'app-game-detail',
-             imports: [RouterLink, Icon, ScoutingReportView],
+             imports: [RouterLink, Icon, ScoutingReportView, GameVideoPanel],
              template: `
                <main class="page stack">
                  <a routerLink="/games" class="link back-link">
@@ -109,6 +110,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                      }
                    </section>
 
+                   @if(g.data.video){<app-game-video [game]="g"/>}
                    <section class="card stack">
                      <h2>Erkannte Stärken & Schwächen</h2>
                      @if (found().length === 0) {
@@ -211,6 +213,12 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                       </label>
                                }
                                @if (item.pass; as pass) {
+                                 @if (pass.inferred || pass.outcome === 'unseen') {
+                                   <button type="button" class="link"
+                                     (click)="revise(g, item, {action:'success', success:pass.success})">
+                                     {{ pass.success ? 'Annahme bestätigen' : 'Fehlpass bestätigen' }}
+                                   </button>
+                                 }
                                  <label class="switch">
                         <input
                           type="checkbox"
@@ -381,7 +389,7 @@ export class GameDetail {
 
   /** The player at the rod that shot or passed, as the lineup stood then. */
   protected itemPlayer(game: StoredGame, item: ReviewItem): string | null {
-    const role = item.shot ? (item.shot.role ?? 'attack') : 'midfield';
+    const role = item.shot ? (item.shot.role ?? 'attack') : (item.pass?.fromRod ?? 'midfield');
     return playerAt(lineupAt(game, item.time), item.team, role);
   }
 

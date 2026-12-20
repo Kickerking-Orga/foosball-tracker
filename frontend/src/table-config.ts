@@ -24,7 +24,7 @@ export const TABLE_CONFIG: TableConfig = {
 
   ball: {diameter: 3.52},
 
-  // Nur für die Darstellung im Simulator.
+  // Der Simulator nutzt alle Maße. Die Bandenhöhe bestimmt auch die sichtbare Spielfläche.
   cabinet: {
     wallThickness: 3.15, // Banden-/Wandstärke
     goalBoxDepth: 15.85, // Torkasten hinter der Torlinie

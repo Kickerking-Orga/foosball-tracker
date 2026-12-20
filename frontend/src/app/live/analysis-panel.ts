@@ -1,5 +1,4 @@
 import {Component, input, model, output} from '@angular/core';
-import {formatNumber} from '../core/format';
 import type {LiveSettings} from './live-storage';
 
 type LineKey = 'shots' | 'bankShots' | 'passes' | 'bestPositions' | 'trail';
@@ -70,12 +69,12 @@ const LINES: { key: LineKey; label: string; color: string }[] = [
                <details class="card">
                  <summary>
                    Einstellungen
-                   <span class="muted small">{{ video() ? 'Zeitlupe, Tempo, ' : '' }}Auflösung, Ton</span>
+                   <span class="muted small">{{ video() ? 'Zeitlupe, ' : '' }}Auflösung, Ton</span>
                  </summary>
                  <div class="details-body stack">
                    @if (video()) {
                      <div class="field">
-                       Zeitlupe
+                       Zeitlupe der Aufnahme
                        <div class="segmented">
                          @for (factor of [1, 4, 8]; track factor) {
                            <button
@@ -88,22 +87,9 @@ const LINES: { key: LineKey; label: string; color: string }[] = [
                          }
                        </div>
                        <span class="muted small">
-              Für Zeitlupen-Videos, sonst stimmen Tempo und Zeiten nicht.
-            </span>
-                     </div>
-                     <div class="field">
-                       Abspieltempo
-                       <div class="segmented">
-                         @for (rate of [1, 0.5, 0.25]; track rate) {
-                           <button
-                             type="button"
-                             [class.active]="playbackRate() === rate"
-                             (click)="rateChanged.emit(rate)"
-                           >
-                             {{ formatNumber(rate, rate === 1 ? 0 : 2) }}×
-                           </button>
-                         }
-                       </div>
+                         Für bereits verlangsamte Aufnahmen. Dieser Faktor korrigiert Messzeiten
+                         und Ballgeschwindigkeit. Das Abspieltempo wählst du am Video.
+                       </span>
                      </div>
                    }
                    <div class="field">
@@ -134,15 +120,12 @@ const LINES: { key: LineKey; label: string; color: string }[] = [
            })
 export class AnalysisPanel {
   readonly settings = input.required<LiveSettings>();
-  /** An opened video: its slow-motion factor and playback rate can be set. */
+  /** The source factor corrects the measurement clock of slow-motion footage. */
   readonly video = input(false);
   readonly slowMotion = model.required<number>();
-  readonly playbackRate = input.required<number>();
   readonly changed = output<Partial<LiveSettings>>();
-  readonly rateChanged = output<number>();
 
   protected readonly lines = LINES;
-  protected readonly formatNumber = formatNumber;
 
   protected showLine(key: LineKey, on: boolean): void {
     this.changed.emit({[key]: on});

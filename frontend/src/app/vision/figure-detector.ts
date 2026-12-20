@@ -1,6 +1,6 @@
-import {colorDistance, type FrameData, type Rgb} from './color';
+import {colorDistance, luminance, type FrameData, type Rgb} from './color';
 import {convexHull, insideConvexPolygon, type Point} from './geometry';
-import type {Rod, TableProfile, Team} from './table';
+import {attackDirection, type Rod, type TableProfile, type Team} from './table';
 
 export interface RodObservation {
   rod: Rod;
@@ -10,6 +10,8 @@ export interface RodObservation {
   seen: boolean[];
   /** The rod is turned up: its figures lie flat above the field and the ball passes below. */
   raised?: boolean;
+  /** True for raised feet pointing towards the opposing goal. */
+  raisedForward?: boolean;
 }
 
 export interface FigureDetectorOptions {
@@ -31,23 +33,13 @@ export const DEFAULT_FIGURE_OPTIONS: FigureDetectorOptions = {
 
 /** Depth of a figure's body along the table (estimate, the chest is 22 mm, the foot 26 mm). */
 const FIGURE_DEPTH = 24;
-/** Legs are sampled this far below the rod axis, where no rod is in the way. */
-const LEG_DROP = 50;
-const LEG_OFFSETS = [-5, 0, 5];
-const POINTS_PER_SAMPLE = 6;
-/** Penalty for a sample the model says is covered but which shows no team colour. */
-const MISS_WEIGHT = 0.5;
+/** Minimum matching contrast across the body and its neighbours, in probe lines. */
+const MIN_CONTRAST = 0.65;
 /** When measuring, each figure is placed on its own within this distance of the rod model (mm). */
 const REFINE_RANGE = 20;
-/**
- * Probes at rod height in front of the rod (+) and behind it (−), in the direction the team
- * plays (mm). A figure turned up lies flat there – head 42 mm forward, foot 72 mm back – where a
- * standing one is not.
- */
-const RAISED_PROBES = [30, -40, -55];
-/** At least this many probes must decide, and this share of them show the team colour. */
-const MIN_RAISED_PROBES = 6;
-const RAISED_SHARE = 0.5;
+const MIN_FOOT_CONTRAST = 0.34;
+/** Reject an ambiguous turn when the two directions have similar support. */
+const MIN_DIRECTION_MARGIN = 0.18;
 
 interface Coverage {
   /** Range of figure centres (mm) for which a figure of a rod covers the sample in the image. */
@@ -57,21 +49,15 @@ interface Coverage {
 
 interface RodModel {
   rod: Rod;
-  /**
-   * Frame pixel index of the sample points per sample along the rod: beside the rod at chest
-   * height and at leg height. -1 = unusable: outside the frame, or the field is not behind it in
-   * the image – against a wall or the goal a dark figure cannot be told from its background.
-   */
+  /** Pixel indices of parallel lines through chest, head and legs. */
   pixels: Int32Array;
-  /**
-   * Per rod index: where that rod's figures cover this rod's samples. Kept for the rod itself
-   * and for the other rods of the same team, whose figures can hide in the same colour.
-   */
+  lines: number;
+  /** Span of a standing figure on each line, in sample indices. */
+  lo: Int16Array;
+  hi: Int16Array;
+
+  /** Where another rod of the same colour can hide these samples. */
   cover: (Coverage | null)[];
-  /** Frame pixel index of each raised probe per sample; -1 = unusable. */
-  raisedPixels: Int32Array;
-  /** Per raised probe: where a standing figure of the rod hides it anyway, by figure centre. */
-  raisedCover: Coverage[];
 }
 
 /**
@@ -99,36 +85,47 @@ export class FigureLocator {
     this.models = profile.rods.map((rod) => this.buildModel(rod, width, height));
   }
 
-  locate(frame: FrameData, colors: Record<Team, Rgb>, field: Rgb | null): RodObservation[] {
+  /** Optional ball position is the latest reliable measurement in table mm, never a pin estimate. */
+  locate(
+    frame: FrameData,
+    colors: Record<Team, Rgb>,
+    field: Rgb | null,
+    ball: Point | null = null,
+  ): RodObservation[] {
     const hits = this.models.map((model) =>
-                                   this.readHits(model, frame, colors[model.rod.team], field),
+      this.readHits(model, frame, colors[model.rod.team], field),
     );
     // First each rod on its own, then again without samples that a figure of another rod in the
     // same colour already explains (from the side, figures overlap neighbouring rods).
-    const first = this.models.map((model, i) => this.bestOffset(model, hits[i]!));
+    const stops = this.models.map((model) => this.readStops(model, frame, field));
+    const first = this.models.map((model, i) => this.bestOffset(model, hits[i]!, stops[i]));
     return this.models.map((model, i) => {
       if (first[i] === null) {
         return {rod: model.rod, figures: [], seen: []};
       }
-      const own = new Int8Array(hits[i]!);
+      const own = hits[i]!;
+      let obscured = false;
       model.cover.forEach((cover, j) => {
-        if (!cover || j === i || first[j] === null) {
+        if (!cover || first[j] === null) {
           return;
         }
         const centers = this.centers(this.profile.rods[j]!, first[j]!);
         for (let s = 0; s < this.samples; s++) {
-          if (centers.some((c) => cover.lo[s]! <= c && c <= cover.hi[s]!)) {
-            own[s] = -1;
+          if (own[s] && centers.some((c) => cover.lo[s]! <= c && c <= cover.hi[s]!)) {
+            own[s] = 0;
+            obscured = true;
           }
         }
       });
-      const offset = this.bestOffset(model, own) ?? first[i]!;
+      const offset = (obscured ? this.bestOffset(model, own, stops[i]) : null) ?? first[i]!;
       const figures = this.centers(model.rod, offset);
+      const direction = this.raised(model.rod, frame, colors[model.rod.team], field, figures, ball);
       return {
         rod: model.rod,
         figures,
-        seen: this.seen(model, own, figures),
-        raised: this.raised(model, frame, colors[model.rod.team], field, figures),
+        seen: figures.map((c) => this.contrast(own, c) >= MIN_CONTRAST),
+        raised: !!direction,
+        raisedForward: direction === 1,
       };
     });
   }
@@ -146,95 +143,113 @@ export class FigureLocator {
   ): (number[] | null)[] {
     return this.models.map((model) => {
       const hits = this.readHits(model, frame, colors[model.rod.team], field);
-      const offset = this.bestOffset(model, hits, model.rod.travel + margin);
+      const offset = this.bestOffset(model, hits, undefined, model.rod.travel + margin);
       if (offset === null) {
         return null;
       }
-      return this.centers(model.rod, offset).map((center) => this.refine(model, hits, center));
+      return this.centers(model.rod, offset).map((center) => this.refine(hits, center));
     });
   }
 
   private buildModel(rod: Rod, width: number, height: number): RodModel {
     const {profile, samples, toImageAtHeight} = this;
     const {step, sideOffset} = this.options;
+    // A metal highlight can hide a figure on one scan line. Keep the evidence on
+    // neighbouring lines independent, including the head and the lower body.
     const sampleSpots: [number, number][] = [
-      ...[-sideOffset, 0, sideOffset].map((dx): [number, number] => [dx, profile.rodHeight]),
-      ...LEG_OFFSETS.map((dx): [number, number] => [dx, profile.rodHeight - LEG_DROP]),
+      [-sideOffset, profile.rodHeight],
+      [-sideOffset / 2, profile.rodHeight],
+      [0, profile.rodHeight],
+      [sideOffset / 2, profile.rodHeight],
+      [sideOffset, profile.rodHeight],
+      [0, profile.rodHeight + 20],
+      [0, profile.rodHeight - 38],
+      [-20, profile.rodHeight],
+      [20, profile.rodHeight],
+      [-profile.figure.pivotToFoot * 0.8, profile.rodHeight],
+      [profile.figure.pivotToFoot * 0.8, profile.rodHeight],
     ];
-    const fieldArea = [
-      {x: 0, y: 0},
-      {x: profile.length, y: 0},
-      {x: profile.length, y: profile.width},
-      {x: 0, y: profile.width},
-    ].map((p) => toImageAtHeight(p, 0));
     const points: Point[] = [];
-    const pixels = new Int32Array(samples * POINTS_PER_SAMPLE);
+    const lines = sampleSpots.length;
+    const pixels = new Int32Array(samples * lines);
     for (let s = 0; s < samples; s++) {
       sampleSpots.forEach(([dx, z], j) => {
         const p = toImageAtHeight({x: rod.x + dx, y: s * step}, z);
         points.push(p);
         const px = Math.round(p.x);
         const py = Math.round(p.y);
-        const usable =
-          px >= 0 && py >= 0 && px < width && py < height && insideConvexPolygon(fieldArea, p);
-        pixels[s * POINTS_PER_SAMPLE + j] = usable ? py * width + px : -1;
+        const usable = px >= 0 && py >= 0 && px < width && py < height;
+        pixels[s * lines + j] = usable ? py * width + px : -1;
       });
     }
+    // Hide a candidate only if its pivot is obscured. A neighbouring toe
+    // touching a remote search line does not cover the player's chest.
+    const pivots = Array.from({length: samples}, (_, i) =>
+      toImageAtHeight({x: rod.x, y: i * step}, profile.rodHeight),
+    );
     const cover = profile.rods.map((other) =>
-                                     other.team === rod.team ? this.coverage(points, other.x) : null,
+      other.team === rod.team && other !== rod ? this.coverage(pivots, other.x) : null,
     );
 
-    const facing = rod.team === 'home' ? 1 : -1;
-    const raisedPixels = new Int32Array(samples * RAISED_PROBES.length);
-    const raisedCover = RAISED_PROBES.map((dx, j) => {
-      const probes: Point[] = [];
-      for (let s = 0; s < samples; s++) {
-        const p = toImageAtHeight({x: rod.x + facing * dx, y: s * step}, profile.rodHeight);
-        probes.push(p);
-        const px = Math.round(p.x);
-        const py = Math.round(p.y);
-        const usable =
-          px >= 0 && py >= 0 && px < width && py < height && insideConvexPolygon(fieldArea, p);
-        raisedPixels[s * RAISED_PROBES.length + j] = usable ? py * width + px : -1;
+    // When looking along the rod a standing figure obscures a much longer, asymmetric
+    // interval than its chest width. Cache its projected edges for each possible centre.
+    const lo = new Int16Array(pixels.length);
+    const hi = new Int16Array(pixels.length);
+    for (let s = 0; s < samples; s++) {
+      const box = this.silhouette(rod.x, s * step);
+      for (let j = 0; j < lines; j++) {
+        const k = s * lines + j;
+        const covered = (i: number) => insideConvexPolygon(box, points[i * lines + j]!);
+        let start = s,
+          end = s;
+        while (start > 0 && covered(start - 1)) start--;
+        while (end + 1 < samples && covered(end + 1)) end++;
+        lo[k] = start;
+        hi[k] = end;
       }
-      return this.coverage(probes, rod.x, 1);
-    });
-    return {rod, pixels, cover, raisedPixels, raisedCover};
+    }
+    return {rod, pixels, lines, cover, lo, hi};
+  }
+
+  private silhouette(x: number, y: number, half = this.profile.figure.chestWidth / 2): Point[] {
+    const {profile, toImageAtHeight} = this;
+    const bottom = profile.rodHeight - profile.figure.pivotToFoot;
+    const top = profile.rodHeight + profile.figure.headAbovePivot;
+    return convexHull(
+      [x - FIGURE_DEPTH / 2, x + FIGURE_DEPTH / 2].flatMap((x) =>
+        [y - half, y + half].flatMap((y) => [bottom, top].map((z) => toImageAtHeight({x, y}, z))),
+      ),
+    );
   }
 
   /** Which of the given sample points does a figure on the rod at `rodX` hide, by figure centre? */
-  private coverage(points: Point[], rodX: number, perSample = POINTS_PER_SAMPLE): Coverage {
-    const {profile, samples, toImageAtHeight} = this;
+  private coverage(points: Point[], rodX: number): Coverage | null {
+    const {profile, samples} = this;
+    const envelope = this.silhouette(
+      rodX,
+      profile.width / 2,
+      profile.width / 2 + profile.figure.chestWidth,
+    );
+    if (!points.some((p) => insideConvexPolygon(envelope, p))) return null;
     const lo = new Float32Array(samples).fill(Infinity);
     const hi = new Float32Array(samples).fill(-Infinity);
-    const bottom = profile.rodHeight - profile.figure.pivotToFoot;
-    const top = profile.rodHeight + profile.figure.headAbovePivot;
     const halfWidth = profile.figure.chestWidth / 2;
     const searchStep = this.options.searchStep;
     for (let center = -halfWidth; center <= profile.width + halfWidth; center += searchStep) {
-      const silhouette = convexHull(
-        [rodX - FIGURE_DEPTH / 2, rodX + FIGURE_DEPTH / 2].flatMap((x) =>
-                                                                     [center - halfWidth, center + halfWidth].flatMap((y) =>
-                                                                                                                        [bottom, top].map((z) => toImageAtHeight({x, y}, z)),
-                                                                     ),
-        ),
-      );
+      const silhouette = this.silhouette(rodX, center);
       const minX = Math.min(...silhouette.map((p) => p.x));
       const maxX = Math.max(...silhouette.map((p) => p.x));
       const minY = Math.min(...silhouette.map((p) => p.y));
       const maxY = Math.max(...silhouette.map((p) => p.y));
       for (let s = 0; s < samples; s++) {
-        let covered = false;
-        for (let j = 0; j < perSample && !covered; j++) {
-          const p = points[s * perSample + j]!;
-          covered =
-            p.x >= minX &&
-            p.x <= maxX &&
-            p.y >= minY &&
-            p.y <= maxY &&
-            insideConvexPolygon(silhouette, p);
-        }
-        if (!covered) {
+        const p = points[s]!;
+        if (
+          p.x < minX ||
+          p.x > maxX ||
+          p.y < minY ||
+          p.y > maxY ||
+          !insideConvexPolygon(silhouette, p)
+        ) {
           continue;
         }
         lo[s] = Math.min(lo[s]!, center - searchStep / 2);
@@ -244,68 +259,149 @@ export class FigureLocator {
     return {lo, hi};
   }
 
-  /** Per sample: 1 = team colour, 0 = something else, -1 = unusable. */
-  private readHits(model: RodModel, frame: FrameData, color: Rgb, field: Rgb | null): Int8Array {
+  /**
+   * Compare the team colour across a figure with strips on either side along the rod.
+   * This rejects a dark rod or goal wall, yet keeps a dark goalie interrupting a silver rod
+   * outside the projected floor outline. Prefix sums keep each strip comparison constant-time.
+   */
+  private readHits(model: RodModel, frame: FrameData, color: Rgb, field: Rgb | null): Float32Array {
     const {samples} = this;
-    const hits = new Int8Array(samples);
-    for (let s = 0; s < samples; s++) {
-      let state = -1;
-      for (let j = 0; j < POINTS_PER_SAMPLE; j++) {
-        const i = model.pixels[s * POINTS_PER_SAMPLE + j]!;
-        if (i < 0) {
+    const {lines} = model;
+    const darkKeeper = this.darkKeeper(model.rod, color, field);
+    const scores = new Float32Array(samples);
+    const radius = Math.max(
+      1,
+      Math.round((this.profile.figure.chestWidth * 0.3) / this.options.step),
+    );
+    const gap = Math.round((this.profile.figure.chestWidth * 0.75) / this.options.step);
+    const sums = new Float32Array(samples + 1);
+    const average = (s: number) => {
+      const start = Math.max(0, s - radius);
+      const end = Math.min(samples, s + radius + 1);
+      return end > start ? (sums[end]! - sums[start]!) / (end - start) : 0;
+    };
+    for (let j = 0; j < lines; j++) {
+      for (let s = 0; s < samples; s++) {
+        const i = model.pixels[s * lines + j]!;
+        sums[s + 1] = sums[s]! + (i >= 0 ? this.teamMatch(frame, i, color, field) : 0);
+      }
+      for (let s = radius; s < samples - radius; s++) {
+        const k = s * lines + j;
+        const lo = model.lo[k],
+          hi = model.hi[k];
+        // The usual flanking strips would both hit the figure. Look for its projected
+        // edges instead. Even one edge can survive overlap with the neighbouring figure.
+        if (hi - lo >= 2 * gap) {
+          const left = lo > 0 ? average(lo + radius) - average(lo - radius - 1) : 0;
+          const right = hi < samples - 1 ? average(hi - radius) - average(hi + radius + 1) : 0;
+          scores[s] += Math.max(0, 0.5 * (left + right));
           continue;
         }
-        state = Math.max(state, 0);
-        if (this.teamColored(frame, i, color, field)) {
-          state = 1;
-          break;
-        }
-      }
-      hits[s] = state;
-    }
-    // Close single-sample holes (e.g. a specular highlight).
-    for (let s = 1; s < samples - 1; s++) {
-      if (hits[s] === 0 && hits[s - 1] === 1 && hits[s + 1] === 1) {
-        hits[s] = 1;
+        const centre = average(s);
+        const left = centre - average(s - gap);
+        const right = centre - average(s + gap);
+        // A dark keeper in front of a dark goal needs two edges to reject the
+        // posts. Elsewhere a dark bumper can hide the entire outer edge.
+        scores[s] += darkKeeper
+          ? Math.max(0, 0.8 * Math.min(left, right) + 0.2 * Math.max(left, right))
+          : (Math.max(0, left) + Math.max(0, right)) / 2;
       }
     }
-    return hits;
+    return scores;
   }
 
-  /** Rod shift whose figures explain the hits best, or null without enough evidence. */
-  private bestOffset(model: RodModel, hits: Int8Array, range = model.rod.travel): number | null {
-    const {rod} = model;
-    const own = model.cover[rod.index]!;
-    let hitCount = 0;
-    for (let s = 0; s < this.samples; s++) {
-      if (hits[s] === 1) {
-        hitCount++;
-      }
-    }
-    if (hitCount < 2) {
-      return null;
-    }
+  private contrast(scores: Float32Array, y: number): number {
+    const s = y / this.options.step;
+    const lo = Math.floor(s);
+    const fraction = s - lo;
+    return (scores[lo] ?? 0) * (1 - fraction) + (scores[lo + 1] ?? 0) * fraction;
+  }
 
-    let bestOffset = 0;
-    let bestScore = -Infinity;
-    for (let offset = -range; offset <= range; offset += this.options.searchStep) {
-      const centers = this.centers(rod, offset);
-      let score = 0;
-      for (let s = 0; s < this.samples; s++) {
-        const hit = hits[s]!;
-        if (hit < 0) {
-          continue;
-        }
-        const cover = centers.some((c) => own.lo[s]! <= c && c <= own.hi[s]!);
-        if (hit === 1) {
-          score += cover ? 1 : -1;
-        }
-        else if (cover) {
-          score -= MISS_WEIGHT;
-        }
+  private darkKeeper(rod: Rod, color: Rgb, field: Rgb | null): boolean {
+    return (
+      rod.role === 'goalie' &&
+      rod.figures.length === 1 &&
+      (!field || luminance(color.r, color.g, color.b) < luminance(field.r, field.g, field.b))
+    );
+  }
+
+  /** Dark rubber is useful for deciding which outer player is hidden by a hand.
+   * Never infer a player from a dark spot alone. */
+  private readStops(
+    model: RodModel,
+    frame: FrameData,
+    field: Rgb | null,
+  ): Float32Array | undefined {
+    if (!field) return undefined;
+    const reference = luminance(field.r, field.g, field.b);
+    if (!reference) return undefined;
+    const stops = new Float32Array(this.samples);
+    for (let s = 0; s < this.samples; s++) {
+      let sum = 0;
+      // The first five lines run through the shaft at pivot height.
+      for (let j = 0; j < 5; j++) {
+        const i = model.pixels[s * model.lines + j]! * 4;
+        sum +=
+          i < 0 ? reference : luminance(frame.data[i]!, frame.data[i + 1]!, frame.data[i + 2]!);
       }
-      // Prefer the smaller shift on ties, so a barely seen rod stays near its centre.
-      if (score > bestScore || (score === bestScore && Math.abs(offset) < Math.abs(bestOffset))) {
+      stops[s] = Math.max(0, Math.min(1, 2 * (1 - sum / (5 * reference))));
+    }
+    return stops;
+  }
+
+  private bestOffset(
+    model: RodModel,
+    hits: Float32Array,
+    stops?: Float32Array,
+    range = model.rod.travel,
+  ): number | null {
+    const {rod} = model;
+    // The pair of rubber stops travels with a single goalie. At full travel the outer
+    // stop meets the wall. Their spacing therefore follows the configured stroke.
+    // Estimate a bumper width of just over one shaft diameter. Never use
+    // this cue when measuring the stroke itself.
+    const halfStop = this.profile.rodDiameter * 0.6;
+    const stop = this.profile.width / 2 - rod.travel - halfStop;
+    const useStops =
+      rod.role === 'goalie' && rod.figures.length === 1 && range === rod.travel && stop > 0;
+    let bestOffset: number | null = null;
+    let bestScore = 0;
+    for (let offset = -range; offset <= range; offset += this.options.searchStep) {
+      let score = 0;
+      let strongest = 0;
+      for (const y of rod.figures) {
+        const match = this.contrast(hits, y + offset);
+        score += match;
+        strongest = Math.max(strongest, match);
+      }
+      if (useStops) {
+        const center = rod.figures[0]! + offset;
+        const left = this.contrast(hits, center - stop);
+        const right = this.contrast(hits, center + stop);
+        score += 1.5 * Math.min(left, right);
+        strongest = score;
+        // A post or scoreboard can hide one stop. A single stop only ranks
+        // candidates with independent evidence of a keeper. Require dark
+        // rubber at the same position as the edge to reject painted posts.
+        if (stops) {
+          const leftRubber = this.contrast(stops, center - stop);
+          const rightRubber = this.contrast(stops, center + stop);
+          score +=
+            2 * (leftRubber + rightRubber) + 0.5 * Math.max(left * leftRubber, right * rightRubber);
+        }
+      } else if (stops) {
+        const gap = (this.profile.figure.chestWidth + this.profile.rodDiameter) / 2;
+        score +=
+          0.5 *
+          (this.contrast(stops, rod.figures[0]! + offset - gap) +
+            this.contrast(stops, rod.figures.at(-1)! + offset + gap));
+      }
+      if (strongest < MIN_CONTRAST) continue;
+      if (
+        bestOffset === null ||
+        score > bestScore ||
+        (score === bestScore && Math.abs(offset) < Math.abs(bestOffset))
+      ) {
         bestScore = score;
         bestOffset = offset;
       }
@@ -313,21 +409,11 @@ export class FigureLocator {
     return bestOffset;
   }
 
-  /** Centre of a single figure near `center` that explains the hits it would hide best. */
-  private refine(model: RodModel, hits: Int8Array, center: number): number {
-    const own = model.cover[model.rod.index]!;
+  private refine(hits: Float32Array, center: number): number {
     let best = center;
-    let bestScore = -Infinity;
-    const step = this.options.searchStep;
-    for (let c = center - REFINE_RANGE; c <= center + REFINE_RANGE; c += step) {
-      let score = 0;
-      for (let s = 0; s < this.samples; s++) {
-        const hit = hits[s]!;
-        if (hit < 0 || !(own.lo[s]! <= c && c <= own.hi[s]!)) {
-          continue;
-        }
-        score += hit === 1 ? 1 : -MISS_WEIGHT;
-      }
+    let bestScore = 0;
+    for (let c = center - REFINE_RANGE; c <= center + REFINE_RANGE; c += this.options.searchStep) {
+      const score = this.contrast(hits, c);
       if (
         score > bestScore ||
         (score === bestScore && Math.abs(c - center) < Math.abs(best - center))
@@ -339,72 +425,269 @@ export class FigureLocator {
     return best;
   }
 
-  private teamColored(frame: FrameData, i: number, color: Rgb, field: Rgb | null): boolean {
+  private teamMatch(frame: FrameData, i: number, color: Rgb, field: Rgb | null): number {
     const r = frame.data[i * 4]!;
     const g = frame.data[i * 4 + 1]!;
     const b = frame.data[i * 4 + 2]!;
     const distance = colorDistance(r, g, b, color);
-    return (
-      distance <= this.options.colorTolerance &&
-      (!field || distance < colorDistance(r, g, b, field))
+    const tolerance = this.options.colorTolerance;
+    // Compression and resizing mix the dark shirt or bright plastic with field colour.
+    // Fade marginal matches instead of flipping them on and off as the rod moves.
+    if (tolerance <= 0) return distance === 0 ? 1 : 0;
+    const fieldDistance = field ? colorDistance(r, g, b, field) : tolerance;
+    return Math.max(
+      0,
+      Math.min(1, ((tolerance - distance) * 3) / tolerance, (fieldDistance - distance + 8) / 20),
     );
   }
 
-  /**
-   * A rod is turned up when the team colour shows at rod height in front of and behind its
-   * figures, where standing figures – projected like the camera sees them – would not be.
-   */
+  /** +1 for raised feet towards the opposing goal, -1 towards the own goal, 0 otherwise. */
   private raised(
-    model: RodModel,
+    rod: Rod,
     frame: FrameData,
     color: Rgb,
     field: Rgb | null,
     figures: number[],
-  ): boolean {
-    const {step} = this.options;
-    const half = this.profile.figure.chestWidth / 2 - step;
-    let probes = 0;
-    let found = 0;
-    for (const center of figures) {
-      const first = Math.max(0, Math.ceil((center - half) / step));
-      const last = Math.min(this.samples - 1, Math.floor((center + half) / step));
-      for (let s = first; s <= last; s++) {
-        model.raisedCover.forEach((cover, j) => {
-          const i = model.raisedPixels[s * RAISED_PROBES.length + j]!;
-          // Where a standing figure would show as well, the probe tells nothing.
-          if (i < 0 || (cover.lo[s]! <= center && center <= cover.hi[s]!)) {
-            return;
-          }
-          probes++;
-          if (this.teamColored(frame, i, color, field)) {
-            found++;
-          }
-        });
-      }
+    ball: Point | null,
+  ): number {
+    const {profile, toImageAtHeight} = this;
+    const {rodHeight, figure} = profile;
+    const at = (x: number, y: number, z = rodHeight) => {
+      const px = toImageAtHeight({x, y}, z);
+      const ix = Math.round(px.x);
+      const iy = Math.round(px.y);
+      if (ix < 0 || iy < 0 || ix >= frame.width || iy >= frame.height) return 0;
+      return this.teamMatch(frame, iy * frame.width + ix, color, field);
+    };
+    const halfPatch = figure.footWidth / 4;
+    const patch = (x: number, y: number) =>
+      (at(x, y - halfPatch) + at(x, y) + at(x, y + halfPatch)) / 3;
+    const reach = attackDirection(rod.team) * figure.pivotToFoot;
+    const dark =
+      field && luminance(color.r, color.g, color.b) < 0.7 * luminance(field.r, field.g, field.b);
+    let forward = 0;
+    let back = 0;
+    let foreshortened = 0;
+    for (const y of figures) {
+      const body = this.silhouette(rod.x, y);
+      const evidence = (dx: number) => {
+        const sample = (fraction: number) => {
+          const x = rod.x + dx * fraction;
+          const beside = (at(x, y - figure.footWidth) + at(x, y + figure.footWidth)) / 2;
+          return Math.max(0, patch(x, y) - beside);
+        };
+        // A raised foot must connect to a leg. Shadows can continue past the toe.
+        const leg = (sample(0.35) + sample(0.5)) / 2;
+        const toe = sample(1);
+        const foot = (sample(0.7) + sample(0.85) + toe) / 3;
+        const beyond = (sample(1.35) + sample(1.55)) / 2;
+        const score = Math.min(leg, foot) - 0.6 * beyond;
+        const atHeight = (fraction: number) =>
+          toImageAtHeight({x: rod.x + dx * fraction, y}, rodHeight);
+        const overlaps = (fraction: number) => insideConvexPolygon(body, atHeight(fraction));
+        if (!overlaps(0.75)) return score - 0.15 * sample(-0.8);
+
+        // From behind a goal a standing figure can cover nearly all the probes.
+        // On the head side look for a toe beyond the head. On the other side the
+        // standing foot and its shadow can both look like a raised leg, so require
+        // a distinct end beyond the standing silhouette before accepting a turn.
+        const pivot = atHeight(0);
+        const flat = atHeight(1);
+        const down = toImageAtHeight({x: rod.x, y}, rodHeight - figure.pivotToFoot);
+        const towardFloor =
+          (down.x - pivot.x) * (flat.x - pivot.x) + (down.y - pivot.y) * (flat.y - pivot.y) > 0;
+        if (!towardFloor) {
+          if (overlaps(1.05)) return 0;
+          // A toe past the head supports a reflective shin. Strong contrast at
+          // both ends can instead be an aligned player from another rod.
+          return Math.min(score + 0.1 * toe, toe, 1 - 0.7 * sample(-1) ** 2);
+        }
+        // Dark shadows make a deeply foreshortened leg unreliable.
+        if (!overlaps(dark ? 1.2 : 1.5)) foreshortened += Math.sign(dx);
+        if (overlaps(1.15)) return 0;
+        return Math.max(0, Math.min(leg, foot, sample(1.15)) - 1.5 * beyond - 0.3);
+      };
+      forward += evidence(reach);
+      back += evidence(-reach);
     }
-    return probes >= MIN_RAISED_PROBES && found / probes >= RAISED_SHARE;
+    if (Math.max(back, forward) < MIN_FOOT_CONTRAST * figures.length) {
+      // From behind a goal, a raised foot pointing at the lens can almost
+      // coincide with the standing foot. Check this pose in table coordinates.
+      if (Math.abs(foreshortened) > figures.length / 2 && dark !== null) {
+        const toward = Math.sign(foreshortened);
+        return (
+          this.foreshortenedTurn(rod.x, figures, toward, at, dark, ball) * toward * Math.sign(reach)
+        );
+      }
+      return 0;
+    }
+    if (Math.abs(forward - back) < MIN_DIRECTION_MARGIN * figures.length) return 0;
+    return forward > back ? 1 : -1;
+  }
+
+  /** For figures seen end-on, compare projected poses across the entire rod.
+   * Returns +1 for feet towards the camera, -1 away, or 0 without clear support. */
+  private foreshortenedTurn(
+    rodX: number,
+    figures: number[],
+    toward: number,
+    match: (x: number, y: number, z: number) => number,
+    dark: boolean,
+    ball: Point | null,
+  ): number {
+    const {rodHeight, figure} = this.profile;
+    const {headAbovePivot: h, pivotToFoot: f, footWidth: width} = figure;
+    const pose = (sin: number, cos: number) => {
+      // Perspective changes the spacing of heads and feet as the rod rotates.
+      // Compare colour across each section with both flanks of the figure.
+      const section = (...distances: number[]) => {
+        let centre = 0;
+        let outside = 0;
+        for (const distance of distances) {
+          const x = rodX + toward * distance * sin;
+          const z = rodHeight - distance * cos;
+          for (const y of figures) {
+            const probe = (offset: number) => match(x, y + offset * width, z);
+            centre += (probe(-0.36) + probe(-0.18) + probe(0) + probe(0.18) + probe(0.36)) / 5;
+            outside += (probe(-1.1) + probe(-0.9) + probe(0.9) + probe(1.1)) / 4;
+          }
+        }
+        const count = distances.length * figures.length;
+        return {match: centre / count, edge: (centre - outside) / count};
+      };
+      const head = section(-h * 0.75, -h * 0.95);
+      const shin = section(f * 0.35, f * 0.5, f * 0.6);
+      const toe = section(f * 0.78, f * 0.89, f);
+      return {head, shin, toe, alignment: head.edge + shin.edge + toe.edge};
+    };
+    const upright = pose(0, 1);
+    const flat = pose(1, 0);
+    const folded = pose(-Math.sqrt(3) / 2, 0.5);
+    if (!dark) {
+      // The visible length shortens again once a leg is above horizontal.
+      // Compare 90° and 120° towards the camera against 60° away from it.
+      const over = pose(Math.sqrt(3) / 2, -0.5);
+      const near = flat.alignment > over.alignment ? flat : over;
+      // A pinned ball and a lifted foot both shorten the visible leg.
+      // Check for a toe beyond the head. Otherwise compare the folded
+      // pose with the angle at which the foot just clears a ball.
+      const farShin = near === over && flat.shin.edge < 0.35;
+      if (
+        folded.head.edge > 0.6 &&
+        folded.shin.edge > 0.6 &&
+        folded.toe.edge > 0.5 &&
+        folded.alignment > upright.alignment + 0.2 &&
+        (farShin || folded.toe.edge > near.toe.edge + 0.1)
+      ) {
+        if (pose(-1, 0).toe.edge > 0.4) return -1;
+        const pinCos = Math.max(0, Math.min(1, (rodHeight - this.profile.ballDiameter) / f));
+        const blocking = pose(-Math.sqrt(1 - pinCos * pinCos), pinCos);
+        // A ball beyond the foot's reach or on the other side of the shaft
+        // rules out a pin. Still require the raised silhouette to fit better.
+        const radius = this.profile.ballDiameter / 2;
+        const along = ball && (rodX - ball.x) * toward;
+        const clear = along !== null && (along < -radius || along > f + radius);
+        // Prefer a foot towards the lens only if its end and the whole
+        // silhouette agree. The visible head can look like a short toe.
+        if (
+          clear &&
+          near.alignment > folded.alignment &&
+          near.head.edge > 0.5 &&
+          near.toe.edge > folded.toe.edge &&
+          Math.min(near.shin.edge, near.toe.edge) > 0.7
+        ) {
+          return 1;
+        }
+        const distinctToe = folded.toe.edge > near.toe.edge + 0.1;
+        if (folded.alignment > blocking.alignment + (clear && distinctToe ? 0.1 : 0.45)) return -1;
+
+        // Allow one extra ball radius of lateral travel since the measurement.
+        const canPin =
+          ball && !clear && figures.some((y) => Math.abs(ball.y - y) <= 2 * radius + width / 2);
+        if (!canPin && upright.shin.edge < MIN_FOOT_CONTRAST) {
+          // A short swing can stop between 60° and horizontal. A pin can
+          // look similar, so require a gap where a standing leg would be.
+          const angle = (70 * Math.PI) / 180;
+          const swing = pose(-Math.sin(angle), Math.cos(angle));
+          if (
+            swing.head.edge > (ball ? 0.25 : MIN_FOOT_CONTRAST) &&
+            Math.min(swing.shin.edge, swing.toe.edge) > 0.6 &&
+            swing.toe.edge > folded.toe.edge - 0.1
+          ) {
+            return -1;
+          }
+        }
+        return 0;
+      }
+      if (
+        near.head.edge > 0.5 &&
+        near.shin.edge > 0.6 &&
+        near.toe.edge > 0.55 &&
+        near.alignment > upright.alignment + 0.15 &&
+        near.toe.edge > upright.toe.edge + 0.2 &&
+        near.toe.edge > folded.toe.edge + 0.1
+      ) {
+        return 1;
+      }
+      return 0;
+    }
+
+    // A compact silhouette with no standing or horizontal toe on the near
+    // side is a strong clue even when the head and shin partially overlap.
+    if (
+      upright.toe.edge < 0.15 &&
+      flat.toe.edge < 0.35 &&
+      folded.head.edge > 0.3 &&
+      ((Math.min(folded.head.match, folded.shin.match, folded.toe.match) > 0.6 &&
+        folded.toe.edge > 0.3) ||
+        // A reflective toe can disappear entirely. The opposite end
+        // must then terminate sharply between the standing shin and toe.
+        (Math.min(upright.shin.edge, upright.head.edge) > 0.55 && folded.shin.edge > 0.3))
+    ) {
+      return -1;
+    }
+    const reverse = pose(-1, 0);
+    if (
+      reverse.head.edge > 0.8 &&
+      reverse.shin.edge > 0.25 &&
+      reverse.toe.edge > 0.35 &&
+      reverse.head.edge + reverse.toe.edge > upright.head.edge + upright.toe.edge + 0.35
+    ) {
+      return -1;
+    }
+    // With sufficient parallax the two ends of the silhouette disambiguate
+    // even uniformly coloured figures.
+    if (
+      flat.head.edge > upright.head.edge + 0.1 &&
+      flat.toe.edge > upright.toe.edge + 0.1 &&
+      Math.min(flat.head.edge, flat.shin.edge, flat.toe.edge) > 0.55
+    ) {
+      return 1;
+    }
+    // Overhead light brightens the exposed leg. For a subtle highlight
+    // require good head alignment as well as a clear gain at the toe.
+    const darkest = Math.max(flat.shin.match, flat.toe.match);
+    if (
+      flat.head.match > 0.55 &&
+      Math.min(flat.shin.match, flat.toe.match) > 0.25 &&
+      flat.head.match > (flat.shin.match + flat.toe.match) * 0.5 + 0.05 &&
+      (darkest < 0.75 || (darkest < 0.83 && flat.head.edge > upright.head.edge - 0.08)) &&
+      flat.alignment > upright.alignment + 0.1 &&
+      flat.toe.edge > upright.toe.edge + 0.15
+    ) {
+      return 1;
+    }
+    if (
+      folded.head.edge > 0.55 &&
+      folded.toe.edge > 0.48 &&
+      folded.toe.edge + folded.head.edge > upright.toe.edge + upright.head.edge + 0.15
+    ) {
+      return -1;
+    }
+    return 0;
   }
 
   private centers(rod: Rod, offset: number): number[] {
     return rod.figures.map((y) => y + offset);
-  }
-
-  /** A figure counts as seen when a good part of the samples it should hide show its colour. */
-  private seen(model: RodModel, hits: Int8Array, figures: number[]): boolean[] {
-    const own = model.cover[model.rod.index]!;
-    return figures.map((center) => {
-      let expected = 0;
-      let found = 0;
-      for (let s = 0; s < this.samples; s++) {
-        if (hits[s]! < 0 || !(own.lo[s]! <= center && center <= own.hi[s]!)) {
-          continue;
-        }
-        expected++;
-        if (hits[s] === 1) {
-          found++;
-        }
-      }
-      return expected > 0 && found / expected >= 0.3;
-    });
   }
 }

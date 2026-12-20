@@ -821,24 +821,39 @@ input[type='range'] {
   display: grid;
   gap: 0.2rem;
   /* As wide as the stage above it. */
-  width: min(100%, calc(70dvh * var(--aspect)));
+  width: min(100%, max(22rem, calc(70dvh * var(--aspect))));
   margin: 0.4rem auto 0;
+  container-type: inline-size;
 }
 
 .frame-bar .timeline {
   width: 100%;
 }
 
-.frame-controls {
+.frame-controls,
+.transport {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
 }
 
-.frame-controls > button:not(.icon-btn) {
+.frame-controls {
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+}
+
+.transport button:not(.icon-btn) {
   padding: 0 0.7rem;
   font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 35rem) {
+  .frame-controls .transport,
+  .frame-controls app-playback-speed {
+    flex-basis: 100%;
+  }
+  .frame-controls .transport button { flex: 1; }
+  .frame-controls .transport button:not(.icon-btn) { padding: .25rem; }
 }
 
 .frame-info {
@@ -1985,4 +2000,85 @@ span.note-weakness::before {
   width: auto;
   min-height: 36px;
   padding: 0.25rem 0.5rem;
+}
+
+/* Comparison spans the controls column so both tables remain large enough to inspect. */
+.live.comparing {
+  max-width: 1800px;
+}
+.comparing .live-main {
+  display: contents;
+}
+.comparing .viewer {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.comparing .views {
+  display: grid;
+  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875rem;
+}
+.comparing .frame-bar,
+.comparing .calibration-note,
+.comparing .position-hints {
+  width: 100%;
+}
+.comparing .live-side {
+  position: static;
+  max-height: none;
+}
+.comparing .live-tools {
+  min-width: 0;
+}
+.compare-toggle {
+  gap: 0;
+  white-space: nowrap;
+}
+.compare-toggle .compact {
+  display: none;
+}
+.compare-toggle app-icon {
+  margin-right: 0.4rem;
+}
+@media (max-width: 720px) {
+  .comparing .views {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+  .compare-toggle span,
+  .compare-toggle app-icon {
+    display: none;
+  }
+  .compare-toggle .compact {
+    display: inline;
+  }
+  .compare-toggle {
+    padding: 0 0.5rem;
+  }
+  .source-bar {
+    gap: 0.3rem;
+  }
+}
+
+.frame-bar {grid-template-columns:minmax(0,1fr)}
+.scrub-track{position:relative;display:flex;align-items:center;margin:.15rem .3rem 0}
+.scrub-track .timeline{margin:0}
+.scrub-track .goal-tick{position:absolute;top:-2px;min-height:0;min-width:0;width:13px;height:20px;transform:translateX(-50%);background:transparent;border:0;padding:0;display:grid;justify-items:center;align-items:start}
+.goal-tick::before{content:'';display:block;width:4px;height:16px;background:var(--warning);border-radius:3px;box-shadow:0 0 0 1px #0009}
+.goal-tick.selected::before,.goal-tick:hover::before{background:var(--accent-strong);width:7px}
+.calibration-note{display:flex;flex-wrap:wrap;gap:.3rem .75rem;align-items:baseline}
+
+.match-bar{display:flex;align-items:center;gap:.45rem .7rem;flex-wrap:wrap;margin:.6rem 0}
+.match-bar button,.match-bar a{font-size:.84rem;min-height:34px;padding:.35rem .65rem}
+.match-bar button.active{border-color:var(--accent);color:var(--accent-strong)}
+.match-bar .record-stop{color:#ffb5ad;background:#4a201f;border-color:#94534e}
+.live-goal{font-size:.82rem;font-variant-numeric:tabular-nums;color:var(--accent-strong)}
+.stream-box{margin-bottom:.75rem}
+.stream-box input{flex:1;min-width:120px}
+@media(max-width:620px){
+ .source-bar{flex-wrap:wrap}
+ .source-bar .segmented{flex-basis:100%}
+ .source-bar .segmented button{flex-direction:column;gap:.12rem;padding:.3rem .1rem;font-size:.73rem}
+ .source-bar .compare-toggle{margin-left:auto}
 }

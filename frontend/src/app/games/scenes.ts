@@ -61,15 +61,32 @@ export function gameScenes(game: Game): Scene[] {
       scenes.push(...teamScenes(game.id, part.lineup, team, part.teams[team]));
     }
   }
+  // A slow goal can be confirmed without any recognisable shot.
+  for (const goal of game.data.goals ?? []) {
+    if (
+      !scenes.some(
+        (s) => s.kind === 'goal' && s.team === goal.team && Math.abs(s.time - goal.time) < 1.5,
+      )
+    ) {
+      scenes.push({
+        gameId: game.id,
+        time: goal.time,
+        team: goal.team,
+        kind: 'goal',
+        playerId: null,
+        label: 'Tor · Abschuss unklar',
+      });
+    }
+  }
   for (const marker of game.data.markers ?? []) {
     scenes.push({
-                  gameId: game.id,
-                  time: marker.time,
-                  kind: 'marker',
-                  team: marker.team,
-                  playerId: marker.playerId,
-                  label: marker.label,
-                });
+      gameId: game.id,
+      time: marker.time,
+      kind: 'marker',
+      team: marker.team,
+      playerId: marker.playerId,
+      label: marker.label,
+    });
   }
   return scenes.sort((a, b) => a.time - b.time);
 }
@@ -87,49 +104,49 @@ export function teamScenes(
       continue;
     }
     scenes.push({
-                  gameId,
-                  time: shot.time,
-                  kind: shot.scored ? 'goal' : 'shot',
-                  team,
-                  playerId: playerAt(lineup, team, shot.role ?? 'attack'),
-                  label: shotLabel(shot),
-                });
+      gameId,
+      time: shot.time,
+      kind: shot.scored ? 'goal' : 'shot',
+      team,
+      playerId: playerAt(lineup, team, shot.role ?? 'attack'),
+      label: shotLabel(shot),
+    });
   }
   for (const pass of data.passes) {
     if (pass.time === undefined) {
       continue;
     }
     scenes.push({
-                  gameId,
-                  time: pass.time,
-                  kind: 'pass',
-                  team,
-                  playerId: playerAt(lineup, team, 'midfield'),
-                  label: passLabel(pass),
-                });
+      gameId,
+      time: pass.time,
+      kind: 'pass',
+      team,
+      playerId: playerAt(lineup, team, pass.fromRod ?? 'midfield'),
+      label: passLabel(pass),
+    });
   }
   for (const opening of data.openingEvents ?? []) {
     if (opening.duration < MIN_OPENING) {
       continue;
     }
     scenes.push({
-                  gameId,
-                  time: opening.time,
-                  kind: 'opening',
-                  team,
-                  playerId: playerAt(lineup, team, 'goalie'),
-                  label: openingLabel(opening),
-                });
+      gameId,
+      time: opening.time,
+      kind: 'opening',
+      team,
+      playerId: playerAt(lineup, team, 'goalie'),
+      label: openingLabel(opening),
+    });
   }
   for (const run of data.goalieRuns ?? []) {
     scenes.push({
-                  gameId,
-                  time: run.time,
-                  kind: 'goalie',
-                  team,
-                  playerId: playerAt(lineup, team, 'goalie'),
-                  label: goalieLabel(run),
-                });
+      gameId,
+      time: run.time,
+      kind: 'goalie',
+      team,
+      playerId: playerAt(lineup, team, 'goalie'),
+      label: goalieLabel(run),
+    });
   }
   return scenes;
 }
@@ -137,12 +154,54 @@ export function teamScenes(
 export function shotLabel(shot: ShotRecord): string {
   const role = shot.role ?? 'attack';
   const hold = shot.hold === undefined ? '' : ` · nach ${formatNumber(shot.hold)} s`;
-  return `${shot.scored ? 'Tor' : 'Schuss'} ${ROD_NAMES[role]} · ${zoneLabel(shot.zone)} · ${formatNumber(shot.speedKmh)} km/h${hold}`;
+  const details = (shot.defence ?? []).map((d) => {
+    const rhythm = d.interval ? ' · Wechsel etwa alle ' + formatNumber(d.interval, 2) + ' s' : '';
+    const coverage = d.coversLine ? ' · Fuß auf geschätzter Schusslinie' : '';
+    return (
+      ROD_NAMES[d.role] +
+      ' vor Abschuss ' +
+      formatNumber(d.range / 10) +
+      ' cm Hub · ' +
+      d.reversals +
+      ' Richtungswechsel' +
+      rhythm +
+      coverage
+    );
+  });
+  const defence = details.length ? ' · ' + details.join(' · ') : '';
+  return `${shot.scored ? 'Tor' : 'Schuss'} ${ROD_NAMES[role]} · ${zoneLabel(shot.zone)} · ${formatNumber(shot.speedKmh)} km/h${hold}${defence}`;
+}
+
+const PASS_RODS: Record<RodRole, string> = {
+  goalie: 'Torwart',
+  defense: '2',
+  midfield: '5',
+  attack: '3',
+};
+
+function passOutcome(pass: PassRecord): string {
+  if (pass.success) return 'angekommen';
+  if (pass.outcome === 'unseen') return 'Annahme unklar';
+  const rod = pass.receivedBy ? ROD_NAMES[pass.receivedBy] : '';
+  if (pass.returnedFromAttack) return 'kurz an der 3er, dann an der gegnerischen ' + rod;
+  if (pass.outcome === 'blocked') {
+    return pass.fromRod === 'midfield'
+      ? 'an der gegnerischen 5er geblockt · Ball im Mittelfeld'
+      : 'geblockt · Ball zwischen den Reihen';
+  }
+  if (pass.outcome === 'recovered') return 'geblockt · zurück an der eigenen ' + rod;
+  if (pass.outcome === 'intercepted') return 'abgefangen von der gegnerischen ' + rod;
+  return 'nicht angekommen';
 }
 
 export function passLabel(pass: PassRecord): string {
-  const result = pass.success ? 'angekommen' : 'verloren';
-  return `Pass 5 → 3 ${PASS_LINE_LABELS[pass.line]} ${ZONE_LABELS[pass.zone]} · ${result}`;
+  const from = PASS_RODS[pass.fromRod ?? 'midfield'];
+  const target = PASS_RODS[pass.targetRod ?? 'attack'];
+  const route = `Pass ${from} → ${target}`;
+  if (pass.inferred) return `Möglicher ${route} · ${passOutcome(pass)} · Flugbahn unklar`;
+  // A blocked attempt has no observed landing zone at the intended row.
+  const zone = pass.success ? ' ' + ZONE_LABELS[pass.zone] : '';
+  return `${route} ${PASS_LINE_LABELS[pass.line]}${zone} · ${passOutcome(pass)}`;
 }
 
 export function openingLabel(opening: OpeningEvent): string {
