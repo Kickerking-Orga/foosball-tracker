@@ -1,9 +1,9 @@
 <section class="card stack">
   <div class="row spread">
-    <h2>Trainingstagebuch</h2>
+    <h2 class="row"><app-icon name="diary" [size]="20" />Trainingstagebuch</h2>
     @if (playerId()) {
       <a class="button" routerLink="/training" [queryParams]="{ player: playerId() }">
-        Training starten
+        <app-icon name="target" [size]="17" />Training starten
       </a>
     }
   </div>
@@ -12,7 +12,7 @@
       @if (!playerId()) {
         <label class="field">
           Spieler
-          <select #player (change)="playerFilter.set(player.value)">
+          <select #player [value]="playerFilter()" (change)="playerFilter.set(player.value)">
             <option value="">Alle Spieler</option>
             @for (p of store.players(); track p.id) {
               <option [value]="p.id">{{ p.name }}</option>
@@ -22,7 +22,7 @@
       }
       <label class="field">
         Übung
-        <select #exercise (change)="drill.set(exercise.value)">
+        <select #exercise [value]="drill()" (change)="drill.set(exercise.value)">
           <option value="">Alle Übungen</option>
           @for (entry of drills; track entry[0]) {
             <option [value]="entry[0]">{{ entry[1] }}</option>
@@ -31,7 +31,7 @@
       </label>
       <label class="field">
         Deckung
-        <select #opposition (change)="defence.set(opposition.value)">
+        <select #opposition [value]="defence()" (change)="defence.set(opposition.value)">
           <option value="">Alle Varianten</option>
           @for (entry of defences; track entry[0]) {
             <option [value]="entry[0]">{{ entry[1] }}</option>
@@ -40,7 +40,7 @@
       </label>
     </div>
     @if (rows().length) {
-      <p class="muted small">
+      <p class="muted small" role="status">
         {{ sessions().length }} {{ sessions().length === 1 ? 'Serie' : 'Serien' }} auf diesem Gerät
         · Offene Versuche bleiben aus der Quote. Training verändert die Spielwertung nicht.
       </p>
@@ -51,7 +51,7 @@
       <article>
         <div class="row spread">
           <a class="title" [routerLink]="['/training', s.id]">{{ row.title }}</a>
-          <strong>
+          <strong [class.rate]="stats.known">
             @if (stats.known) {
               {{ stats.success }}/{{ stats.known }} · {{ stats.rate }} %
             } @else {
@@ -59,24 +59,30 @@
             }
           </strong>
         </div>
-        <div class="muted small">
-          <time [attr.datetime]="s.date">{{ row.date }}</time> · {{ row.names }} · {{ row.defence }}
+        <div class="row muted small metadata">
+          <time [attr.datetime]="s.date">{{ row.date }}</time>
+          <span>{{ row.names }}</span>
+          <span>{{ row.defence }}</span>
           @if (s.table) {
-            · {{ s.table }}
+            <span>{{ s.table }}</span>
           }
           @if (s.hasVideo) {
-            · Mit Video
+            <span class="row"><app-icon name="video" [size]="16" /> Mit Video</span>
           }
           @if (stats.unknown) {
-            · {{ stats.unknown }} offen
+            <span class="pending">{{ stats.unknown }} offen</span>
           }
         </div>
         @if (s.comment) {
           <p class="small comment">{{ s.comment }}</p>
         }
         <div class="actions small">
-          <a [routerLink]="['/training', s.id]">Auswerten</a>
-          <a routerLink="/training" [queryParams]="{ repeat: s.id }">Wiederholen</a>
+          <a [routerLink]="['/training', s.id]"
+            ><app-icon name="progress" [size]="16" />Auswerten</a
+          >
+          <a routerLink="/training" [queryParams]="{ repeat: s.id }"
+            ><app-icon name="rotate" [size]="16" />Wiederholen</a
+          >
           @if (s.playerId || s.partnerId) {
             <button
               type="button"
@@ -84,7 +90,7 @@
               [attr.aria-expanded]="compare() === s.id"
               (click)="compare.set(compare() === s.id ? null : s.id)"
             >
-              Im Spiel vergleichen
+              <app-icon name="down" [size]="16" />Im Spiel vergleichen
             </button>
           }
         </div>
@@ -137,7 +143,14 @@
         }
       </article>
     } @empty {
-      <p class="muted small">Keine passende Serie auf diesem Gerät.</p>
+      <div class="row spread small">
+        <p class="muted" role="status">Keine passende Serie auf diesem Gerät.</p>
+        @if (drill() || defence() || playerFilter()) {
+          <button type="button" (click)="playerFilter.set(''); drill.set(''); defence.set('')">
+            Filter zurücksetzen
+          </button>
+        }
+      </div>
     }
     @if (sessions().length > limit()) {
       <button type="button" (click)="expanded.set(!expanded())">
@@ -146,8 +159,8 @@
     }
   } @else {
     <p class="muted small">
-      Hier erscheinen deine lokal gespeicherten Serien. Vergleiche sie mit den Spielen davor und
-      danach.
+      Speichere deine erste Serie auf diesem Gerät. Hier kannst du sie wiederholen und mit deinen
+      Spielen vergleichen.
     </p>
   }
 </section>

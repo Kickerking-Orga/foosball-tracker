@@ -12,20 +12,21 @@ import {PlayerSides} from './player-sides';
 import {suggestTableStyle, TABLE_STYLES, type TableStyle} from './table-styles';
 import {rodLabel, TEAM_LABELS} from '../vision/table';
 import {
-  Component,
   afterNextRender,
+  Component,
   isDevMode,
   computed,
   DestroyRef,
   effect,
   type ElementRef,
   inject,
+  Injector,
   signal,
   untracked,
   viewChild,
 } from '@angular/core';
 import {formatNumber} from '../core/format';
-import {Icon} from '../shared/icon';
+import {Icon, type IconName} from '../shared/icon';
 import {TableMaterials} from './table-materials';
 
 import {GoalPath} from './goal-path';
@@ -45,17 +46,18 @@ import {EXAMPLES, exampleFrom, initialStyle, LIVE_PROFILE, type Example} from '.
 import {TableMeasurement, type RodMeasurement} from '../vision/table-measurement';
 import {AnalysisLoop, type LoopConfig} from './analysis-loop';
 import {AnalysisPanel} from './analysis-panel';
+import {LANE_CODES} from './overlay';
 import {CalibrationPanel} from './calibration-panel';
 import {canRecordClips, PictureRecorder} from './clip-recorder';
 import {CalibrationSession} from './calibration-session';
 import {Calibrator} from './calibrator';
 import {
-  introDone,
+  loadShortcuts,
   loadCalibration,
   loadSettings,
   loadVideoCalibration,
   saveCalibration,
-  saveIntroDone,
+  saveShortcuts,
   saveSettings,
   saveVideoCalibration,
   videoKey,
@@ -104,7 +106,12 @@ export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
 @Component({
   selector: 'app-live-page',
   viewProviders: [{provide: VideoIndex, useFactory: () => new VideoIndex()}],
-  host: {'(document:keydown)': 'onKey($event)', '(window:beforeunload)': 'beforeUnload($event)'},
+  host: {
+    '(window:beforeunload)': 'beforeUnload($event)',
+    '(document:keydown)': 'onKey($event)',
+    '(document:pointerdown)': 'dismissSources($event.target)',
+    '(document:focusin)': 'dismissSources($event.target)',
+  },
   imports: [
     TrainingSetup,
     TrainingEditor,
@@ -233,8 +240,38 @@ export class LivePage {
   protected readonly notice = signal<{text: string; openVideo?: boolean} | null>(null);
   private readonly scenes = inject(SceneService);
   protected readonly panel = signal<LivePanel>('analysis');
-  /** The short introduction, open until it was dismissed once. */
-  protected readonly introOpen = signal(!introDone());
+  private readonly guide = viewChild.required<ElementRef<HTMLDialogElement>>('guide');
+  private readonly fileInput = viewChild.required<ElementRef<HTMLInputElement>>('fileInput');
+  private readonly photoInput = viewChild.required<ElementRef<HTMLInputElement>>('photoInput');
+  private readonly injector = inject(Injector);
+  private readonly sourceToggle = viewChild.required<ElementRef<HTMLButtonElement>>('sourceToggle');
+  private readonly sourceOptions = viewChild.required<ElementRef<HTMLElement>>('sourceOptions');
+  private readonly shareTab = viewChild<ElementRef<HTMLButtonElement>>('shareTab');
+  protected readonly sourcesOpen = signal(false);
+  protected readonly laneCodes = LANE_CODES;
+  protected readonly sources: {kind: Source['kind']; label: string; icon: IconName}[] = [
+    {kind: 'camera', label: 'Kamera', icon: 'camera'},
+    {kind: 'file', label: 'Video', icon: 'video'},
+    {kind: 'photo', label: 'Foto', icon: 'image'},
+    {kind: 'simulator', label: 'Simulator', icon: 'cube'},
+    {kind: 'stream', label: 'Stream', icon: 'stream'},
+  ];
+  protected readonly availableSources = this.training
+    ? this.sources.filter((option) => option.kind !== 'photo')
+    : this.sources;
+  protected readonly shortcuts = signal(loadShortcuts());
+  protected readonly canChooseByKey = computed(
+    () => this.shortcuts() && !this.practice.session() && !this.source() && !this.cameraOpening() && !this.streamOpen(),
+  );
+  protected readonly monitorStatus = computed(() => {
+    if (this.cameraOpening()) return 'Kamera startet …';
+    const source = this.source();
+    if (!source) return 'Standby';
+    if (this.calibrating() || this.autoCalibrating()) return 'Kalibrierung';
+    if (this.practice.live() || this.match.recording() || this.clip.recording()) return 'Aufnahme läuft';
+    if (source.kind === 'file' && this.paused()) return 'Pausiert';
+    return this.sources.find((s) => s.kind === source.kind)!.label;
+  });
 
   /** The last seconds of the picture, for the replay of the last shot and the scene clips. */
   protected readonly replay = new ReplayRecorder(this.profile);
@@ -558,6 +595,7 @@ export class LivePage {
       this.simulator()?.cameraMoving()
     )
       return;
+    this.sourcesOpen.set(false);
     this.lastSeries.set(null);
     this.streamOpen.set(false);
     this.error.set(null);
@@ -617,6 +655,75 @@ export class LivePage {
   }
 
   // ---------- sources ----------
+
+  protected dismissSources(target: EventTarget | null): void {
+    if (!this.sourcesOpen() || !(target instanceof Node)) return;
+    if (
+      !this.sourceToggle().nativeElement.contains(target) &&
+      !this.sourceOptions().nativeElement.contains(target)
+    ) {
+      this.sourcesOpen.set(false);
+    }
+  }
+
+  protected moveSourceFocus(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!this.sourcesOpen() && event.target !== this.sourceToggle().nativeElement) return;
+    event.preventDefault();
+    this.sourcesOpen.set(true);
+    afterNextRender(() => {
+      if (!this.sourcesOpen()) return;
+      const buttons = Array.from(
+        this.sourceOptions().nativeElement.querySelectorAll<HTMLButtonElement>('button:enabled'),
+      );
+      const index = buttons.findIndex((button) => button === event.target);
+      const next = event.key === 'ArrowDown'
+        ? buttons[index + 1] ?? buttons[0]
+        : buttons[index - 1] ?? buttons.at(-1);
+      next?.focus();
+    }, {injector: this.injector});
+  }
+
+  private closeSources(): void {
+    if (!this.sourcesOpen()) return;
+    this.sourcesOpen.set(false);
+    this.sourceToggle().nativeElement.focus({preventScroll: true});
+  }
+
+  protected chooseSource(kind: Source['kind']): void {
+    this.closeSources();
+    switch (kind) {
+      case 'camera':
+        void this.startCamera();
+        break;
+      case 'file':
+        this.fileInput().nativeElement.click();
+        break;
+      case 'photo':
+        this.photoInput().nativeElement.click();
+        break;
+      case 'simulator':
+        void this.startSimulator();
+        break;
+      case 'stream':
+        this.toggleStream();
+    }
+  }
+
+  protected toggleStream(): void {
+    this.error.set(null);
+    this.streamOpen.update((open) => !open);
+    if (this.streamOpen()) {
+      afterNextRender(() => this.shareTab()?.nativeElement.focus(), {injector: this.injector});
+    } else {
+      const toggle = this.sourceToggle().nativeElement;
+      const stream = this.sourceOptions().nativeElement.querySelector<HTMLButtonElement>(
+        '[aria-controls="stream-options"]',
+      );
+      (toggle.offsetWidth ? toggle : stream)?.focus();
+    }
+  }
 
   protected async startStream(raw?: string): Promise<void> {
     this.error.set(null);
@@ -758,7 +865,9 @@ export class LivePage {
         stream?.getTracks().forEach((track) => track.stop());
       }
       this.error.set(
-        `Kamera konnte nicht gestartet werden: ${e instanceof Error ? e.message : String(e)}`,
+        e instanceof DOMException && e.name === 'NotAllowedError'
+          ? 'Kamera gesperrt. Erlaube den Zugriff in den Website-Einstellungen und wähle erneut „Kamera“.'
+          : 'Kamera nicht verfügbar. Schließe andere Kamera-Apps und versuche es erneut oder öffne ein Video.',
       );
     } finally {
       if (request === this.cameraRequest) {
@@ -775,14 +884,12 @@ export class LivePage {
       if (request === this.cameraRequest) {
         this.cameras.set(cameras);
       }
-    } catch (e) {
+    } catch {
       if (request !== this.cameraRequest) {
         return;
       }
       this.cameras.set([]);
-      this.error.set(
-        `Kameraauswahl konnte nicht geladen werden: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      this.error.set('Die Kamera läuft. Öffne sie erneut, um weitere Kameras zu suchen.');
     }
   }
 
@@ -793,7 +900,6 @@ export class LivePage {
 
   private openExample(item: Example): void {
     this.stopSource();
-    this.introOpen.set(false);
     const controller = new AbortController();
     this.exampleRequest = controller;
     const {signal} = controller;
@@ -811,15 +917,6 @@ export class LivePage {
     this.compare.set(true);
     this.calibration.set(null);
     this.source.set({kind: 'file', url, file: null});
-    video.addEventListener(
-      'error',
-      () => {
-        this.error.set(
-          'Beispiel nicht verfügbar. Lokale Dateien in frontend/examples/videos/ und Beispielserver prüfen.',
-        );
-      },
-      {signal},
-    );
     video.addEventListener(
       'loadedmetadata',
       () => {
@@ -1012,7 +1109,7 @@ export class LivePage {
       // Phone photos carry their rotation in the EXIF data.
       image = await createImageBitmap(file, {imageOrientation: 'from-image'});
     } catch {
-      this.error.set('Das Foto konnte nicht gelesen werden.');
+      this.error.set('Foto nicht lesbar. Wähle eine andere Datei, etwa ein JPEG oder PNG.');
       return;
     }
     this.stopSource();
@@ -1123,6 +1220,7 @@ export class LivePage {
     this.savedSource.set(null);
     this.showSides.set(false);
     this.streamOpen.set(false);
+    this.sourcesOpen.set(false);
     this.cameraRequest++;
     this.cameraOpening.set(false);
     this.notice.set(null);
@@ -1178,9 +1276,18 @@ export class LivePage {
     video.load();
   }
 
-  protected showIntro(open: boolean): void {
-    this.introOpen.set(open);
-    saveIntroDone(!open);
+  protected setShortcuts(enabled: boolean): void {
+    this.shortcuts.set(enabled);
+    saveShortcuts(enabled);
+  }
+
+  protected onVideoError(): void {
+    if (this.source()?.kind !== 'file' || !this.videoRef().nativeElement.error) return;
+    const message = this.selectedExample()
+      ? 'Beispiel nicht verfügbar. Lokale Dateien in frontend/examples/videos/ und Beispielserver prüfen.'
+      : 'Video nicht lesbar. Öffne eine andere Datei, etwa ein MP4- oder WebM-Video.';
+    this.stopSource();
+    this.error.set(message);
   }
 
   private observationStart(): number | null {
@@ -1293,25 +1400,37 @@ export class LivePage {
     this.frames.jump(time);
   }
 
-  /** ← / → one frame, with Shift ten; space plays and pauses. Only for an opened video. */
+  /** A source shortcut must never replace a running capture or intercept input in a form. */
   protected onKey(event: KeyboardEvent): void {
+    const target = event.target instanceof Element ? event.target : null;
     if (
-      this.practice.session() ||
-      this.source()?.kind !== 'file' ||
-      this.calibrating() ||
-      this.replayOpen()
-    ) {
+      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+      this.practice.session() || this.replayOpen() || this.scenes.playing() || this.guide().nativeElement.open ||
+      target?.closest('input, select, textarea, [contenteditable], dialog, [role="dialog"]')
+    ) return;
+
+    if (this.sourcesOpen() && event.key === 'Escape') {
+      event.preventDefault();
+      this.closeSources();
       return;
     }
-    const target = event.target as HTMLElement | null;
-    if (target?.closest('input, select, textarea, [contenteditable="true"], dialog')) {
+    if (!event.repeat && this.shortcuts() && event.key === '?') {
+      event.preventDefault();
+      this.guide().nativeElement.showModal();
       return;
     }
+    const option = this.availableSources[Number(event.key) - 1];
+    if (!event.repeat && this.canChooseByKey() && option) {
+      event.preventDefault();
+      this.chooseSource(option.kind);
+      return;
+    }
+    if (this.sourcesOpen() || this.source()?.kind !== 'file' || this.calibrating()) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       const frames = event.shiftKey ? 10 : 1;
       this.stepFrames(event.key === 'ArrowLeft' ? -frames : frames);
-    } else if (event.key === ' ' && !target?.closest('button')) {
+    } else if (event.key === ' ' && !event.repeat && !target?.closest('button, summary, a')) {
       event.preventDefault();
       this.togglePause();
     }

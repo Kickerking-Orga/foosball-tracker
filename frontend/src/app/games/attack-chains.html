@@ -3,7 +3,7 @@
   @if (scenes.canShow(g.id, time, g.data.video)) {
     <button
       type="button"
-      class="link"
+      class="jump small"
       [attr.aria-label]="kind + ' bei ' + clock(g, time) + ' ansehen'"
       (click)="seek.emit(time)"
     >
@@ -13,26 +13,28 @@
     <span>{{ clock(g, time) }}</span>
   }
 </ng-template>
-<details class="card" #panel (toggle)="open.set(panel.open)">
-  <summary>Angriffsfolgen</summary>
+<details class="card report-control" #panel (toggle)="open.set(panel.open)">
+  <summary><app-icon name="pass" [size]="20" />Angriffsfolgen</summary>
   @if (open()) {
     <div class="stack details-body">
-      <div class="segmented" role="group" aria-label="Angreifende Seite">
-        @for (side of teams; track side) {
-          <button
-            type="button"
-            [class.active]="team() === side"
-            [attr.aria-pressed]="team() === side"
-            (click)="team.set(side)"
-          >
-            {{ labels[side] }}
-          </button>
-        }
+      <div class="team-picker">
+        <strong>Angriff</strong>
+        <div class="segmented" role="group" aria-label="Angreifende Seite">
+          @for (side of teams; track side) {
+            <button
+              type="button"
+              [class.active]="team() === side"
+              [attr.aria-pressed]="team() === side"
+              (click)="team.set(side)"
+            >
+              {{ labels[side] }}
+            </button>
+          }
+        </div>
       </div>
       <p class="hint small">
-        Jede Folge beginnt mit dem ersten bestätigten Pass. Die nächste Aktion zählt bei durchgehend
-        beobachteter Ballkontrolle oder nach deiner Bestätigung. Sieh dir beide Zeitmarken an und
-        prüfe, ob die gleiche Reihe den Ball bis zum Abspiel behielt.
+        Jede Folge beginnt mit einem bestätigten Pass. Eine weitere Aktion zählt, wenn die
+        Ballkontrolle durchgehend sichtbar war oder du die Folge bestätigst.
       </p>
       @for (part of report(); track $index; let i = $index) {
         <article class="stack">
@@ -49,10 +51,15 @@
             </p>
           }
           @if (part.attacks.length) {
-            <div class="routes">
+            <div class="readout">
               @for (row of part.routes; track row.route) {
                 <div>
-                  <strong>Start {{ row.route }} · {{ row.count }}×</strong>
+                  <div class="row spread">
+                    <strong>{{ row.route }}</strong>
+                    <span class="small"
+                      >{{ row.count }} {{ row.count === 1 ? 'Aufbau' : 'Aufbauten' }}</span
+                    >
+                  </div>
                   <dl class="small">
                     @if (row.route === '2 → 5') {
                       <dt>Fünf erreicht</dt>
@@ -67,21 +74,26 @@
                     <dt>Vor Abschluss gestoppt</dt>
                     <dd>{{ row.stopped }}</dd>
                     <dt>Fortsetzung offen</dt>
-                    <dd>{{ row.open }}</dd>
+                    <dd [class.pending]="row.open">{{ row.open }}</dd>
                   </dl>
                 </div>
               }
             </div>
             @if (part.errors[0]; as example) {
-              <aside class="small">
-                <strong>Zum Nachspielen · {{ example.route }}</strong>
-                <span>{{ part.errors.length }}× nicht angekommen, auch Wiederholungen zählen.</span>
+              <aside class="row spread small">
+                <div>
+                  <strong>Zum Nachspielen · {{ example.route }}</strong>
+                  <p class="muted">
+                    {{ part.errors.length }}× nicht angekommen, inklusive Wiederholungen.
+                  </p>
+                </div>
                 <a
-                  class="link"
+                  class="button"
                   routerLink="/training"
                   [queryParams]="{ game: g.id, at: example.time, team: team(), kind: 'pass' }"
                 >
-                  Pass bei {{ clock(g, example.time) }} trainieren
+                  <app-icon name="target" [size]="17" />Pass bei
+                  {{ clock(g, example.time) }} trainieren
                 </a>
               </aside>
             }
@@ -101,9 +113,15 @@
               <summary>
                 Passfolgen ansehen ({{ part.attacks.length }})
                 @if (part.pending) {
-                  <span class="hint small"> · {{ part.pending }} nach Sichtlücke prüfen</span>
+                  <span class="pending small"> · {{ part.pending }} nach Sichtlücke prüfen</span>
                 }
               </summary>
+              @if (part.pending) {
+                <p class="hint small">
+                  Prüfe beide Zeitmarken. Bestätige nur, wenn die gleiche Reihe den Ball bis zum
+                  Abspiel behielt.
+                </p>
+              }
               <ol class="steps small">
                 @for (attack of part.attacks; track $index) {
                   <li>
@@ -124,27 +142,31 @@
                         </span>
                       </div>
                       @if (step.review; as check) {
-                        <div class="review">
+                        <div class="review" [class.confirmed]="check.confirmed">
                           @if (!check.confirmed) {
                             <ng-container
                               [ngTemplateOutlet]="jump"
                               [ngTemplateOutletContext]="{ time: check.to, kind: check.kind }"
                             />
                           }
-                          <span>
+                          <span role="status">
                             @if (check.pin) {
                               Frontpin teilweise verdeckt ·
                             }
                             @if (check.confirmed) {
-                              Folge manuell bestätigt
+                              <strong>Folge manuell bestätigt</strong>
                             } @else {
-                              {{ check.kind }} nach Sichtlücke · Zusammenhang offen, separat
-                              gewertet
+                              <strong>{{ check.kind }} nach Sichtlücke</strong> · separat gewertet
                             }
-                            <button type="button" class="chip" (click)="toggleLink(check)">
-                              {{ check.confirmed ? 'Verknüpfung lösen' : 'Folge bestätigen' }}
-                            </button>
                           </span>
+                          <button
+                            type="button"
+                            class="chip"
+                            [class.primary]="!check.confirmed"
+                            (click)="toggleLink(check)"
+                          >
+                            {{ check.confirmed ? 'Verknüpfung lösen' : 'Folge bestätigen' }}
+                          </button>
                         </div>
                       }
                     }
@@ -171,7 +193,8 @@
             </details>
           } @else {
             <p class="muted small">
-              Keine bestätigten Pässe von der Zwei oder der Fünf mit Zeitmarke.
+              Für {{ labels[team()] }} gibt es keine bestätigten Pässe von der Zwei oder Fünf mit
+              Zeitmarke. Prüfe die andere Seite oder bearbeite die Pässe unter „Szenen“.
             </p>
           }
           @if (part.uncertain) {

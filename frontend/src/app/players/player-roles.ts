@@ -1,4 +1,5 @@
 import { Component, computed, input } from '@angular/core';
+import { Icon } from '../shared/icon';
 import { percent } from '../core/format';
 import type { Game, ScoutedPlayer } from '../core/models';
 import { gameParts, roleIn } from '../core/player-data';
@@ -82,10 +83,11 @@ export function rolesOf(playerId: string, games: Game[]) {
 
 @Component({
   selector: 'app-player-roles',
+  imports: [Icon],
   template: `
     @if (roles().length) {
       <section class="card stack">
-        <h2>Einzel und Doppel</h2>
+        <h2><app-icon name="users" [size]="20" />Einzel und Doppel</h2>
         <p class="muted small">
           Im Doppel zählen 2 → 5 und 2 → 3 für das Duo in der jeweiligen Aufstellung. Bei einem
           Wechsel zählt das Spiel in beiden Rollen.
@@ -93,13 +95,19 @@ export function rolesOf(playerId: string, games: Game[]) {
         <div class="roles">
           @for (row of roles(); track $index) {
             <article>
-              <strong>{{ names[row.role] }}</strong>
-              <div class="muted small">
+              <header>
+                <div class="row spread">
+                  <strong>{{ names[row.role] }}</strong>
+                  <span class="muted small"
+                    >{{ row.games }} {{ row.games === 1 ? 'Spiel' : 'Spiele' }}</span
+                  >
+                </div>
                 @if (row.role !== 'single') {
-                  {{ row.partner ? 'mit ' + row.partner : 'Partner offen' }} ·
+                  <span class="small">{{
+                    row.partner ? 'mit ' + row.partner : 'Partner offen'
+                  }}</span>
                 }
-                {{ row.games }} {{ row.games === 1 ? 'Spiel' : 'Spiele' }}
-              </div>
+              </header>
               <dl class="small">
                 @for (item of row.figures; track item.label) {
                   <dt>{{ item.label }}</dt>
@@ -108,7 +116,7 @@ export function rolesOf(playerId: string, games: Game[]) {
                       {{ item.count.success }}/{{ item.count.total }}
                       <strong>{{ percent(item.count.success, item.count.total) }}</strong>
                     } @else {
-                      <span class="muted">–</span>
+                      <span class="muted">Keine Daten</span>
                     }
                   </dd>
                 }
@@ -120,27 +128,48 @@ export function rolesOf(playerId: string, games: Game[]) {
     }
   `,
   styles: `
+    :host:empty {
+      display: none;
+    }
+    h2 {
+      display: flex;
+      gap: 0.6rem;
+      align-items: center;
+    }
+    h2 .icon,
+    header strong {
+      color: var(--accent-strong);
+    }
     .roles {
       display: grid;
       gap: 0.75rem;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     }
     article {
       background: var(--surface-sunken);
+      border: 1px solid var(--border);
       border-radius: var(--radius-sm);
       padding: 0.8rem;
       overflow-wrap: anywhere;
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 2;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.55rem;
     }
     p,
     h2,
-    dd {
+    dd,
+    dl {
       margin: 0;
     }
     dl {
-      margin: 0.75rem 0 0;
       display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 0.35rem;
+      align-content: start;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.45rem 0.5rem;
       color: var(--text-secondary);
     }
     dd {

@@ -122,7 +122,6 @@ export class LiveTable {
   );
   protected readonly presets = [
     {label: 'Wie im Bild ausrichten', view: () => this.aligned()},
-    {label: 'Übersicht', view: () => OVERVIEW},
     ...CAMERA_PRESETS,
   ];
   readonly appearance = input(DEFAULT_APPEARANCE);
@@ -241,17 +240,7 @@ export class LiveTable {
   }
 
   protected viewName(): string {
-    const current = this.table.view();
-    return (
-      this.presets.find((p) => {
-        const v = p.view(this.profile);
-        return (
-          Math.abs(v.azimuth - current.azimuth) < 0.001 &&
-          v.elevation === current.elevation &&
-          v.zoom === current.zoom
-        );
-      })?.label ?? 'custom'
-    );
+    return this.table.matchingPreset(this.presets)?.label ?? 'custom';
   }
 
   protected changeView(name: string): void {

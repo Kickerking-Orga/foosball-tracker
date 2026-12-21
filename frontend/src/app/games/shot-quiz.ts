@@ -8,6 +8,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { Icon } from '../shared/icon';
 import type { Game } from '../core/models';
 import { gameParts } from '../core/player-data';
 import { ScoutingStore } from '../core/scouting-store';
@@ -63,29 +64,9 @@ type Stage = 'ready' | 'watching' | 'guess' | 'replay' | 'answered';
 
 @Component({
   selector: 'app-shot-quiz',
+  imports: [Icon],
   templateUrl: './shot-quiz.html',
-  styles: `
-    .field {
-      flex: 1 1 12rem;
-    }
-    p {
-      margin: 0;
-    }
-    canvas {
-      width: 100%;
-      max-height: 44vh;
-      aspect-ratio: 16/9;
-      object-fit: contain;
-      border-radius: var(--radius-sm);
-      background: #060b08;
-    }
-    .result {
-      color: var(--accent-strong);
-    }
-    .choices button {
-      flex: 1;
-    }
-  `,
+  styleUrl: './shot-quiz.css',
 })
 export class ShotQuiz {
   readonly game = input.required<Game>();

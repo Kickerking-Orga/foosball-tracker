@@ -1,6 +1,7 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ScoutingStore } from '../core/scouting-store';
+import { Icon } from '../shared/icon';
 import { ZONE_LABELS } from '../vision/scouting';
 import { DEFENCES, DRILLS, summary } from './training';
 import { transfer } from './training-stats';
@@ -9,7 +10,7 @@ const dateTime = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeSty
 
 @Component({
   selector: 'app-training-history',
-  imports: [RouterLink],
+  imports: [RouterLink, Icon],
   templateUrl: './training-history.html',
   styleUrl: './training-history.css',
 })

@@ -1,13 +1,14 @@
+import {HttpErrorResponse} from '@angular/common/http';
 import {Component, computed, inject, signal} from '@angular/core';
 import {FormControl, FormGroup, ReactiveFormsModule, Validators} from '@angular/forms';
-import {AuthStore, errorMessage} from '../core/auth';
+import {AuthStore, errorMessage, isUnreachable} from '../core/auth';
 import {formatNumber} from '../core/format';
 import {ScoutingStore} from '../core/scouting-store';
 import {SyncService} from '../core/sync';
 import {TeamService} from '../core/teams';
 
 const STATE_LABELS = {
-  local: 'Offline-Modus – Daten liegen nur auf diesem Gerät.',
+  local: 'Lokal · Daten bleiben auf diesem Gerät.',
   idle: 'Synchronisiert.',
   syncing: 'Synchronisiere …',
   offline: 'Server nicht erreichbar – Änderungen werden später übertragen.',
@@ -44,35 +45,45 @@ export class AccountPage {
   );
 
   protected readonly form = new FormGroup({
-                                            email: new FormControl('', {
-                                              nonNullable: true,
-                                              validators: [Validators.required, Validators.email],
-                                            }),
-                                            displayName: new FormControl('', {nonNullable: true, validators: Validators.maxLength(60)}),
-                                            password: new FormControl('', {nonNullable: true, validators: Validators.required}),
-                                          });
+    email: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.email],
+    }),
+    displayName: new FormControl({value: '', disabled: true}, {
+      nonNullable: true,
+      validators: [Validators.required, Validators.pattern(/\S/), Validators.maxLength(60)],
+    }),
+    password: new FormControl('', {nonNullable: true, validators: Validators.required}),
+  });
 
   protected toggleMode(): void {
     this.mode.update((m) => (m === 'login' ? 'register' : 'login'));
+    const name = this.form.controls.displayName;
+    if (this.mode() === 'register') {
+      name.enable();
+    } else {
+      name.disable();
+    }
     this.error.set(null);
+    this.form.markAsUntouched();
   }
 
-  protected async submit(): Promise<void> {
-    const {email, password, displayName} = this.form.getRawValue();
+  protected async submit(element: HTMLFormElement): Promise<void> {
+    if (this.busy()) return;
+    this.error.set(null);
     if (this.form.invalid) {
       this.form.markAllAsTouched();
+      element.querySelector<HTMLInputElement>('input.ng-invalid')?.focus();
       return;
     }
-    if (this.mode() === 'register' && (password.length < 8 || !displayName.trim())) {
-      this.error.set('Anzeigename und ein Passwort mit mindestens 8 Zeichen angeben.');
-      return;
-    }
+    const {email, password, displayName} = this.form.getRawValue();
     await this.run(async () => {
       if (this.mode() === 'login') {
         await this.auth.login(email, password);
       }
       else {
         await this.auth.register(email, password, displayName.trim());
+        this.toggleMode();
       }
       this.form.reset();
     });
@@ -137,6 +148,8 @@ export class AccountPage {
 
   /** Logging out keeps the local data; it stays bound to this account (see SyncService). */
   protected logout(): void {
+    this.error.set(null);
+    this.message.set(null);
     this.auth.logout();
   }
 
@@ -189,7 +202,11 @@ export class AccountPage {
       await action();
     }
     catch (e) {
-      this.error.set(errorMessage(e));
+      this.error.set(
+        e instanceof HttpErrorResponse && isUnreachable(e)
+          ? 'Server nicht erreichbar. Prüfe deine Verbindung oder arbeite lokal weiter.'
+          : errorMessage(e),
+      );
     }
     finally {
       this.busy.set(false);

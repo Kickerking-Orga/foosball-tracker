@@ -22,7 +22,9 @@ pnpm e2e:tactics              # Zielwechsel, gespeicherte Angriffe und Abwehrver
 pnpm e2e:tactics liveTargets  # einzeln auch mit attacks oder defence aufrufbar
 ```
 
-Die Trainingsprüfungen laufen in einem frischen Browserprofil ohne Backend. Für den Kameratest
+Die Trainingsprüfungen laufen in einem frischen Browserprofil ohne Backend. Sie prüfen auch
+die mobile Navigation, die Fokusführung beim Öffnen und Schließen der Quellenauswahl und den
+Sprung zur Übung. Während der Aufnahme bleibt die Quellenauswahl ausgeblendet. Für den Kameratest
 liefert ein lokales Video einen MediaStream. Aufnahme, erneute Dekodierung, Analyse und Speicherung
 laufen in der App. Der Ansagetest simuliert eine lokale und eine entfernte Stimme und prüft, dass
 die App nur die lokale verwendet. Ob ein bestimmtes Gerät Ton ausgibt, muss am Gerät geprüft werden.

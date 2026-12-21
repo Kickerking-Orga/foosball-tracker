@@ -39,9 +39,12 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
              imports: [RouterLink, Icon, ScoutingReportView, GameVideoPanel, ShotQuiz, AttackChains, DefenceRhythm],
              template: `
                <main class="page stack">
-                 <a routerLink="/games" class="link back-link">
-                   <app-icon name="back" [size]="18"/>
-                   Spiele</a>
+                 <header class="page-header">
+                   <h1>Spielbericht</h1>
+                   <a routerLink="/games" class="link back-link">
+                     <app-icon name="back" [size]="18"/>Spiele
+                   </a>
+                 </header>
                  @if (game(); as g) {
                    <section class="card stack">
                      <label class="field">
@@ -116,8 +119,8 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                    <app-attack-chains [game]="g" (confirmLink)="setLink(g, $event)" (seek)="showAt(g, $event, 'Angriffsfolge', true)"/>
                    <app-defence-rhythm [game]="g" (seek)="showAt(g, $event, 'Abwehrrhythmus und Schussfenster', true)"/>
                    @if (g.data.video && store.videoIds().includes(g.id)) {
-                     <details class="card" #quiz (toggle)="quizOpen.set(quiz.open)">
-                       <summary>Gegner lesen · Schüsse vorhersagen</summary>
+                     <details class="card report-control" #quiz (toggle)="quizOpen.set(quiz.open)">
+                       <summary><app-icon name="target" [size]="20"/>Gegner lesen · Schüsse vorhersagen</summary>
                        @if (quizOpen()) {
                          <app-shot-quiz [game]="g"/>
                        }
@@ -147,7 +150,8 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                    <section class="card stack">
                      <div class="segmented sub-nav">
                        @for (team of teams; track team) {
-                         <button type="button" [class.active]="team === view()" (click)="view.set(team)">
+                         <button type="button" [class.active]="team === view()"
+                           [attr.aria-pressed]="team === view()" (click)="view.set(team)">
                            {{ teamLabels[team] }}
                          </button>
                        }
@@ -157,6 +161,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                          <button
                            type="button"
                            [class.active]="aspect() === option.view"
+                           [attr.aria-pressed]="aspect() === option.view"
                            (click)="aspect.set(option.view)"
                          >
                            {{ option.label }}
@@ -268,6 +273,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                              type="button"
                              class="chip"
                              [class.active]="sceneFilter() === kind.kind"
+                             [attr.aria-pressed]="sceneFilter() === kind.kind"
                              (click)="sceneFilter.set(sceneFilter() === kind.kind ? null : kind.kind)"
                            >
                              {{ kind.label }} ({{ kind.count }})
@@ -280,7 +286,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                            gespeicherter Clip zeigt (Tore, Markierungen).
                          </p>
                        }
-                       <ul class="scene-list">
+                       <ul class="scene-list match-scenes">
                          @for (scene of scenes(); track scene.time + scene.kind + scene.label) {
                            <li>
                              <span class="muted">{{ clock(g, scene.time) }}</span>
@@ -294,7 +300,9 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                   </span>
                              <span class="scene-actions">
                                @if (sceneService.canShow(g.id, scene.time, g.data.video)) {
-                                 <button type="button" class="link small" (click)="showAt(g, scene.time, scene.label)">
+                                 <button type="button" class="link small"
+                                   [attr.aria-label]="'Szene bei ' + clock(g,scene.time) + ' ansehen'"
+                                   (click)="showAt(g, scene.time, scene.label)">
                                    ansehen
                                  </button>
                                }
@@ -314,7 +322,10 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
 
                    <button type="button" class="danger" (click)="remove(g)">Spiel löschen</button>
                  } @else {
-                   <p class="muted">Dieses Spiel gibt es nicht (mehr).</p>
+                   <p role="status" class="card">
+                     Spiel auf diesem Gerät nicht gefunden. Prüfe unter
+                     <a routerLink="/account">Konto</a>, ob deine Spiele synchronisiert sind.
+                   </p>
                  }
                </main>
              `,

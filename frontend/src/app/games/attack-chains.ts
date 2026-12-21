@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { Icon } from '../shared/icon';
 import type { Game, ReviewedLink } from '../core/models';
 import { ScoutingStore } from '../core/scouting-store';
 import { SceneService } from '../core/scene-service';
@@ -11,7 +12,7 @@ import { playerAt, sceneClock } from './scenes';
 
 @Component({
   selector: 'app-attack-chains',
-  imports: [NgTemplateOutlet, RouterLink],
+  imports: [NgTemplateOutlet, RouterLink, Icon],
   templateUrl: './attack-chains.html',
   styleUrl: './attack-chains.css',
 })

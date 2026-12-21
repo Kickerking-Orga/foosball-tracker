@@ -155,7 +155,8 @@ interface Finding {
                    <strong class="small">Notiz hinzufügen</strong>
                    <div class="segmented">
                      @for (kind of kinds; track kind) {
-                       <button type="button" [class.active]="newKind() === kind" (click)="newKind.set(kind)">
+                       <button type="button" [class.active]="newKind() === kind"
+                         [attr.aria-pressed]="newKind() === kind" (click)="newKind.set(kind)">
                          {{ kindLabels[kind] }}
                        </button>
                      }

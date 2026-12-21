@@ -1,6 +1,6 @@
-<div class="row">
-  <label class="field"
-    >Replay
+<div class="row selectors">
+  <label class="field">
+    <span class="row"><app-icon name="replay" [size]="17" />Replay</span>
     <select
       #focus
       (change)="other.set(null); selected.set(focus.value === '' ? null : +focus.value)"
@@ -36,12 +36,7 @@
       </select>
     </label>
   }
-</div>
-@if (selected() === null && session().attempts.length > 1) {
-  <span class="small hint">Wähle einen Versuch, um zwei Szenen zu vergleichen.</span>
-}
-@if (url(); as source) {
-  @if (session().view && reference() === null) {
+  @if (url() && session().view && reference() === null) {
     <button
       class="chip"
       [class.active]="showTable()"
@@ -52,6 +47,11 @@
       <app-icon name="cube" [size]="16" />3D daneben
     </button>
   }
+</div>
+@if (selected() === null && session().attempts.length > 1) {
+  <span class="small hint">Wähle einen Versuch, um zwei Szenen zu vergleichen.</span>
+}
+@if (url(); as source) {
   <div class="videos">
     <video
       #player
@@ -92,7 +92,9 @@
   <span role="alert" class="error">{{ error() }}</span>
 }
 @if (activeTarget(); as target) {
-  <span class="small hint">Live-Anzeige im ersten Video · {{ labels[target] }}</span>
+  <span class="small hint"
+    >Ziel im ersten Video · <strong>{{ labels[target] }}</strong></span
+  >
 }
 <div class="cut small">
   <span>{{ clock(time(), true) }}</span>
@@ -108,7 +110,7 @@
   />
   <span class="muted">{{ clock(range().end, true) }}</span>
 </div>
-<div class="row spread">
+<div class="row spread playback">
   <div class="row">
     <button type="button" class="primary" (click)="playing() ? stop() : play()">
       <app-icon [name]="playing() ? 'pause' : 'play'" [size]="16" />
@@ -127,7 +129,7 @@
     >Beide Szenen laufen synchron zum Ballkontakt. Die Zeit bezieht sich auf das erste Video.</span
   >
 } @else {
-  <button type="button" (click)="stop(); add.emit(time())">
+  <button class="insert" type="button" (click)="stop(); add.emit(time())">
     <app-icon name="plus" [size]="16" />Versuch bei {{ clock(time(), true) }} ergänzen
   </button>
 }

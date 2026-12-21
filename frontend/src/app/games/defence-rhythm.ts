@@ -1,5 +1,6 @@
 import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
 import { formatNumber } from '../core/format';
+import { Icon } from '../shared/icon';
 import type { Game } from '../core/models';
 import { SceneService } from '../core/scene-service';
 import { ScoutingStore } from '../core/scouting-store';
@@ -19,6 +20,7 @@ const views = [
 
 @Component({
   selector: 'app-defence-rhythm',
+  imports: [Icon],
   templateUrl: './defence-rhythm.html',
   styleUrl: './defence-rhythm.css',
 })

@@ -45,7 +45,7 @@ const PLOT_HEIGHT = 120;
                  @for (option of filters; track option.value) {
                    <button
                      type="button"
-                     [class.active]="filter() === option.value"
+                     [class.active]="filter() === option.value" [attr.aria-pressed]="filter() === option.value"
                      (click)="filter.set(option.value)"
                    >
                      {{ option.label }}
@@ -199,9 +199,9 @@ const PLOT_HEIGHT = 120;
                        class="chart-axis"
                        [attr.x]="timeX(tick)"
                        [attr.y]="plotHeight + axisHeight - 6"
-                       text-anchor="middle"
+                       [attr.text-anchor]="timeX(tick) > width - 24 ? 'end' : 'middle'"
                      >
-                       {{ formatNumber(tick, 0) }} s
+                       {{ formatNumber(tick, tick % 1 ? 1 : 0) }} s
                      </text>
                    }
                    @for (dot of timeDots(); track $index) {

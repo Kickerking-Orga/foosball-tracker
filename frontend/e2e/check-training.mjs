@@ -22,9 +22,27 @@ const narrow = async (page) => {
   await page.setViewportSize({ width: 1280, height: 900 });
 };
 try {
-  const page = check(await openApp(browser, '/training'));
+  const page = check(await openApp(browser));
+  await page.setViewportSize({ width: 375, height: 812 });
+  const training = page.getByRole('link', { name: 'Training', exact: true });
+  await training.click();
   const setup = page.locator('app-training-setup');
   await setup.waitFor();
+  assert.equal(await training.getAttribute('aria-current'), 'page');
+  const source = button(page, 'Quelle wählen');
+  await source.press('ArrowDown');
+  const cameraOption = button(page, 'Kamera öffnen');
+  await cameraOption.waitFor();
+  assert.ok(await cameraOption.evaluate((el) => el === document.activeElement));
+  const options = page.getByRole('group', { name: 'Quelle', exact: true }).getByRole('button');
+  assert.equal(await options.count(), 4);
+  assert.equal(await button(page, 'Foto').count(), 0);
+  await page.keyboard.press('Escape');
+  await cameraOption.waitFor({ state: 'hidden' });
+  assert.equal(await source.getAttribute('aria-expanded'), 'false');
+  assert.ok(await source.evaluate((el) => el === document.activeElement));
+  await button(page, 'Übung').click();
+  assert.ok(await setup.evaluate((el) => el.getBoundingClientRect().top < innerHeight / 2));
   await narrow(page);
   await setup.locator('summary').first().click();
   await page.getByLabel('Name oder Kürzel').fill('Pat');
@@ -40,6 +58,8 @@ try {
   await button(page, 'Als Serie auswerten').click();
   const review = page.locator('app-training-review');
   await review.waitFor();
+  await page.keyboard.press('?');
+  assert.equal(await page.locator('dialog.guide[open]').count(), 0);
   assert.match(await review.innerText(), /2 von 3 angenommen/);
   assert.match(await review.innerText(), /Bande 1\/1/);
   await button(review, '3D daneben').click();
@@ -149,6 +169,7 @@ try {
   await button(camera, 'Gast').click();
   await button(camera, 'Kamera öffnen').click();
   await button(camera, 'Serie aufnehmen').click();
+  await camera.locator('.source-console').waitFor({ state: 'hidden' });
   await camera.waitForFunction(() => window.testFeed.currentTime > 7.5);
   await button(camera, 'Stopp & auswerten').click();
   await camera.locator('app-training-review').waitFor({ timeout: 60000 });

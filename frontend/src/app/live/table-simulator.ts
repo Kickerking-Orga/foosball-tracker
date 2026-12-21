@@ -8,6 +8,7 @@ import type {FrameResult} from '../vision/frame-analyzer';
 import {situationFrom, type Situation} from './situation';
 import {
   Camera,
+  OVERVIEW,
   cabinetBounds,
   rectangle,
   shaft,
@@ -32,6 +33,7 @@ const playerAzimuth = (profile: TableProfile, index: number) => {
 };
 
 export const CAMERA_PRESETS: {label: string; view: (p: TableProfile) => CameraView}[] = [
+  {label: 'Übersicht', view: () => OVERVIEW},
   {label: 'Von oben', view: () => ({azimuth: 90, elevation: 90, zoom: 1})},
   {label: 'Hinter Heim-Tor', view: () => ({azimuth: 0, elevation: 65, zoom: 1})},
   {label: 'Hinter Gast-Tor', view: () => ({azimuth: 180, elevation: 65, zoom: 1})},
@@ -136,6 +138,19 @@ export class TableSimulator {
     this.fitPoints = cabinetBounds(profile);
     this.renderer = new TableRenderer(profile, this.canvas);
     this.setView(view, true);
+  }
+
+  /** The simulator and the 3D comparison also follow camera changes made by dragging. */
+  matchingPreset(presets = CAMERA_PRESETS) {
+    const current = this.view();
+    return presets.find((preset) => {
+      const view = preset.view(this.profile);
+      return (
+        Math.abs(view.azimuth - current.azimuth) < 0.001 &&
+        view.elevation === current.elevation &&
+        view.zoom === current.zoom
+      );
+    });
   }
 
   /**

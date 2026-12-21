@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import type { Game, ScoutedPlayer } from '../core/models';
 import { SceneService } from '../core/scene-service';
 import { ScoutingStore } from '../core/scouting-store';
+import { Icon } from '../shared/icon';
 import { sceneClock } from '../games/scenes';
 import { DEFENCES, DRILLS, type Drill, type TrainingConfig } from '../training/training';
 import { confirmedMidfieldPass, confirmedPass, isAttackShot } from '../vision/scouting';
@@ -117,13 +118,13 @@ export function practicePlan(player: Pick<ScoutedPlayer, 'id' | 'position'>, gam
 
 @Component({
   selector: 'app-training-plan',
-  imports: [RouterLink],
+  imports: [RouterLink, Icon],
   template: `
     @let plan = suggestion();
     <section class="card stack">
       <div class="row spread">
-        <h2>Dein nächstes Training</h2>
-        <strong>{{ drills[plan.drill] }}</strong>
+        <h2><app-icon name="target" [size]="20" />Dein nächstes Training</h2>
+        <strong class="drill">{{ drills[plan.drill] }}</strong>
       </div>
       @if (plan.focus; as focus) {
         <p>
@@ -142,33 +143,35 @@ export function practicePlan(player: Pick<ScoutedPlayer, 'id' | 'position'>, gam
             Bei {{ focus.recovered }} blieb der Ball im eigenen Team.
           }
         </p>
-        <div class="row small">
+        <div class="evidence small">
           @for (example of focus.misses.slice(0, 2); track $index) {
-            <a [routerLink]="['/games', example.game.id]">
-              {{ example.game.title }}
-              @if (example.time !== undefined) {
-                · {{ clock(example.game, example.time) }}
+            <div class="row spread">
+              <a [routerLink]="['/games', example.game.id]">
+                {{ example.game.title }}
+                @if (example.time !== undefined) {
+                  · {{ clock(example.game, example.time) }}
+                }
+              </a>
+              @if (
+                example.time !== undefined &&
+                scenes.canShow(example.game.id, example.time, example.game.data.video)
+              ) {
+                <button
+                  type="button"
+                  [attr.aria-label]="'Szene bei ' + clock(example.game, example.time) + ' ansehen'"
+                  (click)="
+                    scenes.show({
+                      gameId: example.game.id,
+                      time: example.time,
+                      video: example.game.data.video,
+                      label: drills[plan.drill],
+                    })
+                  "
+                >
+                  <app-icon name="play" [size]="16" />Szene ansehen
+                </button>
               }
-            </a>
-            @if (
-              example.time !== undefined &&
-              scenes.canShow(example.game.id, example.time, example.game.data.video)
-            ) {
-              <button
-                type="button"
-                class="link"
-                (click)="
-                  scenes.show({
-                    gameId: example.game.id,
-                    time: example.time,
-                    video: example.game.data.video,
-                    label: drills[plan.drill],
-                  })
-                "
-              >
-                Szene ansehen
-              </button>
-            }
+            </div>
           }
         </div>
         <p class="muted small">
@@ -188,42 +191,87 @@ export function practicePlan(player: Pick<ScoutedPlayer, 'id' | 'position'>, gam
       <ol>
         @for (block of plan.blocks; track $index) {
           <li>
-            <div class="row spread">
-              <div>
-                <strong>{{ $index + 1 }} · {{ block.label }}</strong>
-                <p class="small">{{ block.task }}</p>
-              </div>
-              <a class="button small" routerLink="/training" [queryParams]="block.params"
-                >{{ block.params.count }} Versuche starten</a
-              >
-            </div>
+            <strong
+              ><span>0{{ $index + 1 }}</span
+              >{{ block.label }}</strong
+            >
+            <p class="small">{{ block.task }}</p>
+            <a
+              class="button small"
+              routerLink="/training"
+              [queryParams]="block.params"
+              [attr.aria-label]="block.params.count + ' Versuche starten · ' + block.label"
+              >{{ block.params.count }} Versuche starten <app-icon name="arrow" [size]="16"
+            /></a>
           </li>
         }
       </ol>
     </section>
   `,
   styles: `
+    section {
+      overflow-wrap: anywhere;
+    }
     h2,
     p,
     ol {
       margin: 0;
     }
+    h2 {
+      display: flex;
+      gap: 0.6rem;
+      align-items: center;
+    }
+    h2 .icon,
+    li span,
+    .drill {
+      color: var(--accent-strong);
+    }
+    .drill {
+      background: var(--accent-soft);
+      border-radius: var(--radius-sm);
+      padding: 0.25rem 0.65rem;
+      font-size: 0.88rem;
+    }
+    .evidence > div {
+      border-top: 1px solid var(--border);
+      padding-block: 0.35rem;
+    }
+    .evidence a {
+      flex: 1 1 11rem;
+      align-content: center;
+      min-height: var(--tap);
+    }
+    .evidence button {
+      font-size: inherit;
+    }
     ol {
       padding: 0;
       list-style: none;
       display: grid;
-      gap: 0.5rem;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+      gap: 0.75rem;
     }
     li {
-      background: var(--surface-sunken);
+      display: grid;
+      gap: 0.6rem;
+      grid-template-rows: auto 1fr auto;
+      padding: 0.9rem;
       border-radius: var(--radius-sm);
-      padding: 0.65rem;
+      background: var(--surface-sunken);
+      border: 1px solid var(--border);
     }
-    li .row div {
-      flex: 1 1 14rem;
+    li p {
+      color: var(--text-secondary);
     }
-    section {
-      overflow-wrap: anywhere;
+    li span {
+      border-right: 1px solid var(--border-strong);
+      margin-right: 0.6rem;
+      padding-right: 0.6rem;
+    }
+    li a {
+      justify-content: space-between;
+      color: var(--accent-strong);
     }
   `,
 })

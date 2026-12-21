@@ -3,8 +3,9 @@
 @if (runState.live()) {
   @let tally = runState.tally();
   <section class="card stack counter">
-    <div class="row spread">
-      <strong><i></i>Aufnahme</strong><span>{{ clock(runState.elapsed()) }}</span>
+    <div class="row spread recording">
+      <strong><app-icon name="record" [size]="17" />Aufnahme</strong>
+      <span>{{ clock(runState.elapsed()) }}</span>
     </div>
     <h2>{{ names[c.drill] }} · {{ labels[c.team] }}</h2>
     @if (c.drill === 'shot') {
@@ -16,9 +17,10 @@
           aria-label="Aktuelles Ziel"
           aria-atomic="true"
         >
-          Ziel <strong>{{ zoneLabel[cue.target] }}</strong>
+          <span><app-icon name="target" [size]="18" />Ziel</span>
+          <strong>{{ zoneLabel[cue.target] }}</strong>
         </div>
-        <div class="row">
+        <div class="row cues">
           <button type="button" (click)="runState.nextTarget()">Nächstes Ziel</button>
           @if (runState.voice; as voice) {
             <button type="button" class="link" (click)="voice.say(cue.target)">
@@ -32,7 +34,10 @@
           }
         </div>
       } @else {
-        <strong>Ziel · {{ zoneLabel[c.target] }}</strong>
+        <div class="target">
+          <span><app-icon name="target" [size]="18" />Ziel</span>
+          <strong>{{ zoneLabel[c.target] }}</strong>
+        </div>
       }
     }
     @if (runState.outsideView()) {
@@ -41,17 +46,29 @@
     @if (runState.error()) {
       <span role="alert">{{ runState.error() }}</span>
     }
-    <div aria-live="polite">
+    <div class="tally" aria-live="polite" aria-atomic="true">
       <strong class="number">{{ tally.total }}</strong> / {{ c.count }} Versuche
-      <progress [max]="c.count" [value]="tally.total"></progress>
-      {{ tally.success }} {{ c.drill === 'shot' ? 'im Ziel' : 'angenommen' }} ·
-      {{ tally.known - tally.success }} verfehlt · {{ tally.unknown }} offen
+      <progress aria-label="Versuchsfortschritt" [max]="c.count" [value]="tally.total"></progress>
+      <div class="outcomes">
+        <span
+          ><b>{{ tally.success }}</b
+          >{{ c.drill === 'shot' ? 'im Ziel' : 'angenommen' }}</span
+        >
+        <span
+          ><b>{{ tally.known - tally.success }}</b
+          >verfehlt</span
+        >
+        <span
+          ><b>{{ tally.unknown }}</b
+          >offen</span
+        >
+      </div>
     </div>
     @if (tally.total >= c.count) {
       <strong>Serienziel erreicht. Du kannst jetzt auswerten.</strong>
     }
     @for (a of runState.session()!.attempts.slice(-3).reverse(); track $index) {
-      <div class="row spread small">
+      <div class="row spread small log">
         <span>{{ clock(a.time, true) }}</span>
         @if (a.target && c.randomTargets) {
           <span>{{ zoneLabel[a.target] }}</span>
@@ -69,14 +86,14 @@
   </section>
 } @else if (!runState.session()) {
   <section class="card stack">
-    <div class="row spread">
-      <h2>{{ repeated() ? 'Serie wiederholen' : 'Neue Serie' }}</h2>
-      <app-icon name="target" />
-    </div>
+    <h2 class="row">
+      <app-icon name="target" [size]="20" />
+      {{ repeated() ? 'Serie wiederholen' : 'Neue Serie' }}
+    </h2>
     @if (example()) {
       <p class="small hint">Vorlage aus dem Spiel · {{ example() }}</p>
     }
-    <div class="choices" aria-label="Übung">
+    <div class="choices" role="group" aria-label="Übung">
       @for (d of drills; track d[0]) {
         <button
           type="button"
@@ -177,16 +194,13 @@
     <details>
       <summary>Spieler anlegen</summary>
       <div class="row new">
-        <input
-          #name
-          maxlength="60"
-          aria-label="Name oder Kürzel"
-          placeholder="Name oder Kürzel"
-          (keydown.enter)="add(name)"
-        />
+        <label class="field"
+          >Name oder Kürzel
+          <input #name maxlength="60" (keydown.enter)="add(name)" />
+        </label>
         <button type="button" [disabled]="adding()" (click)="add(name)">Anlegen</button>
       </div>
-      <small
+      <small class="muted"
         >Nur mit Einverständnis. Spieler werden wie üblich im aktiven Konto oder Team
         angelegt.</small
       >
@@ -194,7 +208,7 @@
         <p role="alert" class="error">{{ addError() }}</p>
       }
     </details>
-    <div class="fields">
+    <div class="fields plan">
       <label class="field"
         >Deckung
         <select (change)="patch({ defence: $any($event.target).value })">
@@ -203,7 +217,7 @@
           }
         </select>
       </label>
-      <label class="field short"
+      <label class="field"
         >Versuchsziel
         <input
           type="number"
@@ -225,16 +239,16 @@
       />
     </label>
     @if (videoKey()) {
-      <div class="small stack">
+      <div class="clip small stack">
         <div class="row spread">
           <strong>{{ clock(start(), true) }} – {{ clock(end(), true) }}</strong>
           <button type="button" class="link" (click)="start.set(0); stop.set(null)">
             Ganzes Video
           </button>
         </div>
-        <div class="row">
-          <button class="chip" (click)="start.set(time())">Start hier</button>
-          <button class="chip" (click)="stop.set(time())">Ende hier</button>
+        <div class="row boundaries">
+          <button type="button" class="chip" (click)="start.set(time())">Start hier</button>
+          <button type="button" class="chip" (click)="stop.set(time())">Ende hier</button>
         </div>
         @if (ready()) {
           @if (index().status() === 'done') {
@@ -277,7 +291,7 @@
       <small role="alert">Prüfe die Spieler und wähle 1 bis 500 Versuche.</small>
     }
     @if (!ready()) {
-      <small class="muted">Quelle wählen und das Spielfeld kalibrieren.</small>
+      <small class="muted">Wähle eine Quelle und prüfe die Kalibrierung, um zu starten.</small>
     } @else if (!videoKey()) {
       <small class="muted">Lokale Aufnahme ohne Ton. Die Serie endet, wenn du stoppst.</small>
     }

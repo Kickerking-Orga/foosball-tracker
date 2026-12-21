@@ -1,44 +1,46 @@
-<details class="card" #panel (toggle)="expanded = panel.open">
-  <summary>Abwehrrhythmus und Schussfenster</summary>
+<details class="card report-control" #panel (toggle)="expanded = panel.open">
+  <summary><app-icon name="live" [size]="20" />Abwehrrhythmus und Schussfenster</summary>
   @if (expanded) {
     <div class="details-body stack">
       @if (all().length) {
-        <div class="row">
-          @for (side of sides(); track side.team) {
-            <button
-              type="button"
-              class="chip"
-              [class.active]="defender() === side.team"
-              [attr.aria-pressed]="defender() === side.team"
-              (click)="defender.set(side.team)"
-            >
-              {{ teams[side.team] }} verteidigt · {{ side.rows.length }}
-            </button>
-          }
+        <div class="team-picker">
+          <strong>Abwehr</strong>
+          <div class="segmented" role="group" aria-label="Verteidigende Seite">
+            @for (side of sides(); track side.team) {
+              <button
+                type="button"
+                [class.active]="defender() === side.team"
+                [attr.aria-pressed]="defender() === side.team"
+                (click)="defender.set(side.team)"
+              >
+                {{ teams[side.team] }} verteidigt · {{ side.rows.length }}
+              </button>
+            }
+          </div>
         </div>
         @let c = counts();
-        <div class="metrics">
+        <div class="readout">
           <div>
-            <strong>{{ c.observed ? c.regular + ' von ' + c.observed : '–' }}</strong>
-            <span>Schüsse mit regelmäßigem Abwehrrhythmus</span>
+            <small>Regelmäßiger Rhythmus</small>
+            <strong>{{
+              c.observed
+                ? c.regular + ' von ' + c.observed + (c.observed === 1 ? ' Schuss' : ' Schüssen')
+                : 'Keine Messung'
+            }}</strong>
           </div>
           <div>
+            <small>Bewegung beider Reihen · {{ c.paired }}× messbar</small>
             <strong>{{
-              c.paired ? c.together + ' gleichläufig · ' + c.opposite + ' gegenläufig' : '–'
+              c.paired
+                ? c.together + ' gleichläufig · ' + c.opposite + ' gegenläufig'
+                : 'Keine Messung'
             }}</strong>
-            <span
-              >Gemeinsame Bewegung bei {{ c.paired }}
-              {{ c.paired === 1 ? 'Schuss' : 'Schüssen' }} messbar</span
-            >
           </div>
           <div>
+            <small>Schusslinie · {{ c.comparable }}× vergleichbar</small>
             <strong>{{
-              c.comparable ? c.closed + ' geschlossen · ' + c.opened + ' geöffnet' : '–'
+              c.comparable ? c.closed + ' geschlossen · ' + c.opened + ' geöffnet' : 'Keine Messung'
             }}</strong>
-            <span
-              >Schusslinie bei {{ c.comparable }}
-              {{ c.comparable === 1 ? 'Schuss' : 'Schüssen' }} vergleichbar</span
-            >
           </div>
         </div>
         @if (c.observed < rows().length) {
@@ -88,55 +90,56 @@
             </span>
           </div>
           @if (s.patterns.length) {
-            @for (p of s.patterns; track p.role) {
-              <div class="pattern">
-                <div class="row spread small">
-                  <strong>{{ rods[p.role] }} · {{ number(p.range / 10) }} cm Hub</strong>
-                  <span
-                    >{{ p.reversals }} Richtungswechsel
-                    @if (p.interval) {
-                      · etwa alle {{ number(p.interval, 2) }} s
-                    }
-                  </span>
-                </div>
-                @if (p.coverage) {
-                  <div
-                    class="samples"
-                    role="img"
-                    [attr.aria-label]="
-                      rods[p.role] +
-                      ' auf der geschätzten Schusslinie. Von zwei Sekunden vorher bis zum Schuss. ' +
-                      describe(p.coverage)
-                    "
-                  >
-                    @for (mark of p.coverage; track $index) {
-                      <i [class.cover]="mark === 'x'" [class.open]="mark === '.'">
-                        {{ mark === '?' ? '?' : '' }}
-                      </i>
-                    }
+            <div class="signal">
+              @for (p of s.patterns; track p.role) {
+                <div class="pattern">
+                  <div class="row spread small">
+                    <strong>{{ rods[p.role] }} · {{ number(p.range / 10) }} cm Hub</strong>
+                    <span
+                      >{{ p.reversals }} Richtungswechsel
+                      @if (p.interval) {
+                        · etwa alle {{ number(p.interval, 2) }} s
+                      }
+                    </span>
                   </div>
-                }
-              </div>
-            }
-            @if (hasCoverage()) {
-              <div class="small row spread muted">
-                <span>−2 s</span>
-                <span class="legend"
-                  ><i class="open"></i> frei <i class="cover"></i> gedeckt · ? unklar</span
-                >
-                <span>Schuss</span>
-              </div>
-            }
+                  @if (p.coverage) {
+                    <div
+                      class="samples"
+                      role="img"
+                      [attr.aria-label]="
+                        rods[p.role] +
+                        ' auf der geschätzten Schusslinie. Von zwei Sekunden vorher bis zum Schuss. ' +
+                        describe(p.coverage)
+                      "
+                    >
+                      @for (mark of p.coverage; track $index) {
+                        <i [class.cover]="mark === 'x'" [class.open]="mark === '.'">
+                          {{ mark === '?' ? '?' : mark === 'x' ? '×' : '·' }}
+                        </i>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+              @if (hasCoverage()) {
+                <div class="axis muted small">
+                  <span>−2 s</span>
+                  <span>−1 s</span>
+                  <span>Schuss</span>
+                </div>
+                <div class="legend small">
+                  <span><i class="open">·</i> frei</span>
+                  <span><i class="cover">×</i> gedeckt</span>
+                  <span><i>?</i> unklar</span>
+                </div>
+              }
+            </div>
             @if (s.timing; as t) {
               <p class="small">
                 {{ relations[t.relation] }} · In {{ t.same }} von {{ t.total }} Zeitabschnitten
                 bewegten sich beide Reihen in dieselbe Richtung.
               </p>
             }
-            <div class="row spread">
-              <strong>Linie 0,3 s vorher · {{ lines[s.before] }}</strong>
-              <strong>Beim Schuss · {{ lines[s.release] }}</strong>
-            </div>
             @if (s.change === 'closed') {
               <p>
                 Die Linie war vorher frei. Prüfe im Replay, ob du den Schuss früher vorbereiten
@@ -159,21 +162,42 @@
               </p>
             }
           }
-          @if (canShow(s.time)) {
-            <div class="row">
-              @if (canShow(s.time - before)) {
-                <button type="button" (click)="seek.emit(s.time - before)">0,3 s vorher</button>
-              }
-              <button type="button" (click)="seek.emit(s.time)">Zum Schuss</button>
+          @if (s.patterns.length || canShow(s.time)) {
+            <div class="compare" aria-label="Schusslinie vergleichen" role="group">
+              <div>
+                @if (s.patterns.length) {
+                  <span class="small muted">Linie 0,3 s vorher</span>
+                  <strong>{{ lines[s.before] }}</strong>
+                }
+                @if (canShow(s.time) && canShow(s.time - before)) {
+                  <button type="button" (click)="seek.emit(s.time - before)">
+                    <app-icon name="frame-back" [size]="16" />0,3 s vorher
+                  </button>
+                }
+              </div>
+              <div>
+                @if (s.patterns.length) {
+                  <span class="small muted">Beim Schuss</span>
+                  <strong>{{ lines[s.release] }}</strong>
+                }
+                @if (canShow(s.time)) {
+                  <button type="button" (click)="seek.emit(s.time)">
+                    <app-icon name="target" [size]="16" />Zum Schuss
+                  </button>
+                }
+              </div>
             </div>
           }
         }
-        <p class="hint small">
-          Wir messen bis zu 2,5 s vor dem Schuss. Ein Rhythmus braucht mindestens vier regelmäßige
-          Richtungswechsel. Die Balken zeigen alle 0,1 s, ob ein Fuß auf der späteren Schusslinie
-          stand. Eine Deckung belegt keinen Ballkontakt. Bei Bandenschüssen und unklarer Sicht kann
-          die Linie fehlen.
-        </p>
+        <details class="help small">
+          <summary>Wie lese ich die Schusslinie?</summary>
+          <p class="hint">
+            Die Balken zeigen alle 0,1 s, ob ein Fuß auf der späteren Schusslinie stand. Eine
+            Deckung belegt keinen Ballkontakt. Bei Bandenschüssen und unklarer Sicht kann die Linie
+            fehlen. Für einen regelmäßigen Rhythmus braucht es mindestens vier regelmäßige
+            Richtungswechsel in den letzten 2,5 s vor dem Schuss.
+          </p>
+        </details>
       } @else {
         <p class="small muted">Für diese Auswertung fehlen Schüsse mit Zeitmarken.</p>
       }

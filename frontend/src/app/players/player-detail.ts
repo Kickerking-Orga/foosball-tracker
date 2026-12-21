@@ -54,11 +54,12 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
              imports: [RouterLink, Icon, ScoutingReportView, PlayerNotes, TrendChart, SavesMap, TrainingPlan, TrainingHistory, PlayerRoles],
              template: `
                <main class="page stack">
-                 <a routerLink="/players" class="link back-link"
-                 >
-                   <app-icon name="back" [size]="18"/>
-                   Spieler</a
-                 >
+                 <header class="page-header">
+                   <h1>Spielerprofil</h1>
+                   <a routerLink="/players" class="link back-link">
+                     <app-icon name="back" [size]="18"/>Spieler
+                   </a>
+                 </header>
                  @if (player(); as p) {
                    <section class="card stack">
                      <label class="field">
@@ -72,6 +73,7 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
                            <button
                              type="button"
                              [class.active]="p.position === position"
+                             [attr.aria-pressed]="p.position === position"
                              (click)="store.updatePlayer(p.id, { position })"
                            >
                              {{ positionLabels[position] }}
@@ -168,8 +170,9 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
                      }
                    } @else {
                      <p class="muted">
-                       Für die Spielstatistik im Live-Tab „Spiel aufnehmen“ diesen Spieler einer Position
-                       zuordnen, ein Video laden oder live beobachten und das Spiel speichern.
+                       Noch keine Spielstatistik. Öffne die <a routerLink="/">Live-Analyse</a>
+                       und ordne {{ p.name }} unter „Spiel aufnehmen“ eine Position zu. Lade ein
+                       Video oder beobachte das Spiel live und speichere es anschließend.
                      </p>
                    }
 
@@ -258,7 +261,10 @@ const SECTIONS: Record<PlayerPosition, { view: ScoutingView; title: string }[]> 
                      </div>
                    </section>
                  } @else {
-                   <p class="muted">Diesen Spieler gibt es nicht (mehr).</p>
+                   <p role="status" class="card">
+                     Spieler auf diesem Gerät nicht gefunden. Prüfe unter
+                     <a routerLink="/account">Konto</a>, ob deine Spieler synchronisiert sind.
+                   </p>
                  }
                </main>
              `,

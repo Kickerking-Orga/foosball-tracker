@@ -42,7 +42,7 @@ import type { TrainingView } from './training';
       align-items: center;
       position: relative;
       min-width: 0;
-      background: #080d0a;
+      background: var(--page);
       border-radius: var(--radius-sm);
     }
     span {
@@ -52,6 +52,8 @@ import type { TrainingView } from './training';
       place-items: center;
       text-align: center;
       background: var(--surface-sunken);
+      color: var(--text-secondary);
+      padding: 1rem;
       border-radius: inherit;
     }
   `,

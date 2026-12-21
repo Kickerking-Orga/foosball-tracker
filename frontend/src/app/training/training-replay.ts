@@ -32,52 +32,7 @@ export function replayRange(start: number, end: number, at: number | null, other
   selector: 'app-training-replay',
   imports: [Icon, PlaybackSpeed, TrainingTable],
   templateUrl: './training-replay.html',
-  styles: `
-    :host {
-      display: grid;
-      gap: 0.6rem;
-      container-type: inline-size;
-      scroll-margin-top: 5rem;
-    }
-    .videos {
-      display: grid;
-      grid-auto-columns: minmax(0, 1fr);
-      grid-auto-flow: column;
-      gap: 0.6rem;
-    }
-    video {
-      display: block;
-      width: 100%;
-      max-height: 45vh;
-      background: #080d0a;
-      border-radius: var(--radius-sm);
-    }
-    .cut {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
-      gap: 0.6rem;
-      align-items: center;
-      font-variant-numeric: tabular-nums;
-    }
-    input[type='range'] {
-      min-height: 1.75rem;
-    }
-    .field {
-      flex: 1 1 12rem;
-      min-width: 0;
-    }
-    @container (max-width: 36rem) {
-      .videos {
-        grid-auto-flow: row;
-      }
-      .videos:has(video + video) video {
-        max-height: 24vh;
-      }
-      app-playback-speed {
-        flex-basis: 100%;
-      }
-    }
-  `,
+  styleUrl: './training-replay.css',
 })
 export class TrainingReplay {
   readonly session = input.required<TrainingSession>();

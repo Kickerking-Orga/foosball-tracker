@@ -1,9 +1,10 @@
 <section class="details-body stack">
   @if (error()) {
-    <p role="alert" class="error">{{ error() }}</p>
+    <p role="alert" class="error"><app-icon name="warning" [size]="18" /> {{ error() }}</p>
   } @else if (!shooters().length) {
     <p class="muted small">
-      Für diese Übung fehlen Schüsse mit erkannter Zielrichtung und genügend Vorlauf.
+      Für dieses Quiz brauchen wir einen Schuss mit erkannter Zielrichtung und genügend Vorlauf.
+      Wähle ein anderes Spiel mit lokaler Videokopie.
     </p>
   } @else {
     @if (url(); as source) {
@@ -19,7 +20,7 @@
       ></video>
     }
     @if (question(); as q) {
-      <div class="row spread">
+      <div class="row spread settings">
         <label class="field"
           >Wer schießt?
           <select #player (change)="reset(+player.value)">
@@ -34,36 +35,51 @@
             }
           </select>
         </label>
-        <strong aria-live="polite"
-          >{{ score() }} von {{ index() + (answer() ? 1 : 0) }} richtig</strong
-        >
+        <div class="score">
+          <span class="small muted">Diese Runde</span>
+          <strong aria-live="polite"
+            >{{ score() }} von {{ index() + (answer() ? 1 : 0) }} richtig</strong
+          >
+        </div>
       </div>
       <p class="hint small">
         Du verteidigst für {{ opponent().team === 'home' ? 'Gast' : 'Heim' }}. „Nah“ ist deine
-        Griffseite. Die Übung zählt nur für diese Runde.
+        Griffseite. Die Wertung gilt nur für diese Runde.
       </p>
-      <div class="row spread">
-        <strong>Szene {{ index() + 1 }} von {{ round().length }} · {{ rods[q.role] }}</strong>
-        @if (answer()) {
-          <span class="muted small">Schuss bei {{ clock(q.release, true) }}</span>
+      <div class="scene">
+        <div class="row spread scene-title small">
+          <strong>Szene {{ index() + 1 }} von {{ round().length }} · {{ rods[q.role] }}</strong>
+          @if (answer()) {
+            <span class="muted">Schuss bei {{ clock(q.release, true) }}</span>
+          } @else if (stage() === 'guess') {
+            <span class="stopped">Standbild</span>
+          }
+        </div>
+        <canvas
+          #picture
+          [hidden]="stage() === 'ready'"
+          aria-label="Schussvorbereitung im Spielvideo"
+        ></canvas>
+        @if (stage() === 'ready') {
+          <div class="prelude">
+            <p>Das Video stoppt kurz vor dem Schuss. Tippe dann auf die vermutete Richtung.</p>
+            <button type="button" class="primary" (click)="play()">
+              <app-icon name="play" [size]="17" />Vorlauf ansehen
+            </button>
+          </div>
         }
       </div>
-      <canvas
-        #picture
-        [hidden]="stage() === 'ready'"
-        aria-label="Schussvorbereitung im Spielvideo"
-      ></canvas>
-      @if (stage() === 'ready') {
-        <button type="button" class="primary" (click)="play()">Vorlauf ansehen</button>
-      } @else if (answer(); as tip) {
-        <p role="status">
-          <strong [class.result]="tip === q.zone">{{
+      @if (answer(); as tip) {
+        <p class="feedback" role="status" [class.correct]="tip === q.zone">
+          <strong>{{
             tip === q.zone ? 'Richtig!' : 'Dein Tipp war „' + labels[tip] + '“.'
           }}</strong>
           Erkannte Schussrichtung „{{ labels[q.zone] }}“.
         </p>
-        <div class="row">
-          <button type="button" (click)="play()">Auflösung wiederholen</button>
+        <div class="row replay">
+          <button type="button" (click)="play()">
+            <app-icon name="replay" [size]="17" />Auflösung wiederholen
+          </button>
           @if (index() + 1 < round().length) {
             <button type="button" class="primary" (click)="next()">Nächste Szene</button>
           } @else {
@@ -71,14 +87,14 @@
           }
         </div>
       } @else if (stage() === 'guess') {
-        <strong>Wohin geht der Schuss?</strong>
-        <div class="row choices">
+        <strong role="status">Wohin geht der Schuss?</strong>
+        <div class="choices" role="group" aria-label="Schussrichtung vorhersagen">
           @for (zone of zones; track zone) {
             <button type="button" (click)="guess(zone)">{{ labels[zone] }}</button>
           }
         </div>
         <button type="button" class="link" (click)="play()">Vorlauf wiederholen</button>
-      } @else {
+      } @else if (stage() === 'watching') {
         <span class="hint" role="status">Die Szene stoppt kurz vor dem Schuss.</span>
       }
     } @else {

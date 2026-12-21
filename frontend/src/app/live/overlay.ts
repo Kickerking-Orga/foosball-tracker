@@ -7,6 +7,9 @@ import type {Point} from '../vision/geometry';
 import type {Lane, LaneKind} from '../vision/lanes';
 import type {TableProfile, Team} from '../vision/table';
 
+/** Match rings on the table to the hint list even where several lane colours overlap. */
+export const LANE_CODES: Record<LaneKind, string> = {shot: 'S', bank: 'B', pass: 'P'};
+
 const LANE_COLORS: Record<LaneKind, { fill: string; stroke: string }> = {
   shot: {fill: 'rgba(46, 204, 113, 0.35)', stroke: 'rgba(46, 204, 113, 0.9)'},
   bank: {fill: 'rgba(241, 196, 15, 0.25)', stroke: 'rgba(241, 196, 15, 0.85)'},
@@ -73,9 +76,12 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
     ctx.stroke();
 
     ctx.lineWidth = line(2);
+    if (lane.kind === 'pass') ctx.setLineDash([line(2), line(4)]);
     ctx.beginPath();
     lane.center.map(px).forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.stroke();
+
+    ctx.setLineDash([]);
 
     // Bank lanes end in the same goal as straight shots; their labels would collide.
     if (lane.kind === 'bank') {
@@ -236,10 +242,9 @@ function drawBestPositions(
     ctx.arc(to.x, to.y, radius, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
-    if (numbered) {
-      const at = {x: to.x + radius + line(6), y: to.y - radius - line(2)};
-      numbers.push({value: String(position.rank + 1), at, color});
-    }
+    const at = {x: to.x + radius + line(6), y: to.y - radius - line(2)};
+    const value = LANE_CODES[position.kind] + (numbered ? position.rank + 1 : '');
+    numbers.push({value, at, color});
   }
   ctx.lineCap = 'butt';
   // Drawn by the caller, apart from each other: the rings often lie close together.

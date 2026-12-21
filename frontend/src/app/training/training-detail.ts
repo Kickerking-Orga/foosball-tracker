@@ -16,9 +16,10 @@ import { TrainingEditor } from './training-editor';
           (closed)="back()"
         />
       } @else {
-        <section class="page stack">
-          <h1>Serie auf diesem Gerät nicht verfügbar</h1>
-          <a routerLink="/training">Zurück zum Training</a>
+        <section class="page narrow stack">
+          <h1>Serie nicht verfügbar</h1>
+          <p>Öffne die Serie auf dem Gerät und in dem Browser, in dem du sie gespeichert hast.</p>
+          <a class="button" routerLink="/training">Zurück zum Training</a>
         </section>
       }
     } @else {

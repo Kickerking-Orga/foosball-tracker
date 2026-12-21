@@ -43,6 +43,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                        <button
                          type="button"
                          [class.active]="game.format() === format"
+                         [attr.aria-pressed]="game.format() === format"
                          (click)="game.format.set(format)"
                        >
                          {{ formatLabels[format] }}
@@ -100,6 +101,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                            <button
                              type="button"
                              [class.active]="newPosition() === position"
+                             [attr.aria-pressed]="newPosition() === position"
                              (click)="newPosition.set(position)"
                            >
                              {{ positionLabels[position] }}
@@ -219,6 +221,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                          type="button"
                          class="chip"
                          [class.active]="markFor() === null"
+                         [attr.aria-pressed]="markFor() === null"
                          title="Der Spieler an der Stange mit dem Ball"
                          (click)="markFor.set(null)"
                        >
@@ -229,6 +232,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                            type="button"
                            class="chip"
                            [class.active]="markFor() === player.id"
+                           [attr.aria-pressed]="markFor() === player.id"
                            (click)="markFor.set(player.id)"
                          >
                            {{ player.name }}
@@ -261,6 +265,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                      <button
                        type="button"
                        [class.active]="view() === option.view"
+                       [attr.aria-pressed]="view() === option.view"
                        (click)="view.set(option.view)"
                      >
                        {{ option.label }}
@@ -275,6 +280,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                        <button
                          type="button"
                          [class.active]="aspect() === option.view"
+                         [attr.aria-pressed]="aspect() === option.view"
                          (click)="aspect.set(option.view)"
                        >
                          {{ option.label }}
