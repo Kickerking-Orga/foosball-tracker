@@ -172,10 +172,20 @@ in einer Notiz 400. Ein Team, in dem man nicht Mitglied ist, ergibt 404.
 
 Nur Frontend (reicht zum Ausprobieren, Offline-Modus):
 
+Voraussetzung ist Node.js in einer von Angular 22 unterstützten Version. Das Projekt verwendet pnpm 10.34.9; alternativ kannst du npm verwenden.
+
 ```bash
 cd frontend
 pnpm install
 pnpm start
+```
+
+Alternativ mit npm:
+
+```bash
+cd frontend
+npm install
+npm start
 ```
 
 Der Dev-Server läuft auf HTTPS mit selbstsigniertem Zertifikat (Kamera braucht einen sicheren Kontext)
