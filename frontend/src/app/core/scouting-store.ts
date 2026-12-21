@@ -27,6 +27,7 @@ import {
 } from './player-data';
 
 interface ScoutingDb extends DBSchema {
+  exports: { key: string; value: {owner:number; file: File}; indexes: {owner:number} };
   players: { key: string; value: StoredPlayer };
   recordings: { key: string; value: StoredRecording };
   games: { key: string; value: StoredGame };
@@ -74,9 +75,10 @@ const LEGACY_RECORDINGS_KEY = 'kicker.scouting.recordings';
 export class ScoutingStore {
   private readonly db: Promise<IDBPDatabase<ScoutingDb>> = openDB<ScoutingDb>(
     'kicker-scouting',
-    4,
+    5,
     {
       upgrade(db, oldVersion) {
+        if (oldVersion < 5) db.createObjectStore('exports').createIndex('owner', 'owner');
         if (oldVersion < 4) db.createObjectStore('videos');
         if (oldVersion < 1) {
           db.createObjectStore('players', {keyPath: 'id'});
@@ -433,6 +435,22 @@ export class ScoutingStore {
     this.videoIds.update(ids => ids.filter(key => key !== id));
   }
 
+  async queueExport(file: File, owner:number) {
+    await (await this.db).put('exports', {file,owner}, crypto.randomUUID());
+  }
+
+  async exportsFor(user:number) {
+    return (await this.db).getAllKeysFromIndex('exports','owner',user);
+  }
+
+  async exportFile(id:string) {
+    return (await (await this.db).get('exports',id))?.file;
+  }
+
+  async dropExport(id:string) {
+    await (await this.db).delete('exports',id);
+  }
+
   // ---------- scene clips ----------
 
   async saveClips(gameId: string, clips: Omit<SceneClip, 'id' | 'gameId'>[]): Promise<void> {
@@ -710,6 +728,7 @@ export class ScoutingStore {
     await db.clear('games');
     await db.clear('notes');
     await db.clear('meta');
+    await db.clear('exports');
     await db.clear('videos');
     this.videoIds.set([]);
     await db.clear('clips');

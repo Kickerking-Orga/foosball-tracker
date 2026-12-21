@@ -1,0 +1,80 @@
+name: Tracker
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tracker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_DATABASE: tracker
+          MARIADB_USER: tracker
+          MARIADB_PASSWORD: local-test-only
+          MARIADB_RANDOM_ROOT_PASSWORD: 'yes'
+        ports: ['33771:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=3s --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_mysql, mbstring, curl, zip
+          tools: composer:v2
+          coverage: none
+      - name: Test Laravel on MariaDB
+        working-directory: api
+        env:
+          APP_ENV: testing
+          DB_CONNECTION: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 33771
+          DB_DATABASE: tracker
+          DB_USERNAME: tracker
+          DB_PASSWORD: local-test-only
+          CACHE_STORE: file
+          TRACKER_INVITE: local-test
+          NEXTCLOUD_URL: http://127.0.0.1:33772
+          NEXTCLOUD_USER: fixture
+          NEXTCLOUD_PASSWORD: fixture
+        run: |
+          mkdir -p bootstrap/cache storage/framework/cache/data storage/logs
+          export APP_KEY="base64:$(openssl rand -base64 32)"
+          composer install --no-interaction --no-dev --prefer-dist --optimize-autoloader
+          php artisan migrate --force
+          php -S 127.0.0.1:33770 public/index.php &
+          trap 'kill $!' EXIT
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:33770/api/health
+          python3 tests/contract.py
+      - name: Test and build Angular
+        working-directory: frontend
+        run: |
+          npm install -g pnpm@10.34.9
+          pnpm install --frozen-lockfile
+          pnpm test --watch=false
+          pnpm build
+      - name: Publish to Plesk and verify the release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          RELEASE: ${{ github.sha }}
+          DEPLOY_PASSWORD: ${{ secrets.TRACKER_FTPS_PASSWORD }}
+        run: python3 deploy/publish.py

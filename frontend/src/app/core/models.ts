@@ -157,9 +157,8 @@ export interface GameSyncResponse {
 }
 
 /**
- * A few seconds of a game around a goal or a marked moment, as small JPEG pictures. Kept on this
- * device only (too large to sync), so scenes can be seen again without the video – also of live
- * games, which have none.
+ * A few seconds of a game around a goal or a marked moment, as small JPEG pictures. The local frames support
+ * replay without a source video. The optional archive encodes a separate, playable movie.
  */
 export interface SceneClip {
   id: string;

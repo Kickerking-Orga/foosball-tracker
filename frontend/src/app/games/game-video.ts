@@ -1,13 +1,14 @@
-import {HttpClient, HttpErrorResponse} from '@angular/common/http';
-import {Component, computed, effect, inject, input, signal} from '@angular/core';
-import {firstValueFrom} from 'rxjs';
-import {AuthStore} from '../core/auth';
-import type {StoredGame} from '../core/models';
-import {ScoutingStore} from '../core/scouting-store';
-import {SceneService} from '../core/scene-service';
-import {clockLabel, chapterText} from '../live/goal-chapters';
-import {videoKey} from '../live/live-storage';
-import {TEAM_LABELS} from '../vision/table';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { MediaArchive } from '../core/media-archive';
+import { AuthStore } from '../core/auth';
+import type { StoredGame } from '../core/models';
+import { ScoutingStore } from '../core/scouting-store';
+import { SceneService } from '../core/scene-service';
+import { clockLabel, chapterText } from '../live/goal-chapters';
+import { videoKey } from '../live/live-storage';
+import { TEAM_LABELS } from '../vision/table';
 
 @Component({
   selector: 'app-game-video',
@@ -34,14 +35,14 @@ import {TEAM_LABELS} from '../vision/table';
           @if (local()) {
             <button type="button" (click)="download()">Herunterladen</button>
           }
-          @if (local() && !confirmRemove()) {
+          @if (local() && !confirmRemove() && (!archive.enabled() || enabled())) {
             <button type="button" [disabled]="busy()" (click)="confirmRemove.set(true)">
               Lokale Kopie entfernen
             </button>
           }
-          @if (enabled()) {
+          @if (enabled() && !local()) {
             <button type="button" [disabled]="busy()" (click)="transfer()">
-              {{ local() ? 'Auf WebDAV sichern' : 'Von WebDAV laden' }}
+              Aus Nextcloud laden
             </button>
           }
         </div>
@@ -67,9 +68,15 @@ import {TEAM_LABELS} from '../vision/table';
             <textarea aria-label="Zeitmarken" readonly [value]="text()"></textarea>
           }
         }
+        @if (archive.enabled() && local() && !enabled()) {
+          <p class="small muted">
+            Die lokale Kopie bleibt bis zur Bestätigung durch Nextcloud erhalten. Status unter
+            Konto.
+          </p>
+        }
         @if (enabled()) {
           <p class="small muted">
-            Die separate WebDAV-Sicherung bleibt beim Löschen des Spiels im Cloud-Ordner.
+            In Nextcloud gespeichert. Beim Löschen des Spiels bleibt die Datei im Teamordner.
           </p>
         }
         @if (message()) {
@@ -105,6 +112,7 @@ export class GameVideoPanel {
   readonly game = input.required<StoredGame>();
   private readonly store = inject(ScoutingStore);
   private readonly scenes = inject(SceneService);
+  protected readonly archive = inject(MediaArchive);
   private readonly auth = inject(AuthStore);
   private readonly http = inject(HttpClient);
   protected readonly local = computed(() => this.store.videoIds().includes(this.game().id));
@@ -127,7 +135,7 @@ export class GameVideoPanel {
   protected async copy() {
     const data = this.game().data;
     const content = chapterText(
-      (data.goals ?? []).map((g) => ({team: g.team, at: g.time * data.video!.slowMotion})),
+      (data.goals ?? []).map((g) => ({ team: g.team, at: g.time * data.video!.slowMotion })),
     );
     try {
       await navigator.clipboard.writeText(content);
@@ -139,6 +147,7 @@ export class GameVideoPanel {
   private readonly path = computed(() => '/api/games/' + this.game().id + '/video');
   constructor() {
     effect((cleanup) => {
+      this.archive.revision();
       const g = this.game();
       this.enabled.set(false);
       this.confirmRemove.set(false);
@@ -147,13 +156,13 @@ export class GameVideoPanel {
       if (!g.data.video || g.dirty || !this.auth.user()) return;
       const sub = this.http
         .get<boolean>(this.path() + '/enabled')
-        .subscribe({next: (v) => this.enabled.set(v), error: () => this.enabled.set(false)});
+        .subscribe({ next: (v) => this.enabled.set(v), error: () => this.enabled.set(false) });
       cleanup(() => sub.unsubscribe());
     });
   }
   protected open(time: number, label: string) {
     const g = this.game();
-    void this.scenes.show({gameId: g.id, video: g.data.video, time, label});
+    void this.scenes.show({ gameId: g.id, video: g.data.video, time, label });
   }
   protected async download() {
     const file = await this.store.video(this.game().id);
@@ -171,26 +180,18 @@ export class GameVideoPanel {
     this.busy.set(true);
     this.message.set('Übertragung läuft …');
     try {
-      if (this.local()) {
-        const file = await this.store.video(g.id);
-        if (!file) throw new Error();
-        await firstValueFrom(
-          this.http.put(path, file, {headers: {'Content-Type': file.type || 'video/unknown'}}),
-        );
-        this.message.set('Video auf WebDAV gesichert.');
-      } else {
-        const bytes = await firstValueFrom(this.http.get(path, {responseType: 'blob'}));
-        const name = v.name;
-        const type = name.toLowerCase().endsWith('.webm')
-          ? 'video/webm'
-          : name.toLowerCase().endsWith('.mp4')
-            ? 'video/mp4'
-            : '';
-        const file = new File([bytes], name, {type});
-        if (videoKey(file) !== v.key) throw new Error();
-        await this.store.attachVideo(g.id, file);
-        this.message.set('Lokale Kopie wiederhergestellt.');
-      }
+      const bytes = await firstValueFrom(this.http.get(path, { responseType: 'blob' }));
+      const name = v.name;
+      const type = name.toLowerCase().endsWith('.webm')
+        ? 'video/webm'
+        : name.toLowerCase().endsWith('.mp4')
+          ? 'video/mp4'
+          : '';
+      const file = new File([bytes], name, { type });
+      if (videoKey(file) !== v.key) throw new Error();
+      await this.store.setMeta('uploaded:' + this.auth.user()!.id + ':' + g.id, '1');
+      await this.store.attachVideo(g.id, file);
+      this.message.set('Lokale Kopie wiederhergestellt.');
     } catch (e) {
       const status = e instanceof HttpErrorResponse ? e.status : 0;
       this.message.set(

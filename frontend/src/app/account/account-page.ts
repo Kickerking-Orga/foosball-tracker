@@ -1,6 +1,7 @@
 import {HttpErrorResponse} from '@angular/common/http';
 import {Component, computed, inject, signal} from '@angular/core';
 import {FormControl, FormGroup, ReactiveFormsModule, Validators} from '@angular/forms';
+import { MediaArchive } from '../core/media-archive';
 import {AuthStore, errorMessage, isUnreachable} from '../core/auth';
 import {formatNumber} from '../core/format';
 import {ScoutingStore} from '../core/scouting-store';
@@ -22,6 +23,7 @@ const STATE_LABELS = {
              templateUrl: './account-page.html',
            })
 export class AccountPage {
+  protected readonly archive = inject(MediaArchive);
   protected readonly auth = inject(AuthStore);
   protected readonly sync = inject(SyncService);
   protected readonly scouting = inject(ScoutingStore);
@@ -53,6 +55,7 @@ export class AccountPage {
       nonNullable: true,
       validators: [Validators.required, Validators.pattern(/\S/), Validators.maxLength(60)],
     }),
+    invite: new FormControl('', {nonNullable:true}),
     password: new FormControl('', {nonNullable: true, validators: Validators.required}),
   });
 
@@ -82,7 +85,7 @@ export class AccountPage {
         await this.auth.login(email, password);
       }
       else {
-        await this.auth.register(email, password, displayName.trim());
+        await this.auth.register(email, password, displayName.trim(), this.form.controls.invite.value);
         this.toggleMode();
       }
       this.form.reset();
@@ -187,6 +190,7 @@ export class AccountPage {
       return;
     }
     await this.run(async () => {
+      this.archive.disable();
       await this.scouting.clear();
       this.message.set('Lokale Daten gelöscht.');
       // With an account connected, everything is pulled fresh from the server.

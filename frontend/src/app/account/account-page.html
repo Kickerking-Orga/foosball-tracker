@@ -36,6 +36,26 @@
         >
           Jetzt synchronisieren
         </button>
+        <h2>Nextcloud · Teamordner</h2>
+        <p class="muted small">
+          Der automatische Upload teilt alle vorhandenen und neuen Spielvideos, Trainingsvideos
+          und Clips dieses Geräts mit der Nextcloud-Gruppe Kicker-Tracker. Das gilt auch
+          für Aufnahmen privater Spiele. Nur mit Einverständnis der Beteiligten aktivieren.
+          Lokales Löschen entfernt keine Kopien aus Nextcloud.
+        </p>
+        <div class="row">
+          <button type="button" [attr.aria-pressed]="archive.enabled()" (click)="archive.toggle()">
+            {{ archive.enabled() ? 'Uploads ausschalten' : 'Automatische Uploads aktivieren' }}
+          </button>
+          @if (archive.enabled() && archive.failed()) {
+            <button type="button" [disabled]="archive.busy()" (click)="syncNow()">Erneut versuchen</button>
+          }
+        </div>
+        @if (archive.enabled()) {
+          <span role="status" class="small">{{ archive.status() }}</span>
+          <a href="https://nx106891.your-storageshare.de/apps/files/?dir=/Kicker-Tracker"
+             target="_blank" rel="noopener noreferrer">Teamordner in Nextcloud öffnen</a>
+        }
       } @else {
         @let registering = mode() === 'register';
         <h2>{{ registering ? 'Konto erstellen' : 'Anmeldung' }}</h2>
@@ -62,6 +82,10 @@
             }
           </div>
           @if (registering) {
+            <div class="field">
+              <label for="account-invite">Vereinscode für die Registrierung</label>
+              <input id="account-invite" type="password" formControlName="invite" autocomplete="off" />
+            </div>
             @let nameError = form.controls.displayName.touched && form.controls.displayName.invalid;
             <div class="field">
               <label for="account-name">Anzeigename</label>
@@ -133,11 +157,11 @@
         <dd>{{ scouting.trainingSessions().length }}</dd>
       </dl>
       <p class="muted small">
-        Trainingsserien und ihre Videos bleiben in diesem Browser, auch wenn du angemeldet bist.
+        Trainingsdaten bleiben im Browser. Videos können im Teamordner gesichert werden.
       </p>
       @if (clipCount() > 0) {
         <p class="muted small">
-          Die Clips belegen {{ clipMegabytes() }} MB und bleiben auf diesem Gerät.
+          Die Clips belegen {{ clipMegabytes() }} MB auf diesem Gerät.
         </p>
       }
       <details>
@@ -164,7 +188,7 @@
       <h2>Team</h2>
       <p class="muted small">
         Alle Teammitglieder können geteilte Spieler, Spiele und Notizen sehen und bearbeiten. Alles
-        andere bleibt privat.
+        andere bleibt in der App privat. Für Medien gilt zusätzlich die Nextcloud-Freigabe.
       </p>
       @for (team of teams.teams(); track team.id) {
         <div class="card stack team-card">

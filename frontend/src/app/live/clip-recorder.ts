@@ -1,6 +1,9 @@
+import {Subject} from 'rxjs';
 import {signal} from '@angular/core';
 
 /** Container formats in order of preference: MP4 plays everywhere, WebM is what Chrome records. */
+export const exportedClips = new Subject<File>();
+
 const FORMATS = [
   {mimeType: 'video/mp4;codecs=avc1', extension: 'mp4'},
   {mimeType: 'video/mp4', extension: 'mp4'},
@@ -44,6 +47,7 @@ export class ClipRecorder {
     link.href = url;
     link.download = `${name}-${timestamp()}.${this.format.extension}`;
     link.click();
+    exportedClips.next(new File([blob], link.download, {type:blob.type}));
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 }

@@ -16,5 +16,14 @@ backend/data/
 .idea/shelf/
 .DS_Store
 /.claude/
-/.github/
 /.idea/
+
+# Laravel / local and packaged deployments
+/api/vendor/
+/api/.subversion/
+/api/.env*
+!/api/.env.example
+/api/bootstrap/cache/
+/api/storage/
+/release/
+__pycache__/

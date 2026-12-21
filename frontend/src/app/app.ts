@@ -1,5 +1,6 @@
 import { Component, computed, effect, inject, untracked } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { MediaArchive } from './core/media-archive';
 import { AuthStore } from './core/auth';
 import { SceneService } from './core/scene-service';
 import { ScoutingStore } from './core/scouting-store';
@@ -23,6 +24,7 @@ const NAV: { path: string; label: string; icon: IconName; exact: boolean }[] = [
   templateUrl: './app.html',
 })
 export class App {
+  protected readonly archive = inject(MediaArchive);
   protected readonly sync = inject(SyncService);
   protected readonly theme = inject(ThemeService);
   protected readonly scenes = inject(SceneService);
@@ -45,7 +47,7 @@ export class App {
       case 'local':
         return 'Lokal';
       case 'idle':
-        return 'Synchron';
+        return this.archive.busy() ? 'Upload …' : this.archive.enabled() && this.archive.failed() ? 'Medien offen' : 'Synchron';
       case 'syncing':
         return 'Sync …';
       case 'offline':

@@ -25,10 +25,10 @@ export class AuthStore {
     );
   }
 
-  async register(email: string, password: string, displayName: string): Promise<void> {
+  async register(email: string, password: string, displayName: string, invite = ''): Promise<void> {
     this.accept(
       await firstValueFrom(
-        this.http.post<AuthResponse>('/api/auth/register', {email, password, displayName}),
+        this.http.post<AuthResponse>('/api/auth/register', {email, password, displayName, invite}),
       ),
     );
   }
@@ -84,8 +84,8 @@ export function errorMessage(error: unknown): string {
              ? `Zu viele Versuche – bitte in ${minutes} Minute${minutes === 1 ? '' : 'n'} noch einmal.`
              : 'Zu viele Versuche – bitte später noch einmal.';
     }
-    const problem = error.error as { detail?: string; title?: string } | null;
-    return problem?.detail ?? problem?.title ?? `Fehler ${error.status}`;
+    const problem = error.error as { detail?: string; title?: string; message?: string } | null;
+    return problem?.detail ?? problem?.message ?? problem?.title ?? `Fehler ${error.status}`;
   }
   return error instanceof Error ? error.message : 'Unbekannter Fehler';
 }

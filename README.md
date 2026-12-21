@@ -1,5 +1,7 @@
 # Kicker Tracker
 
+[App öffnen](https://tracker.gr-kickerking.de/) · [Konto und Nextcloud](https://tracker.gr-kickerking.de/account) · [Betrieb](#plesk-und-externe-nextcloud)
+
 Spielanalyse für Tischkicker (Leonhart Pro Tournament) mit dem Handy, plus eine Datenbank der Spieler
 mit ihren Stärken und Schwächen.
 
@@ -32,7 +34,7 @@ mit ihren Stärken und Schwächen.
 - **Datenschutz**: je Spieler „Daten exportieren“ (Auskunft als JSON-Datei) und „Spieler vollständig
   löschen“; beim Anlegen ein Hinweis, Spieler nur mit Einverständnis aufzunehmen.
 - **Offline-first**: Alles funktioniert ohne Backend und ohne Konto. Mit Konto werden die Daten mit dem
-  eigenen Backend synchronisiert. Trainingsserien und Trainingsvideos bleiben im lokalen Browser.
+  eigenen Backend synchronisiert. Trainingsdaten bleiben lokal. Videos und Clips lassen sich für den Nextcloud-Teamordner freigeben.
 
 ## Aufbau
 
@@ -45,7 +47,8 @@ mit ihren Stärken und Schwächen.
 | `frontend/src/app/training/` | Serien, Aufnahme, Nachanalyse, Aufgaben, Replay und Trainingstagebuch                                            |
 | `frontend/src/app/games/`   | Seite „Spiele“: Liste und Detail eines Spiels                                                                   |
 | `frontend/src/app/players/` | Seite „Spieler“: Übersicht, Statistik, Stärken & Schwächen (`insights.ts` = Regeln der automatischen Erkennung) |
-| `backend/`                  | Spring Boot 4.1, Java 25, Gradle. JWT-Login, Sync-API, Flyway, Postgres (Dev: H2)                               |
+| `api/` | Produktions-API auf Plesk mit PHP 8.5, Laravel 13, MariaDB und Nextcloud |
+| `backend/` | Bisherige Spring-Boot-API für Vergleich und lokale Tests, ohne die neue Medienübertragung |
 
 ### Bildverarbeitung (`frontend/src/app/vision`)
 
@@ -114,38 +117,19 @@ die App nicht; sie weist nur beim Anlegen darauf hin.
   Das Video selbst wird nur auf expliziten Wunsch gesichert. Eine WebDAV-Sicherung bleibt auch
   nach dem Löschen des Spiels im Zielordner und muss dort separat entfernt werden.
 
-**Optionale WebDAV-Sicherung**
+**Nextcloud-Teamordner**
 
-Im Backend eine private, vorhandene [Nextcloud-WebDAV-Ablage](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html)
-und die erlaubten numerischen Konto-IDs der Tracker-App konfigurieren. Die folgenden Werte gehören in
-die externe Spring-Konfiguration. Zugangsdaten über die Umgebung setzen.
-
-```yaml
-app:
-  webdav:
-    folder: https://cloud.example.org/remote.php/dav/files/name/Kicker/
-    username: ${WEBDAV_USERNAME}
-    password: ${WEBDAV_APP_PASSWORD}
-    allowed-users: [1, 2]
-    max-bytes: 1073741824
-```
-
-Ohne Konfiguration ist die Sicherung deaktiviert. Der Browser zeigt „Auf WebDAV sichern“ erst nach
-dem ersten erfolgreichen Spielabgleich für den freigegebenen Eigentümer des Spiels. Auf einem
-anderen Gerät mit demselben Konto ist „Von WebDAV laden“ verfügbar, wenn die lokale Datei fehlt.
-Teammitgliedschaft allein reicht dafür nicht aus. Das Backend nutzt HTTPS, folgt keinen
-Weiterleitungen und überträgt höchstens 1 GiB je Datei in der Standardkonfiguration. Es schreibt
-unter `<Konto-ID>-<Spiel-UUID>.video` mit `If-None-Match: *`. Der WebDAV-Dienst muss diese
-Bedingung beachten, damit ein erneuter Upload keine bestehende Datei ersetzt.
-
-### Datenbank: warum PostgreSQL und kein NoSQL
-
-Fast alles ist relational – Konto → Spieler → Spiele und Notizen – und der Sync fragt „alles dieses
-Kontos und seiner Teams seit Zeitpunkt X“ ab; das erledigen Index und Transaktion in Postgres einfach und sicher. Nur die
-Rohzählungen eines Spiels oder einer Aufnahme sind ein Dokument. Das Backend wertet sie nicht aus (das macht
-die App), es speichert sie als JSON-Text in derselben Datenbank (`game.data`, `scouting_recording.data`). Eine zweite, dokumentenorientierte Datenbank brächte bei dieser Datenmenge
-nur mehr Betrieb; sollten die Zählungen einmal serverseitig abgefragt werden, kann die Spalte in Postgres
-zu `jsonb` werden.
+1. Registriere ein persönliches Konto mit dem Vereinscode. Der separate Beitrittscode unter
+   **Konto → Team** gibt Zugriff auf die gemeinsamen Spiel- und Spielerdaten.
+2. Unter **Konto → Nextcloud** lässt sich der automatische Upload pro Gerät aktivieren.
+   Er betrifft auch vorhandene Aufnahmen und Videos privater Spiele. Prüfe vorher das
+   Einverständnis aller Beteiligten. Ohne Aktivierung bleiben die Medien lokal.
+3. Halte die App während der Übertragung geöffnet. Nach einem Verbindungsabbruch kann der
+   Upload beim nächsten Abgleich fortgesetzt werden. Sieh bei „Medien offen“ unter Konto nach.
+4. Mitglieder der Nextcloud-Gruppe `Kicker-Tracker` können im gleichnamigen Teamordner alle
+   archivierten Medien ansehen. Die Gruppe wird unabhängig von den Teams in der App verwaltet.
+   Unter „Spiele“ können Personen mit Zugriff auf das Spiel eine fehlende Videokopie aus
+   Nextcloud laden. Trainingsvideos und exportierte Clips sind direkt im Teamordner abrufbar.
 
 ### Sync-API
 
@@ -161,7 +145,7 @@ zu `jsonb` werden.
 | `POST`         | `/api/teams/{id}/code`                                                | Neuer Beitrittscode, der alte gilt nicht mehr; nur der Besitzer (sonst 403)                                                                               |
 | `DELETE`       | `/api/teams/{id}/members/{userId}`                                    | Mitglied entfernen (Besitzer) oder selbst austreten; der Besitzer nur als Letzter (sonst 409), dann wird das Team gelöscht                                |
 
-Alle Endpunkte brauchen ein JWT (`POST /api/auth/register`, `/api/auth/login`). IDs vergibt das Gerät;
+Die Datenendpunkte erfordern ein Bearer-Token (`POST /api/auth/register`, `/api/auth/login`). IDs vergibt das Gerät;
 mit `deleted: true` dürfen Name, Titel, Bereich und Text leer sein, der Server speichert sie ohnehin leer;
 Spieler, Aufnahmen, Spiele und Notizen haben eine optionale `teamId` (`null` = privat). Eine ID, die weder
 dem eigenen Konto noch einem der eigenen Teams gehört, ergibt 409, eine `teamId` eines Teams, in dem man nicht
@@ -191,14 +175,21 @@ npm start
 Der Dev-Server läuft auf HTTPS mit selbstsigniertem Zertifikat (Kamera braucht einen sicheren Kontext)
 und ist im WLAN erreichbar: auf dem Handy die angezeigte `Network`-Adresse öffnen (z. B. `https://192.168.x.y:4200`) und die Zertifikatswarnung bestätigen.
 
-Mit Backend für die Synchronisation (Port 8090, H2-Datei unter `backend/data/`):
+Für Laravel eine eigene lokale MariaDB-Datenbank anlegen und aus `api/.env.example`
+eine private `api/.env` mit eigenem Datenbankzugang, zufälligem APP_KEY und Vereinscode
+erstellen. PHP 8.5 mit PDO MySQL, mbstring, curl und Zip sowie Composer 2 verwenden.
 
 ```bash
-cd backend
-./gradlew bootRun
+cd api
+mkdir -p bootstrap/cache storage/framework/cache/data storage/logs
+composer install
+php artisan migrate
+php -S 127.0.0.1:8090 public/index.php
 ```
 
-`/api` wird vom Angular-Dev-Server an `localhost:8090` weitergeleitet (`frontend/proxy.conf.json`).
+Der Dev-Server leitet `/api` an Port 8090 weiter. Der integrierte PHP-Server dient nur der
+lokalen Entwicklung. Als bisherige Alternative startet `cd backend && ./gradlew bootRun`
+den Java-Dienst mit H2 auf demselben Port.
 
 ### Lokale Videobeispiele
 
@@ -707,6 +698,45 @@ damit die App weniger Bilder überspringt.
 
 ## Betrieb
 
+### Plesk und externe Nextcloud
+
+Die produktive Subdomain liefert Angular aus `public/` aus. Laravel verwaltet unter
+`/api` die MariaDB-Tabellen für Konten, widerrufbare Sitzungen, Teams, Datensätze und den
+Uploadfortschritt. Sitzungen laufen nach 30 Tagen ab. Nur der Hash des Tokens wird gespeichert.
+Die Datenbank startet unabhängig vom bisherigen Java-Backend. Es gibt keinen automatischen
+Import aus PostgreSQL oder H2.
+
+Der Browser sendet bis zu 8 MiB je Anfrage an Laravel. Die API schreibt sie über
+[Nextcloud WebDAV](https://docs.nextcloud.com/server/34/developer_manual/client_apis/WebDAV/chunking.html)
+in einen temporären Upload und lässt Nextcloud die Datei zusammensetzen. Plesk transportiert
+die Daten und kann Anfragen puffern. Dauerhaft liegen die Videos ausschließlich in Nextcloud
+und gegebenenfalls im Browser. Das Plesk-Trafficlimit gilt auch für diesen Weg.
+
+- `POST /api/media/{uuid}` legt den Upload an oder liefert den nächsten Abschnitt.
+  `PUT /api/media/{uuid}/{nummer}` überträgt ihn. Maximal 10 GiB je MP4-, MOV-, M4V- oder
+  WebM-Datei. Nach 23 Stunden Inaktivität beginnt ein unvollständiger Upload neu.
+- Die Zielordner `Spiele`, `Training` und `Clips` liegen unter `NEXTCLOUD_FOLDER`.
+  Der Server vergibt Dateipfade anhand der UUID. Bestehende Dateien werden geschützt.
+  Szenen aus Einzelbildern werden im Browser in MP4 oder WebM umgewandelt.
+- Nur das technische Konto benötigt Schreibrechte. Das Recht zur Weiterfreigabe bleibt
+  deaktiviert. Die Lesegruppe erhält ausschließlich Leserechte. Zugangsdaten ausschließlich
+  serverseitig in der privaten `.env` oberhalb von `public/` hinterlegen.
+
+**Auslieferung** – Der [Workflow](.github/workflows/tracker.yml) prüft bei Pull Requests und
+Pushes auf `main` die API mit MariaDB und simuliertem WebDAV sowie Angular-Tests und Build.
+Nach erfolgreichem Push auf `main` oder manuellem Start auf `main` veröffentlicht
+[das Deployment-Skript](deploy/publish.py) per FTPS. Das Secret `TRACKER_FTPS_PASSWORD`
+gehört zum separaten, auf die Tracker-Subdomain begrenzten Konto. Die WordPress-Verzeichnisse
+liegen außerhalb seines Zugriffs.
+
+Der [PHP-Einstieg](deploy/entry.php) prüft das private ZIP vor dem Entpacken und führt
+Migrationen unter einer Sperre aus. `/api/health` muss den Commit melden, bevor die neuen
+Angular-Einstiegsdateien veröffentlicht werden. Frühere Pakete für Rücksetzungen aufbewahren,
+den Speicherverbrauch regelmäßig prüfen. Für ein Rollback die betreffende Änderung auf
+`main` rückgängig machen. Datenbankmigrationen müssen abwärtskompatibel bleiben.
+
+### Bisheriger Betrieb mit Spring Boot
+
 Ohne Profil läuft das Backend gegen Postgres und erwartet:
 
 | Variable                                             | Bedeutung                                                                                                                                                                                                 |
@@ -752,8 +782,14 @@ cd frontend && pnpm e2e:training  # Trainingsserien, simulierte Kamera, Replay u
 cd frontend && pnpm e2e:tactics   # Zufallsziele, Angriffsfolgen und Zeitmarken der Abwehr
 ```
 
-**CI:** `.github/workflows/ci.yml` prüft bei jedem Push und Pull Request Formatierung, Frontend-Specs und
--Build sowie die Backend-Tests. Die Video-Prüfungen brauchen Dev-Server und Chrome und bleiben manuell.
+**Laravel und Medien** – Der [Workflow](.github/workflows/tracker.yml) zeigt die Testvariablen
+für eine leere Testdatenbank. Mit einem so gestarteten PHP-Server auf Port 33770 prüft
+`python3 api/tests/contract.py` Anmeldung, Teams, Sync, Rechte und Uploads. Für den Browsertest
+in einem eigenen Terminal in `api/tests` mit
+`python3 -c 'from contract import *; ThreadingHTTPServer(("127.0.0.1",33772),Dav).serve_forever()'`
+den Testserver starten. Bei laufendem Angular-Dev-Server in `frontend/` mit gesetztem
+`CHROME_PATH` den Befehl `node e2e/check-archive.mjs` ausführen. Echte Nextcloud-Zugänge
+gehören nicht in diese Tests.
 
 **Messreihe am echten Tisch:** Die Erkennung ist an Simulator-Videos eingestellt; echte Aufnahmen zeigen,
 wie gut sie wirklich ist.

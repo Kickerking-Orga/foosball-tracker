@@ -1,5 +1,6 @@
 import {TestBed} from '@angular/core/testing';
 import {describe, expect, it, vi} from 'vitest';
+import {MediaArchive} from '../core/media-archive';
 import {AuthStore} from '../core/auth';
 import {ScoutingStore} from '../core/scouting-store';
 import {SyncService} from '../core/sync';
@@ -10,6 +11,7 @@ function render() {
   const auth = {user: () => null, login: vi.fn(), register: vi.fn()};
   TestBed.configureTestingModule({
     providers: [
+      {provide: MediaArchive, useValue: {enabled:()=>false}},
       {provide: AuthStore, useValue: auth},
       {provide: SyncService, useValue: {state: () => 'local'}},
       {provide: ScoutingStore, useValue: {players: () => [], games: () => [], clips: () => [], trainingSessions: () => []}},
