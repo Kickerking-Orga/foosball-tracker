@@ -1,6 +1,6 @@
 {
   "name": "Kicker Tracker",
-  "short_name": "Kicker",
+  "short_name": "Tracker",
   "description": "Live-Analyse für Tischkicker und Trainingstagebuch",
   "lang": "de",
   "display": "standalone",
