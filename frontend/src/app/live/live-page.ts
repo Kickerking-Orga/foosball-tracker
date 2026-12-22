@@ -201,6 +201,24 @@ export class LivePage {
   /** The opened video file, for noting its shots by hand. */
   protected readonly videoFile = signal<{ key: string; name: string } | null>(null);
   protected readonly settings = signal<LiveSettings>(loadSettings());
+  /** Keep display-only settings from restarting frame analysis and clearing replay history. */
+  protected readonly analysisSettings = computed(
+    () => {
+      const { shots, bankShots, passes, bestPositions, bestPositionCount, trail, processingWidth } =
+        this.settings();
+      return { shots, bankShots, passes, bestPositions, bestPositionCount, trail, processingWidth };
+    },
+    {
+      equal: (a, b) =>
+        a.shots === b.shots &&
+        a.bankShots === b.bankShots &&
+        a.passes === b.passes &&
+        a.bestPositions === b.bestPositions &&
+        a.bestPositionCount === b.bestPositionCount &&
+        a.trail === b.trail &&
+        a.processingWidth === b.processingWidth,
+    },
+  );
   protected readonly slowMotion = signal(1);
   protected readonly playbackRate = signal(1);
   protected readonly paused = signal(false);
@@ -318,6 +336,7 @@ export class LivePage {
   /** Analysis of every frame, the lines over the picture and the heads-up display. */
   protected readonly loop = new AnalysisLoop(this.profile, this.analysis, this.replay, {
     lanes: () => this.settings().lines,
+    showDetectionCircles: () => this.settings().showDetectionCircles,
     review: (result) => {
       const review = this.reviewing();
       const goal = review ?? this.flightAt(result.time);
@@ -375,7 +394,7 @@ export class LivePage {
     if (!size) {
       return null;
     }
-    const width = Math.min(this.settings().processingWidth, size.width);
+    const width = Math.min(this.analysisSettings().processingWidth, size.width);
     return { width, height: Math.round((width * size.height) / size.width) };
   });
 
@@ -405,7 +424,8 @@ export class LivePage {
     effect((onCleanup) => {
       const source = this.source();
       const size = this.processingSize();
-      const { shots, bankShots, passes, bestPositions, bestPositionCount, trail } = this.settings();
+      const { shots, bankShots, passes, bestPositions, bestPositionCount, trail } =
+        this.analysisSettings();
       if (!source || !size) {
         return;
       }
@@ -518,9 +538,10 @@ export class LivePage {
       }
     });
 
-    // Switching all lines must show at once, also on a paused frame, without a new analysis.
+    // Display-only changes must show at once, also on a paused frame, without new analysis.
     effect(() => {
       this.settings().lines;
+      this.settings().showDetectionCircles;
       untracked(() => this.loop.redraw());
     });
 

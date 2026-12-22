@@ -20,6 +20,8 @@ export interface LiveSettings {
   trail: boolean;
   /** Master switch for lanes and best positions; the kinds above stay as chosen. */
   lines: boolean;
+  /** Draw circles around detected figures and the ball over the video. */
+  showDetectionCircles: boolean;
   /** Width of the analysed frame; larger finds the ball more reliably but costs time. */
   processingWidth: number;
 }
@@ -32,6 +34,7 @@ export const DEFAULT_SETTINGS: LiveSettings = {
   bestPositionCount: 3,
   trail: true,
   lines: true,
+  showDetectionCircles: false,
   processingWidth: 480,
 };
 

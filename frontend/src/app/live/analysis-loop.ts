@@ -1,13 +1,13 @@
-import {signal} from '@angular/core';
-import {isComplete, type Calibration} from '../vision/calibration';
-import {TableProjection, type FrameResult} from '../vision/frame-analyzer';
-import type {Point} from '../vision/geometry';
-import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
-import {TEAM_LABELS, type TableProfile} from '../vision/table';
-import type {AnalysisClient} from './analysis-client';
-import {drawOverlay} from './overlay';
-import {missingLines, NO_PLAY_YET, positionHints, type PositionHint} from './position-hints';
-import type {ReplayRecorder} from './replay';
+import { signal } from '@angular/core';
+import { type Calibration, isComplete } from '../vision/calibration';
+import { type FrameResult, TableProjection } from '../vision/frame-analyzer';
+import type { Point } from '../vision/geometry';
+import { DEFAULT_LANE_OPTIONS } from '../vision/lanes';
+import { type TableProfile, TEAM_LABELS } from '../vision/table';
+import type { AnalysisClient } from './analysis-client';
+import { drawOverlay } from './overlay';
+import { missingLines, NO_PLAY_YET, type PositionHint, positionHints } from './position-hints';
+import type { ReplayRecorder } from './replay';
 
 const TRAIL_LENGTH = 20;
 /** The heads-up display is refreshed at this interval, not on every frame. */
@@ -47,6 +47,8 @@ export interface LoopConfig {
 export interface LoopHost {
   /** Whether lanes and best positions are drawn; read at every drawing. */
   lanes(): boolean;
+  /** Whether markers around detected figures and the ball are drawn. */
+  showDetectionCircles(): boolean;
   review(result: FrameResult): FrameResult;
 
   /** While the table is measured, the analysis measures the rods, too. */
@@ -82,7 +84,7 @@ export class AnalysisLoop {
   latest: FrameResult | null = null;
   /** Re-evaluate the paused frame after decoding its preceding movement. */
   refreshStill: (() => void) | null = null;
-  /** Draws the last analysed frame again, e.g. a paused one after the lines were switched. */
+  /** Redraw the last analysed frame after display-only overlay settings change. */
   private redrawOverlay: (() => void) | null = null;
 
   constructor(
@@ -90,8 +92,7 @@ export class AnalysisLoop {
     private readonly analysis: AnalysisClient,
     private readonly replay: ReplayRecorder,
     private readonly host: LoopHost,
-  ) {
-  }
+  ) {}
 
   redraw(): void {
     this.redrawOverlay?.();
@@ -99,33 +100,33 @@ export class AnalysisLoop {
 
   /** Runs the analysis once per decoded video frame. Returns a stop function. */
   start(config: LoopConfig, video: HTMLVideoElement, overlay: HTMLCanvasElement): () => void {
-    const {source, width, height, calibration, slowMotion} = config;
+    const { source, width, height, calibration, slowMotion } = config;
     const profile = this.profile;
     const overlayCtx = overlay.getContext('2d')!;
     const analysing = config.analyze && isComplete(calibration);
     this.analysis.setup(
       analysing
-      ? {
-          calibration,
-          width,
-          height,
-          options: {
-            ...DEFAULT_LANE_OPTIONS,
-            shots: config.shots,
-            bankShots: config.bankShots,
-            passes: config.passes,
-            bestPositions: config.bestPositions,
-            bestPositionCount: config.bestPositionCount,
-          },
-        }
-      : null,
+        ? {
+            calibration,
+            width,
+            height,
+            options: {
+              ...DEFAULT_LANE_OPTIONS,
+              shots: config.shots,
+              bankShots: config.bankShots,
+              passes: config.passes,
+              bestPositions: config.bestPositions,
+              bestPositionCount: config.bestPositionCount,
+            },
+          }
+        : null,
     );
     // The analysis itself runs in a worker; drawing needs the same projection here.
     const projection = analysing ? new TableProjection(profile, calibration, width, height) : null;
     const colors =
       calibration?.homeColor && calibration.awayColor
-      ? {home: calibration.homeColor, away: calibration.awayColor}
-      : null;
+        ? { home: calibration.homeColor, away: calibration.awayColor }
+        : null;
     const trail: Point[] = [];
     // Frames of an earlier analysis may belong to another camera position.
     this.replay.clearBuffer();
@@ -157,6 +158,7 @@ export class AnalysisLoop {
         colors: colors!,
         trail: config.trail ? trail : [],
         lanes: this.host.lanes(),
+        showDetectionCircles: this.host.showDetectionCircles(),
       });
     this.redrawOverlay = () => {
       if (lastResult) {
@@ -220,8 +222,7 @@ export class AnalysisLoop {
         if (trail.length > TRAIL_LENGTH) {
           trail.shift();
         }
-      }
-      else {
+      } else {
         trail.length = 0;
       }
       const event = result.event;
@@ -275,8 +276,8 @@ export class AnalysisLoop {
 
     const schedule = () => {
       handle = USE_VIDEO_FRAME_CALLBACK
-               ? video.requestVideoFrameCallback(onFrame)
-               : requestAnimationFrame(onFrame);
+        ? video.requestVideoFrameCallback(onFrame)
+        : requestAnimationFrame(onFrame);
     };
     schedule();
 
@@ -328,27 +329,28 @@ export class AnalysisLoop {
       stillPasses++;
       // The frame callback may already have analysed this picture under its exact media time.
       const time = source === 'file' ? video.currentTime / slowMotion : lastTime;
-      void analyse(performance.now(), Math.abs(time - lastTime) < 0.1 ? lastTime : time).finally(scheduleStill);
+      void analyse(performance.now(), Math.abs(time - lastTime) < 0.1 ? lastTime : time).finally(
+        scheduleStill,
+      );
     };
     const wakeStill = () => {
       stillPasses = 0;
       if (video.paused) scheduleStill();
     };
     this.refreshStill = wakeStill;
-    const wakeEvents = ['loadeddata','seeked','pause','canplay'];
-    for (const event of wakeEvents) video.addEventListener(event,wakeStill);
+    const wakeEvents = ['loadeddata', 'seeked', 'pause', 'canplay'];
+    for (const event of wakeEvents) video.addEventListener(event, wakeStill);
     wakeStill();
 
     return () => {
       cancelled = true;
       if (USE_VIDEO_FRAME_CALLBACK) {
         video.cancelVideoFrameCallback(handle);
-      }
-      else {
+      } else {
         cancelAnimationFrame(handle);
       }
       clearTimeout(stillHandle);
-      for (const event of wakeEvents) video.removeEventListener(event,wakeStill);
+      for (const event of wakeEvents) video.removeEventListener(event, wakeStill);
       video.removeEventListener('seeking', onSeek);
       resize.disconnect();
       this.latest = null;

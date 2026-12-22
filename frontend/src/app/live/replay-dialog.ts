@@ -1,23 +1,12 @@
-import {
-  afterNextRender,
-  Component,
-  computed,
-  DestroyRef,
-  type ElementRef,
-  inject,
-  input,
-  output,
-  signal,
-  viewChild,
-} from '@angular/core';
-import {formatNumber} from '../core/format';
-import {Icon} from '../shared/icon';
-import type {Point} from '../vision/geometry';
-import {shotStyleLabel} from '../vision/shot-style';
-import type {TableProfile} from '../vision/table';
-import {canRecordClips, ClipRecorder} from './clip-recorder';
-import {drawOverlay} from './overlay';
-import type {ReplayClip} from './replay';
+import { afterNextRender, Component, computed, DestroyRef, type ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { formatNumber } from '../core/format';
+import { Icon } from '../shared/icon';
+import type { Point } from '../vision/geometry';
+import { shotStyleLabel } from '../vision/shot-style';
+import type { TableProfile } from '../vision/table';
+import { canRecordClips, ClipRecorder } from './clip-recorder';
+import { drawOverlay } from './overlay';
+import type { ReplayClip } from './replay';
 
 /** The replay is drawn at this multiple of the stored frame size, so the lines stay sharp. */
 const DRAW_SCALE = 2;
@@ -27,76 +16,89 @@ const BEST_TOLERANCE = 5;
 
 /** Slow-motion replay of the last shot with the lanes that were open, exportable as video. */
 @Component({
-             selector: 'app-replay-dialog',
-             imports: [Icon],
-             template: `
-               <dialog #dialog class="replay-dialog" aria-label="Replay" (cancel)="onCancel($event)" (close)="closed.emit()">
-                   <div class="row spread">
-                     <h2>Replay</h2>
-                     <button type="button" class="icon-btn ghost" aria-label="Schließen" [disabled]="exporting()" (click)="close()">
-                       <app-icon name="close"/>
-                     </button>
-                   </div>
-                   <canvas #canvas class="replay-canvas"></canvas>
-                   <input
-                     type="range"
-                     aria-label="Position"
-                     min="0"
-                     [max]="duration()"
-                     step="0.01"
-                     [value]="position()"
-                     (input)="scrub($event)"
-                   />
-                   <div class="row spread">
-                     <button
-                       type="button"
-                       class="icon-btn"
-                       [attr.aria-label]="playing() ? 'Pause' : 'Abspielen'"
-                       (click)="playing.set(!playing())"
-                     >
-                       <app-icon [name]="playing() ? 'pause' : 'play'"/>
-                     </button>
-                     <div class="segmented">
-                       @for (speed of speeds; track speed) {
-                         <button
-                           type="button"
-                           [class.active]="speed === this.speed()"
-                           [attr.aria-pressed]="speed === this.speed()"
-                           (click)="this.speed.set(speed)"
-                         >
-                           {{ speed === 1 ? '1×' : speed === 0.5 ? '½×' : '¼×' }}
-                         </button>
-                       }
-                     </div>
-                   </div>
-                   <dl class="facts">
-                     <div>
-                       <dt>Tempo</dt>
-                       <dd>{{ formatNumber(clip().event.speedKmh) }} km/h</dd>
-                     </div>
-                     @if (clip().event.style; as style) {
-                       <div>
-                         <dt>Schussart</dt>
-                         <dd>{{ styleLabel(style) }}</dd>
-                       </div>
-                     }
-                     <div>
-                       <dt>Lücke</dt>
-                       <dd>{{ verdict() }}</dd>
-                     </div>
-                   </dl>
-                   @if (canExport) {
-                     <button type="button" [disabled]="exporting()" (click)="export()">
-                       <app-icon name="save" [size]="18"/>
-                       {{ exporting() ? 'Wird aufgenommen …' : 'Als Video speichern' }}
-                     </button>
-                   }
-               </dialog>
-             `,
-           })
+  selector: 'app-replay-dialog',
+  imports: [Icon],
+  template: `
+    <dialog
+      #dialog
+      class="replay-dialog"
+      aria-label="Replay"
+      (cancel)="onCancel($event)"
+      (close)="closed.emit()"
+    >
+      <div class="row spread">
+        <h2>Replay</h2>
+        <button
+          type="button"
+          class="icon-btn ghost"
+          aria-label="Schließen"
+          [disabled]="exporting()"
+          (click)="close()"
+        >
+          <app-icon name="close" />
+        </button>
+      </div>
+      <canvas #canvas class="replay-canvas"></canvas>
+      <input
+        type="range"
+        aria-label="Position"
+        min="0"
+        [max]="duration()"
+        step="0.01"
+        [value]="position()"
+        (input)="scrub($event)"
+      />
+      <div class="row spread">
+        <button
+          type="button"
+          class="icon-btn"
+          [attr.aria-label]="playing() ? 'Pause' : 'Abspielen'"
+          (click)="playing.set(!playing())"
+        >
+          <app-icon [name]="playing() ? 'pause' : 'play'" />
+        </button>
+        <div class="segmented">
+          @for (speed of speeds; track speed) {
+            <button
+              type="button"
+              [class.active]="speed === this.speed()"
+              [attr.aria-pressed]="speed === this.speed()"
+              (click)="this.speed.set(speed)"
+            >
+              {{ speed === 1 ? '1×' : speed === 0.5 ? '½×' : '¼×' }}
+            </button>
+          }
+        </div>
+      </div>
+      <dl class="facts">
+        <div>
+          <dt>Tempo</dt>
+          <dd>{{ formatNumber(clip().event.speedKmh) }} km/h</dd>
+        </div>
+        @if (clip().event.style; as style) {
+          <div>
+            <dt>Schussart</dt>
+            <dd>{{ styleLabel(style) }}</dd>
+          </div>
+        }
+        <div>
+          <dt>Lücke</dt>
+          <dd>{{ verdict() }}</dd>
+        </div>
+      </dl>
+      @if (canExport) {
+        <button type="button" [disabled]="exporting()" (click)="export()">
+          <app-icon name="save" [size]="18" />
+          {{ exporting() ? 'Wird aufgenommen …' : 'Als Video speichern' }}
+        </button>
+      }
+    </dialog>
+  `,
+})
 export class ReplayDialog {
   readonly clip = input.required<ReplayClip>();
   readonly profile = input.required<TableProfile>();
+  readonly showDetectionCircles = input(false);
   readonly closed = output<void>();
 
   protected readonly speeds = [0.25, 0.5, 1];
@@ -115,12 +117,12 @@ export class ReplayDialog {
   });
 
   protected readonly verdict = computed(() => {
-    const {chosenWidth, bestWidth} = this.clip();
+    const { chosenWidth, bestWidth } = this.clip();
     const cm = (mm: number) => `${formatNumber(mm / 10)} cm`;
     if (chosenWidth === null) {
       return bestWidth === null
-             ? 'keine offene Lücke'
-             : `durch keine offene Lücke – offen war bis ${cm(bestWidth)}`;
+        ? 'keine offene Lücke'
+        : `durch keine offene Lücke – offen war bis ${cm(bestWidth)}`;
     }
     if (bestWidth === null || chosenWidth >= bestWidth - BEST_TOLERANCE) {
       return `${cm(chosenWidth)} – die größte offene Lücke`;
@@ -190,13 +192,13 @@ export class ReplayDialog {
   }
 
   private draw(): void {
-    const {frames, projection, colors} = this.clip();
+    const { frames, projection, colors } = this.clip();
     const time = frames[0]!.result.time + this.position();
     let index = 0;
     while (index < frames.length - 1 && frames[index + 1]!.result.time <= time) {
       index++;
     }
-    const {image, result} = frames[index]!;
+    const { image, result } = frames[index]!;
 
     const canvas = this.canvas().nativeElement;
     const width = image.width * DRAW_SCALE;
@@ -218,6 +220,7 @@ export class ReplayDialog {
       profile: this.profile(),
       colors,
       trail,
+      showDetectionCircles: this.showDetectionCircles(),
     });
     const ctx = canvas.getContext('2d')!;
     ctx.drawImage(image, 0, 0, width, height);
