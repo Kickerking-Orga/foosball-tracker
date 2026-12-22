@@ -1,27 +1,28 @@
-import {signal, untracked, type WritableSignal} from '@angular/core';
-import {rodEndPoints, type Calibration} from '../vision/calibration';
-import type {Rgb} from '../vision/color';
-import type {Point} from '../vision/geometry';
-import type {Rod, TableProfile} from '../vision/table';
-import {contactPoint} from '../vision/pigment-pin';
-import type {FrameResult} from '../vision/frame-analyzer';
-import {situationFrom, type Situation} from './situation';
+import { signal, untracked, type WritableSignal } from '@angular/core';
+import { type Calibration, rodEndPoints } from '../vision/calibration';
+import type { Rgb } from '../vision/color';
+import type { FrameResult } from '../vision/frame-analyzer';
+import type { Point } from '../vision/geometry';
+import { contactPoint } from '../vision/pigment-pin';
+import type { Rod, TableProfile } from '../vision/table';
 import {
-  Camera,
-  OVERVIEW,
   cabinetBounds,
+  Camera,
+  type CameraView,
+  figureBounds,
+  OVERVIEW,
   rectangle,
   shaft,
   tilt,
-  figureBounds,
-  type CameraView,
   type Vec3,
 } from './simulator-camera';
-import {TableRenderer, DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
-import {TABLE_STYLES, type TableStyle} from './table-styles';
-export {DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
-import {stepBall, type Ball} from './simulator-physics';
-export type {CameraView} from './simulator-camera';
+import { type Ball, stepBall } from './simulator-physics';
+import { type Situation, situationFrom } from './situation';
+import { DEFAULT_APPEARANCE, type TableAppearance, TableRenderer } from './table-renderer';
+import { TABLE_STYLES, type TableStyle } from './table-styles';
+
+export { DEFAULT_APPEARANCE, type TableAppearance } from './table-renderer';
+export type { CameraView } from './simulator-camera';
 
 /** Direction from the table centre to a player standing at rod `index`'s handles. */
 const playerAzimuth = (profile: TableProfile, index: number) => {
@@ -32,41 +33,41 @@ const playerAzimuth = (profile: TableProfile, index: number) => {
   return ((Math.atan2(-dy, -dx) * 180) / Math.PI + 360) % 360;
 };
 
-export const CAMERA_PRESETS: {label: string; view: (p: TableProfile) => CameraView}[] = [
-  {label: 'Übersicht', view: () => OVERVIEW},
-  {label: 'Von oben', view: () => ({azimuth: 90, elevation: 90, zoom: 1})},
-  {label: 'Hinter Heim-Tor', view: () => ({azimuth: 0, elevation: 65, zoom: 1})},
-  {label: 'Hinter Gast-Tor', view: () => ({azimuth: 180, elevation: 65, zoom: 1})},
-  {label: 'Heim Abwehr', view: (p) => ({azimuth: playerAzimuth(p, 0), elevation: 45, zoom: 1})},
-  {label: 'Heim Sturm', view: (p) => ({azimuth: playerAzimuth(p, 5), elevation: 45, zoom: 1})},
-  {label: 'Gast Abwehr', view: (p) => ({azimuth: playerAzimuth(p, 7), elevation: 45, zoom: 1})},
-  {label: 'Gast Sturm', view: (p) => ({azimuth: playerAzimuth(p, 2), elevation: 45, zoom: 1})},
+export const CAMERA_PRESETS: { label: string; view: (p: TableProfile) => CameraView }[] = [
+  { label: 'Übersicht', view: () => OVERVIEW },
+  { label: 'Von oben', view: () => ({ azimuth: 90, elevation: 90, zoom: 1 }) },
+  { label: 'Hinter Heim-Tor', view: () => ({ azimuth: 0, elevation: 65, zoom: 1 }) },
+  { label: 'Hinter Gast-Tor', view: () => ({ azimuth: 180, elevation: 65, zoom: 1 }) },
+  { label: 'Heim Abwehr', view: (p) => ({ azimuth: playerAzimuth(p, 0), elevation: 45, zoom: 1 }) },
+  { label: 'Heim Sturm', view: (p) => ({ azimuth: playerAzimuth(p, 5), elevation: 45, zoom: 1 }) },
+  { label: 'Gast Abwehr', view: (p) => ({ azimuth: playerAzimuth(p, 7), elevation: 45, zoom: 1 }) },
+  { label: 'Gast Sturm', view: (p) => ({ azimuth: playerAzimuth(p, 2), elevation: 45, zoom: 1 }) },
 ];
 
 /** Calibration follows the camera only once it rests, so dragging stays smooth. */
 const CALIBRATION_DELAY_MS = 250;
 
 /** Fixed picture sizes, so turning the camera never changes the format: including a 16:9 video mirror. */
-const CANVAS_SIZES = {wide: [960, 720], upright: [840, 840], landscape: [1280, 720]} as const;
+const CANVAS_SIZES = { wide: [960, 720], upright: [840, 840], landscape: [1280, 720] } as const;
 export type SimulatorFormat = keyof typeof CANVAS_SIZES;
 
 // Simulator palettes are used both by the renderer and by its synthetic camera calibration.
 export const SIMULATOR_TEAM_COLORS = {
-  home: {r: 151, g: 204, b: 55},
-  away: {r: 28, g: 28, b: 30},
+  home: { r: 151, g: 204, b: 55 },
+  away: { r: 28, g: 28, b: 30 },
 };
 const GARLANDO = {
-  home: {r: 25, g: 76, b: 177},
-  away: {r: 199, g: 37, b: 45},
-  ball: {r: 242, g: 207, b: 60},
+  home: { r: 25, g: 76, b: 177 },
+  away: { r: 199, g: 37, b: 45 },
+  ball: { r: 242, g: 207, b: 60 },
 };
 const TORNADO = {
   home: SIMULATOR_TEAM_COLORS.away,
-  away: {r: 243, g: 177, b: 18},
-  ball: {r: 224, g: 117, b: 84},
+  away: { r: 243, g: 177, b: 18 },
+  ball: { r: 224, g: 117, b: 84 },
 };
 
-export function simulatorColors(style: TableStyle): {home: Rgb; away: Rgb; ball?: Rgb} {
+export function simulatorColors(style: TableStyle): { home: Rgb; away: Rgb; ball?: Rgb } {
   if (style === 'garlando') return GARLANDO;
   if (style === 'tornado') return TORNADO;
   return SIMULATOR_TEAM_COLORS;
@@ -86,9 +87,9 @@ const BALL_DELAY_MS = 400;
 const RESPAWN_DELAY_MS = 1000;
 
 type Drag =
-  | {kind: 'ball'; samples: {p: Point; t: number}[]}
+  | { kind: 'ball'; samples: { p: Point; t: number }[] }
   /** `from`: where the rod was grabbed; until it is moved the gesture is a click. */
-  | {kind: 'rod'; rod: number; grab: number; from: number; moved: boolean};
+  | { kind: 'rod'; rod: number; grab: number; from: number; moved: boolean };
 
 /**
  * A virtual table rendered in 3D into a canvas. Its `captureStream()` feeds the
@@ -99,17 +100,17 @@ type Drag =
 export class TableSimulator {
   readonly canvas = document.createElement('canvas');
   /** Exact calibration derived from the virtual camera, including the rod ends. */
-  readonly calibration = signal<Calibration>({corners: []});
+  readonly calibration = signal<Calibration>({ corners: [] });
   /** Real release speed of the last flick (km/h), to compare with the measured value. */
   readonly lastThrowKmh = signal<number | null>(null);
-  readonly goals = signal({home: 0, away: 0});
+  readonly goals = signal({ home: 0, away: 0 });
   readonly figuresMoving = signal(false);
   readonly appearance = signal<TableAppearance>(DEFAULT_APPEARANCE);
   /** Per rod: turned up, so its figures lie flat and the ball rolls below them. */
   readonly raised: WritableSignal<boolean[]>;
   /** True while the camera is being moved; the calibration is updated when it stops. */
   readonly cameraMoving = signal(false);
-  readonly view = signal<CameraView>({azimuth: 0, elevation: 90, zoom: 1});
+  readonly view = signal<CameraView>({ azimuth: 0, elevation: 90, zoom: 1 });
 
   private readonly renderer: TableRenderer;
   private camera!: Camera;
@@ -117,7 +118,7 @@ export class TableSimulator {
   private readonly offsets: number[];
   private previousOffsets: number[];
   private raisedForward: boolean[] = [];
-  private holding?: {rod: number; tilt: number};
+  private holding?: { rod: number; tilt: number };
   private ball: Ball | null = null;
   private ballAt = 0;
   private drag: Drag | null = null;
@@ -128,7 +129,7 @@ export class TableSimulator {
 
   constructor(
     private readonly profile: TableProfile,
-    view: CameraView = {azimuth: 0, elevation: 90, zoom: 1},
+    view: CameraView = { azimuth: 0, elevation: 90, zoom: 1 },
     format: SimulatorFormat = 'wide',
   ) {
     [this.canvas.width, this.canvas.height] = CANVAS_SIZES[format];
@@ -165,8 +166,8 @@ export class TableSimulator {
       distance: view.distance,
     };
     this.view.set(normalized);
-    const {length: L, width: W} = this.profile;
-    const center = {x: L / 2, y: W / 2, z: 0};
+    const { length: L, width: W } = this.profile;
+    const center = { x: L / 2, y: W / 2, z: 0 };
     this.camera = new Camera(
       this.canvas.width,
       this.canvas.height,
@@ -187,16 +188,16 @@ export class TableSimulator {
   }
 
   private updateCalibration(): void {
-    const {length: L, width: W, rodHeight} = this.profile;
+    const { length: L, width: W, rodHeight } = this.profile;
     const colors = simulatorColors(this.appearance().style);
-    const {width, height} = this.canvas;
+    const { width, height } = this.canvas;
     const normalised = (p: Vec3) => {
       const q = this.camera.project(p);
-      return {x: q.x / width, y: q.y / height};
+      return { x: q.x / width, y: q.y / height };
     };
     this.calibration.set({
       corners: rectangle(0, 0, L, W, 0).map(normalised),
-      rodEnds: rodEndPoints(this.profile).map((p) => normalised({...p, z: rodHeight})),
+      rodEnds: rodEndPoints(this.profile).map((p) => normalised({ ...p, z: rodHeight })),
       homeColor: colors.home,
       awayColor: colors.away,
       ballColor: colors.ball,
@@ -256,9 +257,9 @@ export class TableSimulator {
     const rod = situation.heldRod;
     this.holding =
       ball && rod !== undefined && situation.tilts?.[rod] !== undefined
-        ? {rod, tilt: situation.tilts[rod]!}
+        ? { rod, tilt: situation.tilts[rod]! }
         : undefined;
-    this.ball = ball ? {...this.clampToField(ball), vx: 0, vy: 0} : null;
+    this.ball = ball ? { ...this.clampToField(ball), vx: 0, vy: 0 } : null;
     this.ballAt = 0;
   }
 
@@ -272,7 +273,7 @@ export class TableSimulator {
     const colors = simulatorColors(this.appearance().style);
     this.renderer.draw(
       this.camera,
-      {...situation, ball: this.contactBall(situation)},
+      { ...situation, ball: this.contactBall(situation) },
       {
         home: calibration.homeColor ?? colors.home,
         away: calibration.awayColor ?? colors.away,
@@ -281,7 +282,7 @@ export class TableSimulator {
     );
   }
 
-  private contactBall({ball, heldRod}: Situation): Point | null {
+  private contactBall({ ball, heldRod }: Situation): Point | null {
     return ball && heldRod !== undefined ? contactPoint(this.profile, ball, heldRod) : ball;
   }
 
@@ -303,13 +304,13 @@ export class TableSimulator {
     const rod = this.rodAt(atRods, field);
     if (rod !== null) {
       const grab = atRods.y - this.offsets[rod];
-      this.drag = {kind: 'rod', rod, grab, from: atRods.y, moved: false};
+      this.drag = { kind: 'rod', rod, grab, from: atRods.y, moved: false };
       return;
     }
     this.holding = undefined;
-    this.ball = {...this.clampToField(this.unproject(p, this.ballRadius)), vx: 0, vy: 0};
+    this.ball = { ...this.clampToField(this.unproject(p, this.ballRadius)), vx: 0, vy: 0 };
     this.ballAt = 0;
-    this.drag = {kind: 'ball', samples: [{p: this.ball, t: performance.now()}]};
+    this.drag = { kind: 'ball', samples: [{ p: this.ball, t: performance.now() }] };
   }
 
   pointerMove(p: Point): void {
@@ -335,13 +336,18 @@ export class TableSimulator {
       return;
     }
     const at = this.clampToField(this.unproject(p, this.ballRadius));
-    this.ball = {...at, vx: 0, vy: 0};
+    this.ball = { ...at, vx: 0, vy: 0 };
     const now = performance.now();
-    drag.samples.push({p: at, t: now});
+    drag.samples.push({ p: at, t: now });
     // Only the last moment of the gesture defines the throw.
     while (drag.samples.length > 2 && now - drag.samples[0].t > THROW_WINDOW_MS) {
       drag.samples.shift();
     }
+  }
+
+  /** Discards an active pointer action without throwing the ball or toggling a rod. */
+  pointerCancel(): void {
+    this.drag = null;
   }
 
   /**
@@ -378,7 +384,7 @@ export class TableSimulator {
       vx *= MAX_THROW_SPEED / speed;
       vy *= MAX_THROW_SPEED / speed;
     }
-    this.ball = {...this.ball, vx, vy};
+    this.ball = { ...this.ball, vx, vy };
     this.lastThrowKmh.set(Math.min(speed, MAX_THROW_SPEED) * 0.0036);
   }
 
@@ -401,14 +407,14 @@ export class TableSimulator {
     }
 
     if (!this.ball && this.ballAt > 0 && now >= this.ballAt) {
-      this.ball = {x: this.profile.length / 2, y: this.profile.width / 2, vx: 0, vy: 0};
+      this.ball = { x: this.profile.length / 2, y: this.profile.width / 2, vx: 0, vy: 0 };
     }
     const previous = this.previousOffsets;
     this.previousOffsets = this.offsets.slice();
     if (!this.ball || this.drag?.kind === 'ball' || this.holding) return;
     const scoring = stepBall(this.profile, this.ball, dt, previous, this.offsets, this.raised());
     if (scoring) {
-      this.goals.update((scores) => ({...scores, [scoring]: scores[scoring] + 1}));
+      this.goals.update((scores) => ({ ...scores, [scoring]: scores[scoring] + 1 }));
       this.ball = null;
       this.ballAt = now + RESPAWN_DELAY_MS;
     }
@@ -448,7 +454,7 @@ export class TableSimulator {
 
   /** Hit test in 3D so even the head and foot are draggable from an oblique angle. */
   private rodAt(p: Point, field: Point): number | null {
-    const target = {...field, z: 0};
+    const target = { ...field, z: 0 };
     let closest: Rod | undefined;
     for (const [i, rod] of this.profile.rods.entries()) {
       const lean = this.angle(rod);
