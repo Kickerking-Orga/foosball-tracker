@@ -33,7 +33,7 @@ describe('three-dimensional table model', () => {
     }
   });
 
-  it.each(['classic', 'leonhart', 'ullrich', 'garlando', 'tornado'] as const)(
+  it.each(['leonhart', 'ullrich', 'garlando', 'tornado'] as const)(
     'keeps the %s goal and bearings open and the foot to scale',
     (style) => {
       const table = tableForStyle(style);

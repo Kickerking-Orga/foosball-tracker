@@ -2,7 +2,7 @@ import {Component, computed, inject, input, model, signal} from '@angular/core';
 import {GARLANDO, TABLE, TORNADO, tableForStyle} from '../vision/active-table';
 import {exampleFrom, LIVE_PROFILE} from './examples';
 import {DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
-import {TABLE_STYLES, type TableStyle} from './table-styles';
+import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle} from './table-styles';
 
 @Component({
   selector: 'app-table-materials',
@@ -146,12 +146,12 @@ export class TableMaterials {
   readonly suggestion = input<TableStyle | null>(null);
   protected readonly active = inject(LIVE_PROFILE);
   protected readonly profiles = [
-    {id: 'classic', table: TABLE},
+    {id: DEFAULT_TABLE_STYLE, table: TABLE},
     {id: 'garlando', table: GARLANDO},
     {id: 'tornado', table: TORNADO},
   ];
   protected readonly selected = signal(
-    this.profiles.find((p) => p.table === this.active)?.id ?? 'classic',
+    this.profiles.find((p) => p.table === this.active)?.id ?? DEFAULT_TABLE_STYLE,
   );
   protected readonly profileLink = computed(() => {
     const example = exampleFrom(location.search);
@@ -165,7 +165,6 @@ export class TableMaterials {
   });
   protected readonly presets = TABLE_STYLES;
   protected readonly names = {
-    classic: 'Klassisch',
     leonhart: 'Leonhart',
     ullrich: 'Ullrich',
     garlando: 'Garlando',

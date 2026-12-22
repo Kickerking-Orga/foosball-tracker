@@ -4,10 +4,10 @@ import type {Camera} from './simulator-camera';
 import type {Situation} from './situation';
 import {CanvasTable} from './canvas-table';
 import type {ThreeTable} from './three-table';
-import {TABLE_STYLES, type TableAppearance} from './table-styles';
+import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableAppearance} from './table-styles';
 export type {TableAppearance} from './table-styles';
 
-export const DEFAULT_APPEARANCE = TABLE_STYLES.classic;
+export const DEFAULT_APPEARANCE = TABLE_STYLES[DEFAULT_TABLE_STYLE];
 export type TablePose = Omit<Situation, 'unknown'> & {unknown?: number[]};
 type Frame = [Camera, TablePose, Record<Team, Rgb>, Rgb?, Record<Team, number>?];
 

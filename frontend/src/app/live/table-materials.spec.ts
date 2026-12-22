@@ -23,7 +23,7 @@ describe('table materials', () => {
       expect(params.get('example')).toBe('gar');
       expect(params.get('table')).toBe('tornado');
       expect(root.textContent).toContain('Hier aktiv · Garlando');
-      expect(fixture.componentInstance.appearance()).toEqual(TABLE_STYLES.classic);
+      expect(fixture.componentInstance.appearance()).toEqual(TABLE_STYLES.leonhart);
     } finally {
       history.replaceState(null, '', previous);
     }
@@ -31,25 +31,25 @@ describe('table materials', () => {
 
   it('applies a suggested style only on selection and resets edited colours within that style', () => {
     const fixture = TestBed.createComponent(TableMaterials);
-    fixture.componentRef.setInput('suggestion', 'leonhart');
+    fixture.componentRef.setInput('suggestion', 'ullrich');
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const appearance = fixture.componentInstance.appearance;
-    expect(root.querySelector('summary')?.textContent).toContain('Leonhart');
-    expect(appearance()).toEqual(TABLE_STYLES.classic);
-    const buttons = Array.from(root.querySelectorAll('button'));
-    const leonhart = buttons.find((button) => button.textContent?.includes('Leonhart'))!;
-    leonhart.click();
-    fixture.detectChanges();
-    expect(leonhart.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('summary')?.textContent).toContain('Farbvorschlag · Ullrich');
     expect(appearance()).toEqual(TABLE_STYLES.leonhart);
+    const buttons = Array.from(root.querySelectorAll('button'));
+    const ullrich = buttons.find((button) => button.textContent?.includes('Ullrich'))!;
+    ullrich.click();
+    fixture.detectChanges();
+    expect(ullrich.getAttribute('aria-pressed')).toBe('true');
+    expect(appearance()).toEqual(TABLE_STYLES.ullrich);
     const input = root.querySelector('input')!;
     input.value = '#beec11';
     input.dispatchEvent(new Event('change'));
-    fixture.componentRef.setInput('suggestion', 'ullrich');
+    fixture.componentRef.setInput('suggestion', 'leonhart');
     fixture.detectChanges();
     expect(appearance().wood).toBe('#beec11');
     buttons.find((button) => button.textContent?.includes('zurücksetzen'))!.click();
-    expect(appearance()).toEqual(TABLE_STYLES.leonhart);
+    expect(appearance()).toEqual(TABLE_STYLES.ullrich);
   });
 });

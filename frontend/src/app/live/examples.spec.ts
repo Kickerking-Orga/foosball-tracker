@@ -8,10 +8,11 @@ describe('local examples', () => {
   it('only accepts catalogue ids and supported table choices', () => {
     expect(new Set(EXAMPLES.map(({id}) => id)).size).toBe(EXAMPLES.length);
     expect(exampleFrom('?example=../test')).toBeUndefined();
-    expect(initialStyle('?table=constructor')).toBe('classic');
+    expect(initialStyle('?table=constructor')).toBe('leonhart');
+    expect(initialStyle('?example=tor&table=classic')).toBe('leonhart');
     expect(tableForStyle(initialStyle('?example=tor'))).toBe(TORNADO);
     expect(tableForStyle(initialStyle('?example=tor&table=garlando'))).toBe(GARLANDO);
-    expect(tableForStyle(initialStyle(''))).toBe(TABLE);
+    expect(initialStyle('')).toBe('leonhart');
   });
 });
 

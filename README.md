@@ -228,9 +228,10 @@ Der 3D-Tisch wird aus dem Tischprofil aufgebaut. Die Stangen laufen durch Lager 
 „3D-Tisch gestalten“ ändert Korpus, Rahmen und Spielfeld für die laufende Sitzung. Der Browser lädt
 Three.js bei Bedarf. Ohne WebGL 2 übernimmt eine einfachere Canvas-Ansicht.
 
-„Klassisch“, „Leonhart“ und „Ullrich“ sind editierbare Stilvarianten mit den Maßen des aktiven
-Tischprofils. Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten
-Perspektive. Bei mehrdeutigen Farben entfällt der Vorschlag. Den Stil wählst du selbst.
+„Leonhart“ ist der Standardstil mit grünen Längsseiten und dunkelgrauen Stirnseiten.
+„Ullrich“, „Garlando“ und „Tornado“ bleiben als editierbare Alternativen verfügbar.
+Die Maße folgen dem aktiven Tischprofil. Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren
+in der kalibrierten Perspektive. Bei mehrdeutigen Farben entfällt der Vorschlag. Den Stil wählst du selbst.
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 

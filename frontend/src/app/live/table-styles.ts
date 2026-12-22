@@ -3,7 +3,9 @@ import {sampleColor, type FrameData, type Rgb} from '../vision/color';
 import {TableProjection} from '../vision/frame-analyzer';
 import type {TableProfile} from '../vision/table';
 
-export type TableStyle = 'classic' | 'leonhart' | 'ullrich' | 'garlando' | 'tornado';
+export type TableStyle = 'leonhart' | 'ullrich' | 'garlando' | 'tornado';
+
+export const DEFAULT_TABLE_STYLE = 'leonhart';
 
 export interface TableAppearance {
   style: TableStyle;
@@ -13,8 +15,7 @@ export interface TableAppearance {
 }
 
 export const TABLE_ACCENTS: Record<TableStyle, string> = {
-  classic: '#89929d',
-  leonhart: '#a3cf42',
+  leonhart: '#59A840',
   ullrich: '#eda83c',
   garlando: '#184d91',
   tornado: '#ecb54a',
@@ -22,8 +23,7 @@ export const TABLE_ACCENTS: Record<TableStyle, string> = {
 
 /** Visual interpretations. All dimensions and field markings still come from the calibrated profile. */
 export const TABLE_STYLES: Record<TableStyle, TableAppearance> = {
-  classic: {style: 'classic', wood: '#935637', surface: '#397663', trim: '#222a32'},
-  leonhart: {style: 'leonhart', wood: '#293532', surface: '#577463', trim: '#181c20'},
+  leonhart: {style: 'leonhart', wood: '#59A840', surface: '#577463', trim: '#333536'},
   ullrich: {style: 'ullrich', wood: '#273f5b', surface: '#287569', trim: '#c4ccd0'},
   garlando: {style: 'garlando', wood: '#e6e5dc', surface: '#70a271', trim: '#c0c6ce'},
   tornado: {style: 'tornado', wood: '#53565d', surface: '#45a869', trim: '#252327'},
