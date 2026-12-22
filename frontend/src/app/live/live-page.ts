@@ -1,86 +1,61 @@
-import {ActivatedRoute, RouterLink} from '@angular/router';
-import {TrainingEditor} from '../training/training-editor';
-import {TrainingHistory} from '../training/training-history';
-import {TrainingSetup, type SeriesRequest} from '../training/training-setup';
-import {TrainingRun} from '../training/training-run';
-import {attemptsFor, type TrainingSession} from '../training/training';
-import {MatchVideo} from './match-video';
-import {mediaUrl, playStream} from './stream-source';
-import {PlayPanel} from './play-panel';
-import {PlaybackSpeed} from './playback-speed';
-import {PlayerSides} from './player-sides';
-import {suggestTableStyle, TABLE_STYLES, type TableStyle} from './table-styles';
-import {rodLabel, TEAM_LABELS} from '../vision/table';
-import {
-  afterNextRender,
-  Component,
-  isDevMode,
-  computed,
-  DestroyRef,
-  effect,
-  type ElementRef,
-  inject,
-  Injector,
-  signal,
-  untracked,
-  viewChild,
-} from '@angular/core';
-import {formatNumber} from '../core/format';
-import {Icon, type IconName} from '../shared/icon';
-import {TableMaterials} from './table-materials';
+import { afterNextRender, Component, computed, DestroyRef, effect, type ElementRef, inject, Injector, isDevMode, signal, untracked, viewChild } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { TABLE_CONFIG } from '../../table-config';
+import { formatNumber } from '../core/format';
+import { SceneService, type VideoScene } from '../core/scene-service';
+import { ScoutingStore } from '../core/scouting-store';
+import { Icon, type IconName } from '../shared/icon';
+import { attemptsFor, type TrainingSession } from '../training/training';
+import { TrainingEditor } from '../training/training-editor';
+import { TrainingHistory } from '../training/training-history';
+import { TrainingRun } from '../training/training-run';
+import { type SeriesRequest, TrainingSetup } from '../training/training-setup';
+import { autoCalibrate } from '../vision/auto-calibration';
+import { type Calibration, isComplete, swapSides } from '../vision/calibration';
+import { type Rgb, sampleColor } from '../vision/color';
+import { type FrameResult, pitchColor, TableProjection } from '../vision/frame-analyzer';
+import { distance, type Point } from '../vision/geometry';
+import { rodAlignment } from '../vision/rod-calibration';
+import { forStatistics } from '../vision/scouting';
+import { rodLabel, TEAM_LABELS } from '../vision/table';
+import { type RodMeasurement, TableMeasurement } from '../vision/table-measurement';
+import { AnalysisClient } from './analysis-client';
+import { AnalysisLoop, type LoopConfig } from './analysis-loop';
+import { AnalysisPanel } from './analysis-panel';
+import { CalibrationPanel } from './calibration-panel';
+import { CalibrationSession } from './calibration-session';
+import { Calibrator } from './calibrator';
+import { canRecordClips, PictureRecorder } from './clip-recorder';
+import { type Example, exampleFrom, EXAMPLES, initialStyle, LIVE_PROFILE } from './examples';
+import { FrameStepper } from './frame-stepper';
+import { GameAnalysis, saveAnalysedGame } from './game-analysis';
+import { GamePanel } from './game-panel';
+import { clockLabel, type GoalChapter } from './goal-chapters';
+import { GoalPanel } from './goal-panel';
 
-import {GoalPath} from './goal-path';
-import {GoalPanel} from './goal-panel';
-import {VideoIndex} from './video-index';
-import {clockLabel, type GoalChapter} from './goal-chapters';
-import {forStatistics} from '../vision/scouting';
-import {restorePose, reviewFrame} from './goal-review';
-import {pitchColor, TableProjection, type FrameResult} from '../vision/frame-analyzer';
-import {rodAlignment} from '../vision/rod-calibration';
-import {autoCalibrate} from '../vision/auto-calibration';
-import {isComplete, swapSides, type Calibration} from '../vision/calibration';
-import {sampleColor, type Rgb} from '../vision/color';
-import {distance, type Point} from '../vision/geometry';
-import {TABLE_CONFIG} from '../../table-config';
-import {EXAMPLES, exampleFrom, initialStyle, LIVE_PROFILE, type Example} from './examples';
-import {TableMeasurement, type RodMeasurement} from '../vision/table-measurement';
-import {AnalysisLoop, type LoopConfig} from './analysis-loop';
-import {AnalysisPanel} from './analysis-panel';
-import {LANE_CODES} from './overlay';
-import {CalibrationPanel} from './calibration-panel';
-import {canRecordClips, PictureRecorder} from './clip-recorder';
-import {CalibrationSession} from './calibration-session';
-import {Calibrator} from './calibrator';
-import {
-  loadShortcuts,
-  loadCalibration,
-  loadSettings,
-  loadVideoCalibration,
-  saveCalibration,
-  saveShortcuts,
-  saveSettings,
-  saveVideoCalibration,
-  videoKey,
-  type LiveSettings,
-} from './live-storage';
-import {MeasurePanel} from './measure-panel';
-import {FrameStepper} from './frame-stepper';
-import {ReplayRecorder} from './replay';
-import {ReplayDialog} from './replay-dialog';
-import {SceneService, type VideoScene} from '../core/scene-service';
-import {ScoutingStore} from '../core/scouting-store';
-import {GameAnalysis, saveAnalysedGame} from './game-analysis';
-import {AnalysisClient} from './analysis-client';
-import {GamePanel} from './game-panel';
-import {SceneClipper} from './scene-clipper';
-import {SimulatorPanel} from './simulator-panel';
-import {StageGestures, type PointerPhase} from './stage-gestures';
-import {TruthPanel} from './truth-panel';
-import {inSimulatorColors, situationFrom} from './situation';
-import {GapSignal, Sound} from './sound';
-import {LiveTable} from './live-table';
-import {OVERVIEW} from './simulator-camera';
-import {simulatorColors, TableSimulator} from './table-simulator';
+import { GoalPath } from './goal-path';
+import { restorePose, reviewFrame } from './goal-review';
+import { type LiveSettings, loadCalibration, loadSettings, loadShortcuts, loadVideoCalibration, saveCalibration, saveSettings, saveShortcuts, saveVideoCalibration, videoKey } from './live-storage';
+import { LiveTable } from './live-table';
+import { MatchVideo } from './match-video';
+import { MeasurePanel } from './measure-panel';
+import { LANE_CODES } from './overlay';
+import { PlayPanel } from './play-panel';
+import { PlaybackSpeed } from './playback-speed';
+import { PlayerSides } from './player-sides';
+import { ReplayRecorder } from './replay';
+import { ReplayDialog } from './replay-dialog';
+import { SceneClipper } from './scene-clipper';
+import { OVERVIEW } from './simulator-camera';
+import { SimulatorPanel } from './simulator-panel';
+import { inSimulatorColors, situationFrom } from './situation';
+import { type PointerPhase, StageGestures } from './stage-gestures';
+import { mediaUrl, playStream } from './stream-source';
+import { TableMaterials } from './table-materials';
+import { simulatorColors, TableSimulator } from './table-simulator';
+import { suggestTableStyle, TABLE_STYLES, type TableStyle } from './table-styles';
+import { TruthPanel } from './truth-panel';
+import { VideoIndex } from './video-index';
 
 /** A scene starts this long before its moment, so the play leading to it is seen (s). */
 const SCENE_LEAD = 1.5;
@@ -105,7 +80,7 @@ export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
 
 @Component({
   selector: 'app-live-page',
-  viewProviders: [{provide: VideoIndex, useFactory: () => new VideoIndex()}],
+  viewProviders: [{ provide: VideoIndex, useFactory: () => new VideoIndex() }],
   host: {
     '(window:beforeunload)': 'beforeUnload($event)',
     '(document:keydown)': 'onKey($event)',
@@ -195,7 +170,7 @@ export class LivePage {
   private readonly analysis = new AnalysisClient(this.profile);
 
   protected readonly source = signal<Source | null>(null);
-  protected readonly videoSize = signal<{width: number; height: number} | null>(null);
+  protected readonly videoSize = signal<{ width: number; height: number } | null>(null);
   protected readonly cameras = signal<MediaDeviceInfo[]>([]);
   protected readonly cameraOpening = signal(false);
   protected readonly selectedCamera = computed(() => {
@@ -224,7 +199,7 @@ export class LivePage {
   /** Video whose calibration is shown and saved; null for the camera. */
   private calibrationKey: string | null = null;
   /** The opened video file, for noting its shots by hand. */
-  protected readonly videoFile = signal<{key: string; name: string} | null>(null);
+  protected readonly videoFile = signal<{ key: string; name: string } | null>(null);
   protected readonly settings = signal<LiveSettings>(loadSettings());
   protected readonly slowMotion = signal(1);
   protected readonly playbackRate = signal(1);
@@ -237,7 +212,7 @@ export class LivePage {
   });
   protected readonly error = signal<string | null>(null);
   /** Something to know about the current source, e.g. what a photo did not show. */
-  protected readonly notice = signal<{text: string; openVideo?: boolean} | null>(null);
+  protected readonly notice = signal<{ text: string; openVideo?: boolean } | null>(null);
   private readonly scenes = inject(SceneService);
   protected readonly panel = signal<LivePanel>('analysis');
   private readonly guide = viewChild.required<ElementRef<HTMLDialogElement>>('guide');
@@ -249,26 +224,32 @@ export class LivePage {
   private readonly shareTab = viewChild<ElementRef<HTMLButtonElement>>('shareTab');
   protected readonly sourcesOpen = signal(false);
   protected readonly laneCodes = LANE_CODES;
-  protected readonly sources: {kind: Source['kind']; label: string; icon: IconName}[] = [
-    {kind: 'camera', label: 'Kamera', icon: 'camera'},
-    {kind: 'file', label: 'Video', icon: 'video'},
-    {kind: 'photo', label: 'Foto', icon: 'image'},
-    {kind: 'simulator', label: 'Simulator', icon: 'cube'},
-    {kind: 'stream', label: 'Stream', icon: 'stream'},
+  protected readonly sources: { kind: Source['kind']; label: string; icon: IconName }[] = [
+    { kind: 'camera', label: 'Kamera', icon: 'camera' },
+    { kind: 'file', label: 'Video', icon: 'video' },
+    { kind: 'photo', label: 'Foto', icon: 'image' },
+    { kind: 'simulator', label: 'Simulator', icon: 'cube' },
+    { kind: 'stream', label: 'Stream', icon: 'stream' },
   ];
   protected readonly availableSources = this.training
     ? this.sources.filter((option) => option.kind !== 'photo')
     : this.sources;
   protected readonly shortcuts = signal(loadShortcuts());
   protected readonly canChooseByKey = computed(
-    () => this.shortcuts() && !this.practice.session() && !this.source() && !this.cameraOpening() && !this.streamOpen(),
+    () =>
+      this.shortcuts() &&
+      !this.practice.session() &&
+      !this.source() &&
+      !this.cameraOpening() &&
+      !this.streamOpen(),
   );
   protected readonly monitorStatus = computed(() => {
     if (this.cameraOpening()) return 'Kamera startet …';
     const source = this.source();
     if (!source) return 'Standby';
     if (this.calibrating() || this.autoCalibrating()) return 'Kalibrierung';
-    if (this.practice.live() || this.match.recording() || this.clip.recording()) return 'Aufnahme läuft';
+    if (this.practice.live() || this.match.recording() || this.clip.recording())
+      return 'Aufnahme läuft';
     if (source.kind === 'file' && this.paused()) return 'Pausiert';
     return this.sources.find((s) => s.kind === source.kind)!.label;
   });
@@ -304,9 +285,6 @@ export class LivePage {
       this.error.set('Video konnte nicht gespeichert werden. Prüfe den freien Browserspeicher.');
     }
   }
-
-  private readonly sound = new Sound();
-  private readonly gapSignal = new GapSignal(this.sound);
 
   // Replay of the last shot and recording of the picture
   protected readonly materials = signal(TABLE_STYLES[initialStyle(location.search)]);
@@ -353,7 +331,7 @@ export class LivePage {
       const frame = reviewFrame(result, goal, this.slowMotion(), this.profile, this.settings());
       // An indexed flight can fill a skipped frame in the live display. Only real
       // playback events belong in the game and shot recorder.
-      return review ? frame : {...frame, event: result.event, goal: result.goal};
+      return review ? frame : { ...frame, event: result.event, goal: result.goal };
     },
     measuring: () => this.measuring(),
     analysed: (result, time) => this.analysed(result, time),
@@ -398,7 +376,7 @@ export class LivePage {
       return null;
     }
     const width = Math.min(this.settings().processingWidth, size.width);
-    return {width, height: Math.round((width * size.height) / size.width)};
+    return { width, height: Math.round((width * size.height) / size.width) };
   });
 
   protected readonly formatNumber = formatNumber;
@@ -427,7 +405,7 @@ export class LivePage {
     effect((onCleanup) => {
       const source = this.source();
       const size = this.processingSize();
-      const {shots, bankShots, passes, bestPositions, bestPositionCount, trail} = this.settings();
+      const { shots, bankShots, passes, bestPositions, bestPositionCount, trail } = this.settings();
       if (!source || !size) {
         return;
       }
@@ -563,7 +541,6 @@ export class LivePage {
       this.practice.dispose();
       this.stopSource();
       this.replay.dispose();
-      this.sound.dispose();
       this.analysis.dispose();
     });
   }
@@ -579,7 +556,7 @@ export class LivePage {
     if (this.practice.session()) event.preventDefault();
   }
 
-  protected async beginSeries({config, beep, start, end, voice}: SeriesRequest) {
+  protected async beginSeries({ config, beep, start, end, voice }: SeriesRequest) {
     const source = this.source(),
       calibration = this.activeCalibration(),
       size = this.processingSize();
@@ -628,7 +605,7 @@ export class LivePage {
           this.index.status() === 'done',
           view,
         );
-        window.scrollTo({top: 0});
+        window.scrollTo({ top: 0 });
       } catch {
         if (this.source() === source)
           this.error.set('Video oder Analyse konnte nicht geladen werden.');
@@ -645,13 +622,13 @@ export class LivePage {
     if (!this.practice.live()) return;
     void this.practice.stop();
     this.stopSource();
-    window.scrollTo({top: 0});
+    window.scrollTo({ top: 0 });
   }
 
   protected closeSeries(saved?: TrainingSession) {
     this.practice.clear();
     this.lastSeries.set(saved?.id ?? null);
-    window.scrollTo({top: 0});
+    window.scrollTo({ top: 0 });
   }
 
   // ---------- sources ----------
@@ -672,23 +649,27 @@ export class LivePage {
     if (!this.sourcesOpen() && event.target !== this.sourceToggle().nativeElement) return;
     event.preventDefault();
     this.sourcesOpen.set(true);
-    afterNextRender(() => {
-      if (!this.sourcesOpen()) return;
-      const buttons = Array.from(
-        this.sourceOptions().nativeElement.querySelectorAll<HTMLButtonElement>('button:enabled'),
-      );
-      const index = buttons.findIndex((button) => button === event.target);
-      const next = event.key === 'ArrowDown'
-        ? buttons[index + 1] ?? buttons[0]
-        : buttons[index - 1] ?? buttons.at(-1);
-      next?.focus();
-    }, {injector: this.injector});
+    afterNextRender(
+      () => {
+        if (!this.sourcesOpen()) return;
+        const buttons = Array.from(
+          this.sourceOptions().nativeElement.querySelectorAll<HTMLButtonElement>('button:enabled'),
+        );
+        const index = buttons.findIndex((button) => button === event.target);
+        const next =
+          event.key === 'ArrowDown'
+            ? (buttons[index + 1] ?? buttons[0])
+            : (buttons[index - 1] ?? buttons.at(-1));
+        next?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   private closeSources(): void {
     if (!this.sourcesOpen()) return;
     this.sourcesOpen.set(false);
-    this.sourceToggle().nativeElement.focus({preventScroll: true});
+    this.sourceToggle().nativeElement.focus({ preventScroll: true });
   }
 
   protected chooseSource(kind: Source['kind']): void {
@@ -715,7 +696,7 @@ export class LivePage {
     this.error.set(null);
     this.streamOpen.update((open) => !open);
     if (this.streamOpen()) {
-      afterNextRender(() => this.shareTab()?.nativeElement.focus(), {injector: this.injector});
+      afterNextRender(() => this.shareTab()?.nativeElement.focus(), { injector: this.injector });
     } else {
       const toggle = this.sourceToggle().nativeElement;
       const stream = this.sourceOptions().nativeElement.querySelector<HTMLButtonElement>(
@@ -744,7 +725,8 @@ export class LivePage {
     const previous = this.cameraRequest;
     let stream: MediaStream | null = null;
     try {
-      if (!url) stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: false});
+      if (!url)
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       if (previous !== this.cameraRequest) {
         stream?.getTracks().forEach((t) => t.stop());
         return;
@@ -762,16 +744,16 @@ export class LivePage {
         );
       };
       this.calibration.set(null);
-      this.source.set({kind: 'stream', controller, stream});
+      this.source.set({ kind: 'stream', controller, stream });
       this.streamOpen.set(false);
       this.game.newSource('Stream ' + sessionStamp());
-      video.addEventListener('ended', finish, {once: true, signal: controller.signal});
+      video.addEventListener('ended', finish, { once: true, signal: controller.signal });
       if (url) await playStream(video, url, controller.signal, failed);
       else if (stream) {
         video.srcObject = stream;
         stream
           .getVideoTracks()[0]!
-          .addEventListener('ended', finish, {once: true, signal: controller.signal});
+          .addEventListener('ended', finish, { once: true, signal: controller.signal });
         await video.play();
       }
       if (controller.signal.aborted) return;
@@ -822,10 +804,12 @@ export class LivePage {
       stream = await devices.getUserMedia({
         audio: false,
         video: {
-          ...(deviceId ? {deviceId: {exact: deviceId}} : {facingMode: {ideal: 'environment'}}),
-          width: {ideal: 1280},
-          height: {ideal: 720},
-          frameRate: {ideal: 60},
+          ...(deviceId
+            ? { deviceId: { exact: deviceId } }
+            : { facingMode: { ideal: 'environment' } }),
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 60 },
         },
       });
       if (request !== this.cameraRequest) {
@@ -837,13 +821,13 @@ export class LivePage {
       this.calibration.set(loadCalibration(activeDeviceId, !deviceId));
       const video = this.videoRef().nativeElement;
       video.srcObject = stream;
-      this.source.set({kind: 'camera', stream, deviceId: activeDeviceId});
+      this.source.set({ kind: 'camera', stream, deviceId: activeDeviceId });
       stream.getVideoTracks()[0]?.addEventListener(
         'ended',
         () => {
           if (this.cameraRequest === request) this.stopSource();
         },
-        {once: true},
+        { once: true },
       );
       if (!switching) {
         this.game.newSource(`Kamera ${sessionStamp()}`);
@@ -902,7 +886,7 @@ export class LivePage {
     this.stopSource();
     const controller = new AbortController();
     this.exampleRequest = controller;
-    const {signal} = controller;
+    const { signal } = controller;
     this.selectedExample.set(item);
     document.title = item.title + ' · Kicker Tracker';
     const video = this.videoRef().nativeElement;
@@ -910,19 +894,19 @@ export class LivePage {
     const url = new URL('/examples/' + name, location.origin).href;
     const key = 'example|' + name;
     this.calibrationKey = key;
-    this.videoFile.set({key, name});
-    this.game.newSource(item.title, {key, name});
+    this.videoFile.set({ key, name });
+    this.game.newSource(item.title, { key, name });
     this.frames.attach(video);
     this.paused.set(true);
     this.compare.set(true);
     this.calibration.set(null);
-    this.source.set({kind: 'file', url, file: null});
+    this.source.set({ kind: 'file', url, file: null });
     video.addEventListener(
       'loadedmetadata',
       () => {
         video.currentTime = Math.min(item.start, Math.max(0, video.duration - 0.1));
       },
-      {once: true, signal},
+      { once: true, signal },
     );
     video.addEventListener(
       'seeked',
@@ -933,7 +917,7 @@ export class LivePage {
         } else {
           // The example library can supply ordinary, editable measurements.
           // They are never applied to a different upload, even one with the same name.
-          const preset = (await fetch('/examples/calibrations/' + item.id + '.json', {signal})
+          const preset = (await fetch('/examples/calibrations/' + item.id + '.json', { signal })
             .then((response) => (response.ok ? response.json() : null))
             .catch(() => null)) as Calibration | null;
           if (signal.aborted) return;
@@ -942,21 +926,21 @@ export class LivePage {
         }
         if (!signal.aborted) this.loop.refreshStill?.();
       },
-      {once: true, signal},
+      { once: true, signal },
     );
     video.loop = true;
     video.src = url;
     video.load();
   }
 
-  private async sourceFile(source: Extract<Source, {kind: 'file'}>): Promise<File | null> {
+  private async sourceFile(source: Extract<Source, { kind: 'file' }>): Promise<File | null> {
     if (source.file) return source.file;
-    const response = await fetch(source.url, {signal: this.exampleRequest?.signal});
+    const response = await fetch(source.url, { signal: this.exampleRequest?.signal });
     if (!response.ok) throw new Error();
     const blob = await response.blob();
     const video = this.videoFile();
     if (this.source() !== source || !video) return null;
-    return new File([blob], video.name, {type: 'video/mp4'});
+    return new File([blob], video.name, { type: 'video/mp4' });
   }
 
   protected async saveOpenedVideo(): Promise<void> {
@@ -998,8 +982,8 @@ export class LivePage {
     this.calibrationKey = key;
     this.calibration.set(stored);
     const url = URL.createObjectURL(file);
-    this.game.newSource(file.name.replace(/\.[^.]+$/, ''), {key, name: file.name});
-    this.videoFile.set({key, name: file.name});
+    this.game.newSource(file.name.replace(/\.[^.]+$/, ''), { key, name: file.name });
+    this.videoFile.set({ key, name: file.name });
     const video = this.videoRef().nativeElement;
     const requested = this.scenes.pending();
     if (!scene && requested?.video.key === key) scene = requested;
@@ -1008,8 +992,8 @@ export class LivePage {
       this.savedSource.set(scene.gameId);
       const saved = this.store.game(scene.gameId);
       if (saved) {
-        const {homeAttackId, homeDefenseId, awayAttackId, awayDefenseId} = saved;
-        this.game.lineup.set({homeAttackId, homeDefenseId, awayAttackId, awayDefenseId});
+        const { homeAttackId, homeDefenseId, awayAttackId, awayDefenseId } = saved;
+        this.game.lineup.set({ homeAttackId, homeDefenseId, awayAttackId, awayDefenseId });
         this.game.format.set(saved.format);
         this.game.title.set(saved.title);
       }
@@ -1017,7 +1001,7 @@ export class LivePage {
     video.src = url;
     video.loop = true;
     video.playbackRate = this.playbackRate();
-    this.source.set({kind: 'file', url, file});
+    this.source.set({ kind: 'file', url, file });
     try {
       await video.play();
       this.paused.set(false);
@@ -1107,7 +1091,7 @@ export class LivePage {
     let image: ImageBitmap;
     try {
       // Phone photos carry their rotation in the EXIF data.
-      image = await createImageBitmap(file, {imageOrientation: 'from-image'});
+      image = await createImageBitmap(file, { imageOrientation: 'from-image' });
     } catch {
       this.error.set('Foto nicht lesbar. Wähle eine andere Datei, etwa ein JPEG oder PNG.');
       return;
@@ -1128,7 +1112,7 @@ export class LivePage {
     const repaint = window.setInterval(paint, PHOTO_REPAINT_MS);
     const video = this.videoRef().nativeElement;
     video.srcObject = stream;
-    this.source.set({kind: 'photo', stream, repaint});
+    this.source.set({ kind: 'photo', stream, repaint });
     this.game.newSource(file.name.replace(/\.[^.]+$/, ''));
     await video.play();
     this.paused.set(false);
@@ -1144,10 +1128,10 @@ export class LivePage {
       this.error.set('Noch keine Figuren erkannt – erst kalibrieren.');
       return;
     }
-    const {homeColor, awayColor} = this.activeCalibration() ?? {};
+    const { homeColor, awayColor } = this.activeCalibration() ?? {};
     let situation = situationFrom(result, this.profile);
     if (homeColor && awayColor) {
-      const picture = {home: homeColor, away: awayColor};
+      const picture = { home: homeColor, away: awayColor };
       situation = inSimulatorColors(
         situation,
         picture,
@@ -1202,7 +1186,7 @@ export class LivePage {
     const stream = simulator.canvas.captureStream(60);
     const video = this.videoRef().nativeElement;
     video.srcObject = stream;
-    this.source.set({kind: 'simulator', stream, simulator});
+    this.source.set({ kind: 'simulator', stream, simulator });
     this.game.newSource(`Simulator ${sessionStamp()}`);
     this.panel.set('camera');
     await video.play();
@@ -1404,10 +1388,18 @@ export class LivePage {
   protected onKey(event: KeyboardEvent): void {
     const target = event.target instanceof Element ? event.target : null;
     if (
-      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-      this.practice.session() || this.replayOpen() || this.scenes.playing() || this.guide().nativeElement.open ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      this.practice.session() ||
+      this.replayOpen() ||
+      this.scenes.playing() ||
+      this.guide().nativeElement.open ||
       target?.closest('input, select, textarea, [contenteditable], dialog, [role="dialog"]')
-    ) return;
+    )
+      return;
 
     if (this.sourcesOpen() && event.key === 'Escape') {
       event.preventDefault();
@@ -1438,18 +1430,14 @@ export class LivePage {
 
   protected onMetadata(event: Event): void {
     const video = event.target as HTMLVideoElement;
-    const {videoWidth: width, videoHeight: height} = video;
-    this.videoSize.set(width && height ? {width, height} : null);
+    const { videoWidth: width, videoHeight: height } = video;
+    this.videoSize.set(width && height ? { width, height } : null);
   }
 
   // ---------- settings ----------
 
   protected updateSettings(patch: Partial<LiveSettings>): void {
-    // The gap signal is switched on from a click, which also unlocks the sound.
-    if (patch.gapSignal) {
-      this.sound.enable();
-    }
-    this.settings.update((s) => ({...s, ...patch}));
+    this.settings.update((s) => ({ ...s, ...patch }));
     saveSettings(this.settings());
   }
 
@@ -1467,7 +1455,7 @@ export class LivePage {
       video.playbackRate = rate;
       this.playbackRate.set(video.playbackRate);
     } catch {
-      this.notice.set({text: 'Dieses Abspieltempo wird in deinem Browser nicht unterstützt.'});
+      this.notice.set({ text: 'Dieses Abspieltempo wird in deinem Browser nicht unterstützt.' });
     }
   }
 
@@ -1479,7 +1467,10 @@ export class LivePage {
     const frame = this.grabFrame();
     if (!frame) return calibration;
     const projection = new TableProjection(this.profile, calibration, frame.width, frame.height);
-    return {...calibration, surfaceColor: pitchColor(frame, this.profile, projection) ?? undefined};
+    return {
+      ...calibration,
+      surfaceColor: pitchColor(frame, this.profile, projection) ?? undefined,
+    };
   }
 
   protected detectTable(): void {
@@ -1585,10 +1576,10 @@ export class LivePage {
 
   private observedFrame: number | null = null;
 
-  /** Every analysed frame goes to the game, the gap signal and the measuring. */
+  /** Every analysed frame goes to the game and the measuring. */
   private analysed(result: FrameResult, time: number): void {
     const flight = this.paused() || this.reviewing() ? undefined : this.flightAt(time);
-    this.liveTable()?.show(flight?.shot ? {...result, event: flight.shot} : result);
+    this.liveTable()?.show(flight?.shot ? { ...result, event: flight.shot } : result);
     if (this.reviewing()) return;
     const file = this.source()?.kind === 'file';
     if ((file || (!this.training && this.liveInput())) && !this.videoRef().nativeElement.paused)
@@ -1601,9 +1592,6 @@ export class LivePage {
       if (frames) {
         for (const frame of frames) this.game.add(forStatistics(frame), true);
       } else this.game.add(forStatistics(result), file);
-    }
-    if (!this.practice.live() && this.settings().gapSignal) {
-      this.gapSignal.update(result.straightOpen, time);
     }
     if (result.measured) {
       this.measurement.add(result.measured);
@@ -1640,7 +1628,7 @@ export class LivePage {
     if (this.frameCanvas.height !== height) {
       this.frameCanvas.height = height;
     }
-    return this.frameCanvas.getContext('2d', {willReadFrequently: true})!;
+    return this.frameCanvas.getContext('2d', { willReadFrequently: true })!;
   }
 }
 

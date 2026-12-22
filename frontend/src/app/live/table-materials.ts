@@ -1,8 +1,8 @@
-import {Component, computed, inject, input, model, signal} from '@angular/core';
-import {GARLANDO, TABLE, TORNADO, tableForStyle} from '../vision/active-table';
-import {exampleFrom, LIVE_PROFILE} from './examples';
-import {DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
-import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle} from './table-styles';
+import { Component, computed, inject, input, model, signal } from '@angular/core';
+import { GARLANDO, TABLE, tableForStyle, TORNADO } from '../vision/active-table';
+import { exampleFrom, LIVE_PROFILE } from './examples';
+import { DEFAULT_APPEARANCE, type TableAppearance } from './table-renderer';
+import { DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle } from './table-styles';
 
 @Component({
   selector: 'app-table-materials',
@@ -51,21 +51,6 @@ import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle} from './table-styles
         </button>
       }
     </div>
-    <div class="materials">
-      @for (item of parts; track item.id) {
-        <label>
-          <input type="color" [value]="appearance()[item.id]" (change)="change(item.id, $event)" />
-          {{ item.label }}
-        </label>
-      }
-      <button
-        type="button"
-        class="link small"
-        (click)="appearance.set(presets[appearance().style])"
-      >
-        Stilfarben zurücksetzen
-      </button>
-    </div>
   </details>`,
   styles: `
     :host {
@@ -78,7 +63,6 @@ import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle} from './table-styles
       color: var(--accent-strong);
       font-size: 0.82rem;
     }
-    .materials,
     .styles,
     .geometry div {
       display: flex;
@@ -130,15 +114,6 @@ import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle} from './table-styles
       gap: 0.45rem;
       font-size: 0.86rem;
     }
-    input[type='color'] {
-      height: 38px;
-      width: 42px;
-      cursor: pointer;
-      background: var(--surface-raised);
-      border-radius: var(--radius-sm);
-      padding: 3px;
-      border: 1px solid var(--border-strong);
-    }
   `,
 })
 export class TableMaterials {
@@ -146,9 +121,9 @@ export class TableMaterials {
   readonly suggestion = input<TableStyle | null>(null);
   protected readonly active = inject(LIVE_PROFILE);
   protected readonly profiles = [
-    {id: DEFAULT_TABLE_STYLE, table: TABLE},
-    {id: 'garlando', table: GARLANDO},
-    {id: 'tornado', table: TORNADO},
+    { id: DEFAULT_TABLE_STYLE, table: TABLE },
+    { id: 'garlando', table: GARLANDO },
+    { id: 'tornado', table: TORNADO },
   ];
   protected readonly selected = signal(
     this.profiles.find((p) => p.table === this.active)?.id ?? DEFAULT_TABLE_STYLE,
@@ -171,16 +146,8 @@ export class TableMaterials {
     tornado: 'Tornado',
   };
   protected readonly styles = Object.keys(TABLE_STYLES) as TableStyle[];
-  protected readonly parts = [
-    {id: 'wood', label: 'Korpus'},
-    {id: 'trim', label: 'Rahmen'},
-    {id: 'surface', label: 'Spielfeld'},
-  ] as const;
   protected select(style: TableStyle) {
     if (style !== this.appearance().style) this.appearance.set(TABLE_STYLES[style]);
     this.selected.set(this.profiles.find((p) => p.table === tableForStyle(style))!.id);
-  }
-  protected change(id: Exclude<keyof TableAppearance, 'style'>, event: Event) {
-    this.appearance.update((s) => ({...s, [id]: (event.target as HTMLInputElement).value}));
   }
 }

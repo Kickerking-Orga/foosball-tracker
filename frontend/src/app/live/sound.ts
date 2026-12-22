@@ -46,24 +46,3 @@ export class Sound {
     speechSynthesis.speak(utterance);
   }
 }
-
-/** Short beep the moment a straight gap opens in front of the ball, as a timing aid. */
-export class GapSignal {
-  private open = false;
-  private lastBeep = -Infinity;
-
-  constructor(private readonly sound: Sound) {
-  }
-
-  /** @param time stream time in seconds */
-  update(open: boolean, time: number): void {
-    if (open && !this.open && time - this.lastBeep > GAP_SIGNAL_COOLDOWN) {
-      this.sound.beep();
-      this.lastBeep = time;
-    }
-    this.open = open;
-  }
-}
-
-/** A gap flickering open and shut beeps at most this often (s). */
-const GAP_SIGNAL_COOLDOWN = 0.4;

@@ -104,7 +104,6 @@ export class TableSimulator {
   /** Real release speed of the last flick (km/h), to compare with the measured value. */
   readonly lastThrowKmh = signal<number | null>(null);
   readonly goals = signal({ home: 0, away: 0 });
-  readonly figuresMoving = signal(false);
   readonly appearance = signal<TableAppearance>(DEFAULT_APPEARANCE);
   /** Per rod: turned up, so its figures lie flat and the ball rolls below them. */
   readonly raised: WritableSignal<boolean[]>;
@@ -124,7 +123,6 @@ export class TableSimulator {
   private drag: Drag | null = null;
   private frame = 0;
   private lastTime = 0;
-  private startTime = 0;
   private readonly fitPoints: Vec3[];
 
   constructor(
@@ -207,9 +205,9 @@ export class TableSimulator {
   }
 
   start(): void {
-    this.startTime = performance.now();
-    this.lastTime = this.startTime;
-    this.ballAt = this.startTime + BALL_DELAY_MS;
+    const start = performance.now();
+    this.lastTime = start;
+    this.ballAt = start + BALL_DELAY_MS;
     const loop = (now: number) => {
       this.step(Math.min(0.05, (now - this.lastTime) / 1000), now);
       this.lastTime = now;
@@ -245,7 +243,6 @@ export class TableSimulator {
 
   /** Sets up a situation, e.g. taken from a photo: rods where they stood, the ball lying still. */
   setSituation(situation: Situation): void {
-    this.figuresMoving.set(false);
     this.profile.rods.forEach((rod, i) => {
       const offset = situation.offsets[i] ?? 0;
       this.offsets[i] = Math.max(-rod.travel, Math.min(rod.travel, offset));
@@ -289,12 +286,6 @@ export class TableSimulator {
   toggleRaised(index: number): void {
     if (this.holding?.rod === index) this.holding = undefined;
     this.raised.update((list) => list.map((up, i) => (i === index ? !up : up)));
-  }
-
-  resetBall(): void {
-    this.holding = undefined;
-    this.ball = null;
-    this.ballAt = performance.now();
   }
 
   /** @param p position normalised to the canvas (0..1) */
@@ -395,17 +386,6 @@ export class TableSimulator {
   // ---------- physics ----------
 
   private step(dt: number, now: number): void {
-    if (this.figuresMoving()) {
-      this.holding = undefined;
-      const t = (now - this.startTime) / 1000;
-      this.profile.rods.forEach((rod, i) => {
-        if (this.drag?.kind === 'rod' && this.drag.rod === i) {
-          return;
-        }
-        this.offsets[i] = rod.travel * 0.8 * Math.sin(t * (0.9 + 0.37 * i) + i * 1.7);
-      });
-    }
-
     if (!this.ball && this.ballAt > 0 && now >= this.ballAt) {
       this.ball = { x: this.profile.length / 2, y: this.profile.width / 2, vx: 0, vy: 0 };
     }
