@@ -41,6 +41,13 @@ describe('table palette suggestion', () => {
     expect(suggestTableStyle(light.frame, tornado, table)).not.toBe('tornado');
   });
 
+  it('recognises the red rails of a Bonzini only with a red team', () => {
+    const {frame, calibration} = sample({r: 212, g: 62, b: 41});
+    const teams = {homeColor: {r: 168, g: 60, b: 58}, awayColor: {r: 44, g: 82, b: 139}};
+    expect(suggestTableStyle(frame, {...calibration, ...teams}, table)).toBe('bonzini');
+    expect(suggestTableStyle(frame, calibration, table)).toBeNull();
+  });
+
   it('still finds the rails when the calibration ends a few pixels inside them', () => {
     const {frame, calibration} = sample({r: 176, g: 188, b: 195}, 4);
     const teams = {homeColor: {r: 175, g: 32, b: 36}, awayColor: {r: 25, g: 47, b: 153}};

@@ -3,7 +3,7 @@ import {sampleColor, type FrameData, type Rgb} from '../vision/color';
 import {TableProjection} from '../vision/frame-analyzer';
 import type {TableProfile} from '../vision/table';
 
-export type TableStyle = 'leonhart' | 'ullrich' | 'garlando' | 'tornado';
+export type TableStyle = 'leonhart' | 'ullrich' | 'garlando' | 'tornado' | 'bonzini';
 
 export const DEFAULT_TABLE_STYLE = 'leonhart';
 
@@ -19,6 +19,7 @@ export const TABLE_NAMES: Record<TableStyle, string> = {
   ullrich: 'Ullrich',
   garlando: 'Garlando',
   tornado: 'Tornado',
+  bonzini: 'Bonzini',
 };
 
 export const TABLE_ACCENTS: Record<TableStyle, string> = {
@@ -26,6 +27,7 @@ export const TABLE_ACCENTS: Record<TableStyle, string> = {
   ullrich: '#eda83c',
   garlando: '#184d91',
   tornado: '#ecb54a',
+  bonzini: '#c9d0d4',
 };
 
 /** Visual interpretations. All dimensions and field markings still come from the calibrated profile. */
@@ -34,6 +36,7 @@ export const TABLE_STYLES: Record<TableStyle, TableAppearance> = {
   ullrich: {style: 'ullrich', wood: '#273f5b', surface: '#287569', trim: '#c4ccd0'},
   garlando: {style: 'garlando', wood: '#e6e5dc', surface: '#70a271', trim: '#c0c6ce'},
   tornado: {style: 'tornado', wood: '#53565d', surface: '#45a869', trim: '#252327'},
+  bonzini: {style: 'bonzini', wood: '#d9b27c', surface: '#4c9373', trim: '#d8412d'},
 };
 
 /** The two tournament counters use contrasting groups of five. */
@@ -104,6 +107,8 @@ export function suggestTableStyle(
     if (teams.some(lime)) return 'leonhart';
     if (teams.some(gold)) return 'tornado';
   }
+  // White shorts wash out the blue of the other team, so red shirts and rails have to do.
+  if (teams.some(red) && rails(red)) return 'bonzini';
   if (rails(silver)) return teams.some(blue) && teams.some(red) ? 'garlando' : 'ullrich';
   return null;
 }

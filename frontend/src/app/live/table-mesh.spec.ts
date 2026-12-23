@@ -10,11 +10,14 @@ import {
 } from 'three';
 import {tableCorners} from '../vision/calibration';
 import {TableProjection} from '../vision/frame-analyzer';
+import type {FigureShape} from '../vision/table';
 import {OccludedBall} from '../vision/occluded-ball';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
 import {tableForStyle} from '../vision/active-table';
 import {cabinetBounds, Camera} from './simulator-camera';
-import {cabinet, playingRod, playerBody, sidePanel} from './table-mesh';
+import {playerBody} from './player-figure';
+import {cabinet, playingRod, sidePanel} from './table-mesh';
+import {TABLE_STYLES, type TableStyle} from './table-styles';
 import {syncCamera} from './three-table';
 
 describe('three-dimensional table model', () => {
@@ -33,7 +36,7 @@ describe('three-dimensional table model', () => {
     }
   });
 
-  it.each(['leonhart', 'ullrich', 'garlando', 'tornado'] as const)(
+  it.each(Object.keys(TABLE_STYLES) as TableStyle[])(
     'keeps the %s goal and bearings open and the foot to scale',
     (style) => {
       const table = tableForStyle(style);
@@ -78,6 +81,8 @@ describe('three-dimensional table model', () => {
         if (vertices.getZ(i) <= -table.figure.pivotToFoot + 2) toe.push(vertices.getY(i));
       }
       expect(Math.max(...toe) - Math.min(...toe)).toBeCloseTo(table.figure.footWidth);
+      body.computeBoundingBox();
+      expect(body.boundingBox!.max.z).toBeCloseTo(table.figure.headAbovePivot);
       const rod = playingRod(table, table.rods[3]!, m, material, style);
       const shape = rod.children[0] as Mesh;
       shape.geometry.computeBoundingBox();
@@ -87,6 +92,36 @@ describe('three-dimensional table model', () => {
       expect(bounds.max.y - bounds.min.y).toBeCloseTo(table.rods[3]!.length, 0);
     },
   );
+
+  it('gives every make its own figure', () => {
+    /** Width of the figure across the table within 1.5 mm of a height above the rod. */
+    const width = (style: TableStyle, at: (figure: FigureShape) => number) => {
+      const {figure} = tableForStyle(style);
+      const position = playerBody(figure, style).getAttribute('position');
+      let widest = 0;
+      for (let i = 0; i < position.count; i++) {
+        if (Math.abs(position.getZ(i) - at(figure)) < 1.5)
+          widest = Math.max(widest, 2 * Math.abs(position.getY(i)));
+      }
+      return widest;
+    };
+    const head = (style: TableStyle) => width(style, (f) => f.headAbovePivot * 0.73);
+    expect(head('garlando')).toBeLessThan(20);
+    expect(head('bonzini')).toBeLessThan(20);
+    expect(head('leonhart')).toBeGreaterThan(27);
+    const {figure} = tableForStyle('bonzini');
+    expect(figure.headAbovePivot + figure.pivotToFoot).toBe(126);
+    expect(tableForStyle('tornado').figure.headAbovePivot + 72).toBe(107);
+    for (const style of Object.keys(TABLE_STYLES) as TableStyle[]) {
+      const table = tableForStyle(style);
+      expect(table.figure.pivotToFoot).toBeLessThan(table.rodHeight);
+      // Neighbouring figures and the walls leave room for the shoulders at both stops.
+      for (const rod of table.rods) {
+        expect(rod.figures[0]! - rod.travel).toBeGreaterThanOrEqual(table.figure.chestWidth / 2);
+        expect(rod.travel).toBeGreaterThan(0);
+      }
+    }
+  });
 
   it('touches the ball with the rounded toe at the measured pin angle from either side', () => {
     const corners = tableCorners(table).map((p) => ({

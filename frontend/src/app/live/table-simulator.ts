@@ -66,10 +66,16 @@ const TORNADO = {
   away: { r: 243, g: 177, b: 18 },
   ball: { r: 224, g: 117, b: 84 },
 };
+const BONZINI = {
+  home: { r: 196, g: 38, b: 46 },
+  away: { r: 38, g: 86, b: 146 },
+  ball: { r: 236, g: 214, b: 62 },
+};
 
 export function simulatorColors(style: TableStyle): { home: Rgb; away: Rgb; ball?: Rgb } {
   if (style === 'garlando') return GARLANDO;
   if (style === 'tornado') return TORNADO;
+  if (style === 'bonzini') return BONZINI;
   return SIMULATOR_TEAM_COLORS;
 }
 

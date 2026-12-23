@@ -3,7 +3,6 @@ import {
   BufferGeometry,
   CylinderGeometry,
   ExtrudeGeometry,
-  Float32BufferAttribute,
   Group,
   LatheGeometry,
   Material,
@@ -11,13 +10,13 @@ import {
   Path,
   PlaneGeometry,
   Shape,
-  SphereGeometry,
   TorusGeometry,
   Vector2,
 } from 'three';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import type {FigureShape, Rod, TableProfile, Team} from '../vision/table';
+import type {Rod, TableProfile, Team} from '../vision/table';
+import {CHEST_DEPTH, playerParts} from './player-figure';
 import {bumperSeat, counterDepth, recessedGoal, shaft} from './simulator-camera';
 import {DEFAULT_TABLE_STYLE, type TableStyle} from './table-styles';
 
@@ -145,6 +144,10 @@ export function cabinet(
   const length = L + 2 * d;
   const endPanel = style === 'leonhart' ? m.trim : m.wood;
   const goalMaterial = style === 'leonhart' ? m.trim : m.goal;
+  // Bonzini: only the long rails are painted, the ends stay bare beech.
+  const cap = style === 'bonzini' ? m.wood : m.trim;
+  const goalFrame = (team: Team) =>
+    style === 'leonhart' || style === 'bonzini' ? m.accent : m.team[team];
   parts.box(m.trim, L / 2, W / 2, -F / 2, L, W, F);
   for (const side of [-1, 1]) {
     const y = side === -1 ? 0 : W;
@@ -215,7 +218,7 @@ export function cabinet(
         parts.box(m.dark, x, outer + side * 16, -F * 0.22, 23, 3, 6);
       }
     }
-    if (style !== 'leonhart') {
+    if (style !== 'leonhart' && style !== 'bonzini') {
       parts.box(m.trim, L / 2, outer, -F * 0.87, length, 3, 12, 1);
       parts.box(m.steel, L / 2, outer, -F * 0.79, length, 2, 2);
     }
@@ -270,7 +273,7 @@ export function cabinet(
       const cheek = (W - G) / 2;
       const cy = W / 2 + (dir * (G + cheek)) / 2;
       parts.box(endPanel, middle, cy, H / 2, d, cheek, H);
-      parts.box(m.trim, middle, cy, H + 1, d, cheek, 5, 2);
+      parts.box(cap, middle, cy, H + 1, d, cheek, 5, 2);
       if (style === 'ullrich') {
         parts.box(m.wood, middle, cy, H + 4, d * 0.79, cheek * 0.9, 3, 1);
         parts.box(m.accent, x + side * d * 0.82, cy, H + 6, 6, cheek * 0.83, 1);
@@ -282,7 +285,7 @@ export function cabinet(
         parts.box(m.steel, x + side * (d + 2), cy, -F * 0.22, 2, cheek, 5);
       }
       parts.box(
-        style === 'leonhart' ? m.accent : m.team[team],
+        goalFrame(team),
         x + side * d * 0.275,
         W / 2 + dir * (G / 2 + 4),
         H + 4,
@@ -299,10 +302,10 @@ export function cabinet(
     if (recessedGoal(profile)) {
       if (style !== 'leonhart')
         parts.box(m.glazing, x + side * d * 0.275, W / 2, h + 2, d * 0.55, G, 4);
-      parts.box(m.trim, x + side * d * 0.775, W / 2, (h + H) / 2, d * 0.45, G, H - h);
-      parts.box(m.trim, x + side * d * 0.775, W / 2, H + 1, d * 0.45, G, 5, 2);
+      parts.box(cap, x + side * d * 0.775, W / 2, (h + H) / 2, d * 0.45, G, H - h);
+      parts.box(cap, x + side * d * 0.775, W / 2, H + 1, d * 0.45, G, 5, 2);
       parts.box(
-        style === 'leonhart' ? m.accent : m.team[team],
+        goalFrame(team),
         x + side * d * 0.55,
         W / 2,
         H + 4,
@@ -329,69 +332,6 @@ export function cabinet(
     }
   }
   return parts.group('Cabinet');
-}
-
-/** A continuous moulded shell with rounded rectangular sections from toe to collar. */
-export function playerBody(
-  shape: FigureShape,
-  style: TableStyle = DEFAULT_TABLE_STYLE,
-): BufferGeometry {
-  const {chestWidth: w, footWidth: f, footDepth: d, pivotToFoot: h, headAbovePivot: head} = shape;
-  const rings = [
-    [-h, f * 0.87, d * 0.87],
-    [-h + 1.5, f, d],
-    [-h * 0.9, f, d * 0.98],
-    [-h * 0.74, f * 0.92, d * 0.67],
-    [-h * 0.69, f * 0.8, d * 0.57],
-    [-h * 0.43, f * 0.83, d * 0.59],
-    [-h * 0.26, w * 0.76, d * 0.77],
-    [-h * 0.22, w * 0.8, d * 0.86],
-    [-h * 0.17, w * 0.79, d * 0.86],
-    [-h * 0.07, w * 0.93, d],
-    [0, w, d],
-    [head * 0.19, w, d],
-    [head * 0.31, w * 0.9, d * 0.92],
-    [head * 0.4, w * 0.63, d * 0.72],
-    [head * 0.45, w * 0.46, d * 0.52],
-    [head * 0.53, w * 0.46, d * 0.52],
-  ];
-  if (style === 'tornado') {
-    // Flat striking face, square shoulders and the narrow stem above the boot.
-    rings[3] = [-h * 0.72, f, d * 0.83];
-    rings[4] = [-h * 0.68, f * 0.71, d * 0.59];
-    rings[5] = [-h * 0.35, f * 0.71, d * 0.59];
-    rings[7] = [-h * 0.22, w, d];
-    rings[8] = [-h * 0.17, w, d];
-    rings[9] = [-h * 0.07, w, d];
-  } else if (style === 'garlando') {
-    rings[4] = [-h * 0.69, f * 0.73, d * 0.57];
-    rings[5] = [-h * 0.44, w * 0.7, d * 0.63];
-    rings[6] = [-h * 0.3, w * 0.78, d * 0.79];
-  }
-  const points: number[] = [],
-    indices: number[] = [],
-    uv: number[] = [];
-  const sides = 16;
-  const exponent = style === 'tornado' ? 0.36 : 0.55;
-  const round = (n: number) => Math.sign(n) * Math.abs(n) ** exponent;
-  rings.forEach(([z, width, depth], j) => {
-    for (let i = 0; i < sides; i++) {
-      const a = (i * 2 * Math.PI) / sides;
-      points.push((round(Math.cos(a)) * depth) / 2, (round(Math.sin(a)) * width) / 2, z);
-      uv.push(i / sides, j / rings.length);
-      const n = j * sides + i,
-        next = j * sides + ((i + 1) % sides);
-      if (j) indices.push(n - sides, next - sides, n, next - sides, next, n);
-    }
-  });
-  const end = (rings.length - 1) * sides;
-  for (let i = 1; i < sides - 1; i++) indices.push(0, i + 1, i, end, end + i, end + i + 1);
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(points, 3));
-  g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
 }
 
 /** All pieces are defined in rod-local coordinates, including the flared and grooved grip. */
@@ -481,23 +421,38 @@ export function playingRod(
     parts.cylinder(m.rubber, 0, y + sign * 7.5, 0, D * 0.92, 15);
     parts.cylinder(m.steel, 0, y + sign * 16, 0, D * 0.84, 2);
   }
-  const body = playerBody(f, style);
+  const body = playerParts(f, style);
+  const finishes = {team: paint, liner: m.liner, dark: m.dark};
+  const facing = rod.team === 'home' ? 1 : -1;
   for (const y of rod.figures) {
-    parts.add(paint, body.clone(), 0, y, 0);
-    const head = new SphereGeometry(f.headAbovePivot * 0.29, 16, 12).scale(1, 0.95, 1);
-    parts.add(paint, head, 0, y, f.headAbovePivot * 0.71);
+    for (const {finish, geometry} of body) parts.add(finishes[finish], geometry.clone(), 0, y, 0);
+    // The peak of the soccer figure's cap points at the opponent's goal.
+    if (style === 'leonhart') {
+      parts.box(paint, facing * 16, y, f.headAbovePivot * 0.75, 12, 21, 2.4, 1);
+    }
     for (const sign of [-1, 1]) {
+      // The washers are part of the Tornado figure.
+      if (style === 'tornado') {
+        parts.cylinder(paint, 0, y + sign * (f.chestWidth / 2 - 1.6), 0, 16.5, 3.2);
+      }
+      const chest = (sign * CHEST_DEPTH[style]) / 2;
       if (style === 'ullrich' || style === 'tornado') {
         const pin = new TorusGeometry(2.4, 0.85, 5, 12).rotateY(Math.PI / 2);
-        parts.add(m.dark, pin, sign * f.footDepth * 0.51, y, 0);
-      } else if (style !== 'garlando') {
+        parts.add(m.dark, pin, chest, y, 0);
+      } else if (style === 'leonhart') {
         const bolt = new CylinderGeometry(4.5, 4.5, 2, 12).rotateZ(Math.PI / 2);
-        parts.add(m.steel, bolt, sign * f.footDepth * 0.51, y, 0);
-        parts.box(m.trim, sign * (f.footDepth * 0.51 + 1), y, 0, 0.4, 5, 1.2);
+        parts.add(m.steel, bolt, chest, y, 0);
+        parts.box(m.trim, chest + sign, y, 0, 0.4, 5, 1.2);
+      } else if (style === 'bonzini' && sign === facing) {
+        // The screw sits in the neckline of the shirt.
+        const screw = new CylinderGeometry(2.6, 2.6, 2, 12).rotateZ(Math.PI / 2);
+        parts.add(m.dark, screw, sign * 12, y, f.headAbovePivot * 0.35);
       }
+      // Cross ribs of the striking face. The faces of the Tornado wedge are too slanted for them.
+      if (style === 'tornado') continue;
       for (let i = 0; i < 3; i++) {
         parts.box(
-          paint,
+          style === 'bonzini' ? m.dark : paint,
           sign * f.footDepth * 0.49,
           y,
           -f.pivotToFoot + 3 + i * 2.7,

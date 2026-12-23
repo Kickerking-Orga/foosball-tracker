@@ -12,7 +12,7 @@ import {
   figureBounds,
   type Vec3,
 } from './simulator-camera';
-import {beadFinish, TABLE_ACCENTS} from './table-styles';
+import {beadFinish, TABLE_ACCENTS, type TableStyle} from './table-styles';
 import {fieldInlays} from './table-inlays';
 
 import type {TableAppearance, TablePose} from './table-renderer';
@@ -52,6 +52,17 @@ function plastic(c: Rgb): Stops {
     [1, shade(c, 0.5)],
   ];
 }
+
+const CREAM: Rgb = {r: 226, g: 226, b: 216};
+const HAIR: Rgb = {r: 20, g: 21, b: 24};
+/** Radius of the head as a share of its height above the rod. */
+const HEAD_RADIUS: Record<TableStyle, number> = {
+  leonhart: 0.345,
+  ullrich: 0.3,
+  garlando: 0.25,
+  tornado: 0.36,
+  bonzini: 0.24,
+};
 
 /**
  * Canvas painter for the virtual camera. Static geometry is cached at the current projection.
@@ -252,14 +263,15 @@ export class CanvasTable {
 
     // Top surround and reveal faces, clipped by the playing surface on the near side.
     this.fill(outer, trim);
-    if (style !== 'leonhart') {
+    if (style !== 'leonhart' && style !== 'bonzini') {
       for (const y of [-t * 0.76, W + t * 0.76]) {
         this.stroke([point(-d, y, H), point(L + d, y, H)], wood, 4);
       }
     }
     for (const x of [0, L]) {
       const at = (u: number, y: number) => point(x + (x === 0 ? -1 : 1) * u * d, y, H);
-      if (style === 'garlando') this.fill([at(0, 0), at(1, 0), at(1, W), at(0, W)], wood);
+      if (style === 'garlando' || style === 'bonzini')
+        this.fill([at(0, 0), at(1, 0), at(1, W), at(0, W)], wood);
       for (const [a, b] of [
         [0, mouth.min],
         [mouth.max, W],
@@ -579,9 +591,20 @@ export class CanvasTable {
         y + dy,
         profile.rodHeight + z * cos - front * facing * sin,
       );
+    const {style} = this.appearance;
     const paint = plastic(color);
+    const legs = style === 'bonzini' ? plastic(CREAM) : paint;
+    const boots = style === 'bonzini' ? RUBBER : paint;
     // Construct a tapered silhouette from the convex hull of two projected cross sections.
-    const shell = (z0: number, w0: number, d0: number, z1: number, w1: number, d1: number) => {
+    const shell = (
+      z0: number,
+      w0: number,
+      d0: number,
+      z1: number,
+      w1: number,
+      d1: number,
+      finish = paint,
+    ) => {
       const section = (z: number, w: number, d: number) => [
         at(z, -w / 2, -d * 0.32),
         at(z, -w * 0.31, -d / 2),
@@ -614,14 +637,14 @@ export class CanvasTable {
       const left = Math.min(...width),
         right = Math.max(...width);
       const g = this.ctx.createLinearGradient(nx * left, ny * left, nx * right, ny * right);
-      for (const [t, c] of paint) g.addColorStop(t, c);
+      for (const [t, c] of finish) g.addColorStop(t, c);
       this.ctx.fillStyle = g;
       this.screenPath(hull);
       this.ctx.fill();
     };
     const pivot = at(0);
     const drawBoot = () => {
-      shell(-foot, footWidth, footDepth, -foot * 0.76, footWidth, footDepth * 0.66);
+      shell(-foot, footWidth, footDepth, -foot * 0.76, footWidth, footDepth * 0.66, boots);
       const side = camera.depth(at(0, 0, 1)) < camera.depth(pivot) ? 1 : -1;
       for (const t of [0.06, 0.12, 0.18]) {
         const d = side * footDepth * (0.5 - t * 0.68);
@@ -640,18 +663,26 @@ export class CanvasTable {
         -foot * 0.21,
         chestWidth * 0.7,
         footDepth * 0.72,
+        legs,
       );
     const drawBody = () => {
       shell(-foot * 0.28, chestWidth * 0.75, 20, head * 0.24, chestWidth, 26);
       shell(head * 0.22, chestWidth, 26, head * 0.47, chestWidth * 0.58, 18);
       const side = camera.depth(at(0, 0, 1)) < camera.depth(pivot) ? 1 : -1;
       if (Math.abs(camera.depth(at(0, 0, 1)) - camera.depth(pivot)) > 0.45) {
-        if (this.appearance.style === 'ullrich')
-          this.sphere(at(0, 0, 13 * side), 3, {r: 9, g: 13, b: 16});
-        else this.sphere(at(0, 0, 12 * side), 4.3, {r: 155, g: 166, b: 171});
+        if (style === 'ullrich') this.sphere(at(0, 0, 13 * side), 3, {r: 9, g: 13, b: 16});
+        else if (style === 'leonhart')
+          this.sphere(at(0, 0, 12 * side), 4.3, {r: 155, g: 166, b: 171});
       }
     };
-    const drawHead = () => this.sphere(at(head * 0.71), head * 0.29, color);
+    const drawHead = () => {
+      const r = head * HEAD_RADIUS[style];
+      if (style === 'tornado') shell(head * 0.6, 28, 28, head * 0.7, 28, 28);
+      if (style === 'bonzini') {
+        this.sphere(at(head - r), r, HAIR);
+        this.sphere(at(head - r - 3), r, CREAM);
+      } else this.sphere(at(head - r), r, color);
+    };
     if (camera.depth(at(head)) < camera.depth(pivot)) {
       drawBoot();
       drawLeg();

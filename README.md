@@ -254,16 +254,34 @@ Unter „3D-Tisch gestalten“ wählst du den Tisch. Der Browser lädt Three.js 
 übernimmt eine einfachere Canvas-Ansicht.
 
 „Leonhart“ ist der Standard mit grünen Längsseiten und dunkelgrauen Stirnseiten. „Leonhart“ und
-„Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`. „Garlando“ und „Tornado“ haben
-eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
+„Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`. „Garlando“, „Tornado“ und „Bonzini“
+haben eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
+Jeder Tisch hat seine eigene Figur:
+
+| Tisch | Höhe | Stangenmitte bis Fuß | Merkmale |
+|---|---|---|---|
+| Leonhart | 114 mm | 72 mm | Runder Kopf mit Schirmmütze, drei Beinringe |
+| Ullrich | 112 mm, dargestellt 114 mm | 72 mm | Kantiger Kopf, dünner Hals, Hose |
+| Garlando | 113 mm | 73 mm | Kleiner Kopf, breite Schultern, glatt bis zum Knöchel |
+| Tornado | 107 mm | 72 mm | Breite Hutkrempe, Scheiben an den Schultern, keilförmiger Fuß |
+| Bonzini | 126 mm | 81 mm | Lackierte Aluminiumfigur mit Haaren, Trikot, Hose und Stutzen |
+
+Längen stammen von Händlern ([Leonhart Pro](https://www.kickerkult.de/Leo-Pro-Figur/7055),
+[Ullrich](https://shop.ullrichsport.com/kickertisch-zubehoer/figuren/figur-weiss-mit-gewicht/a-10170/),
+[Tornado](https://www.kickerkult.de/Tornado-Figur/7086.2),
+[Bonzini](https://www.caaa.fr/206-joueur-bonzini-rouge-3760268852069.html)) und von
+[kickerbau.org](http://www.kickerbau.org/theorie-figuren-garlando.html). Breiten und Formen sind aus
+Produktfotos abgelesen. Breite und Stangenlage des Bonzini sind in Turniervideos gemessen. Die Fußtiefe von
+Leonhart, Ullrich und Garlando ist mit rund 26 mm größer als in Wirklichkeit (etwa 16 mm). Die
+Erkennung von Beinwinkeln und geklemmten Bällen ist auf diesen Wert abgestimmt.
+
 Ein Wechsel zwischen diesen Maßen baut Simulator und Analyse neu auf und öffnet die Quelle an
 derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Während einer Aufnahme
 oder Trainingsserie ist der Wechsel gesperrt.
 
 Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten Perspektive. Bei
 mehrdeutigen Farben entfällt der Vorschlag. Passt das Bild zu einem Tisch mit anderen Maßen,
-erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nur um,
-wenn du ihn mit KI erkennen lässt.
+erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nicht um.
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 
