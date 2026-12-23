@@ -1,7 +1,10 @@
 import type {AnalyzerSetup, FromAnalysis, ToAnalysis} from '../vision/analysis-protocol';
 import {analysisImageQuality} from '../vision/color';
-import {FrameAnalyzer, type FrameResult} from '../vision/frame-analyzer';
+import {CameraAnalyzer} from '../vision/camera-analyzer';
+import type {FrameResult} from '../vision/frame-analyzer';
+import {loadTableNet, tableNet} from '../vision/net-runtime';
 import type {TableProfile} from '../vision/table';
+import {locateTable, type Located} from '../vision/table-net';
 
 const CAN_USE_WORKER =
   typeof Worker !== 'undefined' &&
@@ -22,11 +25,17 @@ export class AnalysisClient {
   private busy = false;
   private quality: 'medium' | 'low' = 'low';
   private pending: ((result: FrameResult | null) => void) | null = null;
+  /** Answered in this order. */
+  private locating: ((located: Located | null) => void)[] = [];
   /** Without a worker. */
-  private local: { analyzer: FrameAnalyzer; context: CanvasRenderingContext2D } | null = null;
+  private local: { analyzer: CameraAnalyzer; context: CanvasRenderingContext2D } | null = null;
 
   constructor(private readonly profile: TableProfile) {
     this.worker?.addEventListener('message', ({data}: MessageEvent<FromAnalysis>) => {
+      if (data.type === 'located') {
+        this.locating.shift()?.(data.located);
+        return;
+      }
       if (data.generation !== this.generation) {
         return;
       }
@@ -59,12 +68,13 @@ export class AnalysisClient {
     canvas.width = setup.width;
     canvas.height = setup.height;
     this.local = {
-      analyzer: new FrameAnalyzer(
+      analyzer: new CameraAnalyzer(
         this.profile,
         setup.calibration,
         setup.width,
         setup.height,
         setup.options,
+        setup.follow ? tableNet : () => null,
       ),
       context: canvas.getContext('2d', {willReadFrequently: true})!,
     };
@@ -94,7 +104,7 @@ export class AnalysisClient {
           return null;
         }
         local.context.drawImage(source, 0, 0, width, height);
-        return local.analyzer.process(
+        return await local.analyzer.process(
           local.context.getImageData(0, 0, width, height),
           time,
           measure,
@@ -121,8 +131,20 @@ export class AnalysisClient {
     }
   }
 
+  /** Looks for the table with the local network. Null if that is not available in this browser. */
+  async locate(frame: ImageData): Promise<Located | null> {
+    if (this.worker)
+      return new Promise((resolve) => {
+        this.locating.push(resolve);
+        this.post({type: 'locate', profile: this.profile, frame});
+      });
+    const net = await loadTableNet();
+    return net && locateTable(net, frame, this.profile).catch(() => null);
+  }
+
   dispose(): void {
     this.pending?.(null);
+    for (const resolve of this.locating.splice(0)) resolve(null);
     this.worker?.terminate();
   }
 

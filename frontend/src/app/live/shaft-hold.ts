@@ -21,7 +21,8 @@ const direct = (p: Pose) => !!p.ball && !p.covered && !p.pin && !p.reconstructed
 export class ShaftHold {
   constructor(
     private readonly profile: TableProfile,
-    private readonly projection: TableProjection,
+    /** Of the camera on air. */
+    public projection: TableProjection,
     private readonly factor: number,
   ) {}
 

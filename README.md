@@ -29,7 +29,10 @@ mit ihren Stärken und Schwächen.
   aus jedem Blickwinkel zu analysieren und durchzuspielen.
 - **Tisch einmessen**: Stangen von Anschlag zu Anschlag schieben, die App misst Weg und Figurenpositionen
   und liefert die Zeilen für `table-config.ts`.
-- **Automatische Kalibrierung**: Spielfeldecken und Teamfarben auf Knopfdruck, neue Videos beim Öffnen;
+- **Automatische Kalibrierung**: Ein kleines [Tischmodell](docs/tischmodell.md) findet Spielfeld und Stangen direkt
+  im Browser, bei neuen Videos schon beim Öffnen. Wechselt ein Stream zwischen festen Kameras, merkt sich die App
+  jede Einstellung und lädt nach dem Schnitt die passende. Ist der Tisch nicht ganz im Bild, pausiert die Auswertung.
+  Teamfarben auf Knopfdruck;
   Ton-Signal, sobald die gerade Lücke vor dem Ball offen ist. Auf Wunsch liest ein KI-Modell von Mistral
   Hersteller, Spielfeld, Stangen, Team- und Ballfarbe aus einem Standbild (eigener API-Key nötig).
 - **Datenschutz**: je Spieler „Daten exportieren“ (Auskunft als JSON-Datei) und „Spieler vollständig
@@ -466,6 +469,11 @@ Nach einem Standortwechsel oder bei einer alten Kalibrierung prüft „Tisch erk
 Bild neu. Erst „Kalibrierung speichern“ ersetzt die vorherige Einstellung. Wenn das Ergebnis
 abweicht, unter „Kalibrieren“ die vier Ecken und die vier Stangenenden korrigieren.
 Bei vertauschter Längs- und Querseite hilft „Drehen“.
+
+Wechselt die Übertragung zwischen mehreren festen Kameras, lernt die App jede in etwa einer Sekunde und erkennt
+sie danach am Bild wieder. Zeigt eine Kamera nur einen Teil des Tisches, steht im Bild „Tisch nicht ganz im Bild“,
+und die Auswertung pausiert. „Kamerawechsel folgen“ unter „Analyse“ › „Einstellungen“ schaltet das ab.
+[So funktioniert das Tischmodell](docs/tischmodell.md).
 
 #### Tisch mit KI erkennen
 

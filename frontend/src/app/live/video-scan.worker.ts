@@ -5,7 +5,8 @@ import {restoreDeparture} from './departure';
 import {bridgeHeldBall} from './held-ball';
 import {ShaftHold, SHAFT_WINDOW} from './shaft-hold';
 import {MatchStats} from './match-stats';
-import {FrameAnalyzer} from '../vision/frame-analyzer';
+import {CameraAnalyzer} from '../vision/camera-analyzer';
+import {loadTableNet, tableNet} from '../vision/net-runtime';
 import {analysisImageQuality} from '../vision/color';
 import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
 import {
@@ -46,13 +47,21 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       willReadFrequently: true,
     })!;
     context.imageSmoothingQuality = analysisImageQuality(calibration.surfaceColor);
-    const analyzer = new FrameAnalyzer(profile, calibration, width, height, {
-      ...DEFAULT_LANE_OPTIONS,
-      bestPositions: false,
-      shots: false,
-      bankShots: false,
-      passes: false,
-    });
+    if (data.follow) await loadTableNet();
+    const analyzer = new CameraAnalyzer(
+      profile,
+      calibration,
+      width,
+      height,
+      {
+        ...DEFAULT_LANE_OPTIONS,
+        bestPositions: false,
+        shots: false,
+        bankShots: false,
+        passes: false,
+      },
+      data.follow ? tableNet : () => null,
+    );
     const shaft = new ShaftHold(profile, analyzer.camera, factor);
     const goals = new GoalCollector(factor, profile, shaft);
     const stats = new MatchStats(profile, data.training);
@@ -75,7 +84,11 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       // Release the decoded sample before waiting. Keep the drawn frame so
       // resuming continues at the next unprocessed timestamp, even mid-shot.
       while (paused) await paused;
-      const result = analyzer.process(context.getImageData(0, 0, width, height), time / factor);
+      const result = await analyzer.process(
+        context.getImageData(0, 0, width, height),
+        time / factor,
+      );
+      shaft.projection = analyzer.camera;
       if (data.statsOnly) {
         stats.add(result);
         frames++;

@@ -1,5 +1,9 @@
 Options -Indexes -MultiViews
 DirectoryIndex index.html
+AddType application/wasm .wasm
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE application/wasm
+</IfModule>
 RewriteEngine On
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 RewriteRule ^api(?:/|$) index.php [END]

@@ -24,6 +24,11 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "ort-wasm-simd-threaded.wasm",
+                "input": "node_modules/onnxruntime-web/dist",
+                "output": "ort"
               }
             ],
             "styles": [
@@ -57,6 +62,11 @@
                 {
                   "glob": "**/*",
                   "input": "public"
+                },
+                {
+                  "glob": "ort-wasm-simd-threaded.wasm",
+                  "input": "node_modules/onnxruntime-web/dist",
+                  "output": "ort"
                 },
                 {
                   "glob": "*.mp4",

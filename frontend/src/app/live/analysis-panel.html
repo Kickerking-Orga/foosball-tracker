@@ -111,5 +111,19 @@
         }
       </div>
     </div>
+    <div class="field">
+      <label class="switch">
+        <input
+          type="checkbox"
+          [checked]="s.followCameras"
+          (change)="changed.emit({ followCameras: checked($event) })"
+        />
+        Kamerawechsel folgen
+      </label>
+      <span class="muted small">
+        Merkt sich jede feste Kamera der Aufnahme und nimmt beim Umschalten die passende
+        Kalibrierung. Ist der Tisch nicht ganz im Bild, pausiert die Auswertung.
+      </span>
+    </div>
   </div>
 </details>

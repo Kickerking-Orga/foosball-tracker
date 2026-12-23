@@ -83,6 +83,8 @@ export interface FrameResult {
   time: number;
   /** Calibrated playing surface is absent in this shot. */
   outsideView?: boolean;
+  /** Set while another camera than the calibrated one is on air. Its number tells them apart. */
+  view?: {id: number; calibration: Calibration};
   detectedColor?: Rgb;
   /** Raw detection in table mm. */
   ball: Point | null;
@@ -111,6 +113,32 @@ export interface FrameResult {
   event: ShotEvent | null;
   /** Team that just scored, set in the frame the goal is recognised. */
   goal: Team | null;
+}
+
+/** The result of a picture that does not show the calibrated table. */
+export function outsideView(
+  profile: TableProfile,
+  time: number,
+  goal: Team | null = null,
+): FrameResult {
+  return {
+    time,
+    ball: null,
+    tracked: null,
+    speed: 0,
+    goal,
+    event: null,
+    rods: profile.rods.map((rod) => ({
+      rod,
+      figures: rod.figures,
+      seen: rod.figures.map(() => false),
+    })),
+    positions: null,
+    lanes: null,
+    straightOpen: false,
+    measured: null,
+    outsideView: true,
+  };
 }
 
 /**
@@ -371,24 +399,7 @@ export class FrameAnalyzer {
           : null;
       this.pigmentPin.reset();
       if (++this.offTable >= 3 && this.lastTime !== null) this.reset();
-      return {
-        time,
-        ball: null,
-        tracked: null,
-        speed: 0,
-        goal,
-        event: null,
-        rods: this.profile.rods.map((rod) => ({
-          rod,
-          figures: rod.figures,
-          seen: rod.figures.map(() => false),
-        })),
-        positions: null,
-        lanes: null,
-        straightOpen: false,
-        measured: null,
-        outsideView: true,
-      };
+      return outsideView(this.profile, time, goal);
     }
     this.offTable = 0;
     this.previousField = field;

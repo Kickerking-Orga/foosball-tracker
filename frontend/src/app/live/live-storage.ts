@@ -23,6 +23,8 @@ export interface LiveSettings {
   lines: boolean;
   /** Draw circles around detected figures and the ball over the video. */
   showDetectionCircles: boolean;
+  /** Recognise other cameras of the same recording and return to known ones after a cut. */
+  followCameras: boolean;
   /** Width of the analysed frame; larger finds the ball more reliably but costs time. */
   processingWidth: number;
 }
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: LiveSettings = {
   trail: true,
   lines: true,
   showDetectionCircles: false,
+  followCameras: true,
   processingWidth: 480,
 };
 

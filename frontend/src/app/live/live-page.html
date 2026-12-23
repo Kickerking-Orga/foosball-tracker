@@ -386,7 +386,7 @@
             @if (drawPath() && !calibrating() && calibrated() && replayPath(); as shot) {
               <app-goal-path
                 [goal]="shot"
-                [calibration]="activeCalibration()!"
+                [calibration]="shot.view?.calibration ?? activeCalibration()!"
                 [aspect]="aspect()"
                 [factor]="slowMotion()"
               />
@@ -399,6 +399,8 @@
                     <app-icon name="ball" [size]="16" />
                     @if (loop.goalLabel()) {
                       Tor · {{ loop.goalLabel() }}
+                    } @else if (loop.offTable()) {
+                      Tisch nicht ganz im Bild
                     } @else if (loop.estimatedPin()) {
                       Ball verdeckt · geschätzt
                     } @else if (calibrated()) {
