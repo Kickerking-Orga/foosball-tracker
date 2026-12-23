@@ -86,7 +86,8 @@
               "buildTarget": "frontend:build:development,examples",
               "host": "localhost",
               "ssl": false,
-              "port": 4201
+              "port": 4201,
+              "proxyConfig": "proxy.examples.mjs"
             }
           },
           "defaultConfiguration": "development",

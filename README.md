@@ -30,7 +30,8 @@ mit ihren Stärken und Schwächen.
 - **Tisch einmessen**: Stangen von Anschlag zu Anschlag schieben, die App misst Weg und Figurenpositionen
   und liefert die Zeilen für `table-config.ts`.
 - **Automatische Kalibrierung**: Spielfeldecken und Teamfarben auf Knopfdruck, neue Videos beim Öffnen;
-  Ton-Signal, sobald die gerade Lücke vor dem Ball offen ist.
+  Ton-Signal, sobald die gerade Lücke vor dem Ball offen ist. Auf Wunsch liest ein KI-Modell von Mistral
+  Hersteller, Spielfeld, Stangen, Team- und Ballfarbe aus einem Standbild (eigener API-Key nötig).
 - **Datenschutz**: je Spieler „Daten exportieren“ (Auskunft als JSON-Datei) und „Spieler vollständig
   löschen“; beim Anlegen ein Hinweis, Spieler nur mit Einverständnis aufzunehmen.
 - **Offline-first**: Alles funktioniert ohne Backend und ohne Konto. Mit Konto werden die Daten mit dem
@@ -69,6 +70,7 @@ mit ihren Stärken und Schwächen.
 - Spieler, Spiele, Notizen und ältere Scouting-Aufnahmen liegen immer zuerst in IndexedDB auf dem Gerät
   und bekommen dort eine UUID.
 - **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab.
+  Nur „Mit KI erkennen“ schickt ein Standbild an Mistral, siehe [Tisch mit KI erkennen](#tisch-mit-ki-erkennen).
 - **Mit Konto** werden Änderungen per `PUT …/{id}` übertragen und Änderungen anderer Geräte per
   `GET …?since=…` geholt (Spieler, Aufnahmen, Spiele, Notizen; siehe Sync-API). Bei Konflikten gewinnt die
   zuletzt bearbeitete Version, Löschungen werden als Markierung übertragen.
@@ -202,6 +204,11 @@ Mit `cd frontend && pnpm start:examples` startest du die Bibliothek auf
 [localhost:4201](http://localhost:4201/). Sie zeigt Video und 3D-Tisch nebeneinander.
 Die lokale Datei `frontend/examples/README.md` beschreibt die Aufnahmen und die Kalibrierung.
 
+Liegt ein API-Key von Mistral in `~/.config/kicker-tracker/mistral.key` oder in `MISTRAL_API_KEY`,
+funktioniert „Mit KI erkennen“ dort ohne Eingabe. Der Server hängt den Schlüssel selbst an, er gelangt
+weder in den Browser noch ins Repository (`frontend/proxy.examples.mjs`). Der Server ist nur auf
+diesem Rechner erreichbar. `pnpm start` ist im LAN erreichbar und nutzt den Schlüssel deshalb nicht.
+
 ## Benutzung
 
 Auf der Live-Seite startest du mit „Quelle wählen“. Die Tasten **1** (Kamera), **2** (Video),
@@ -236,7 +243,8 @@ oder Trainingsserie ist der Wechsel gesperrt.
 
 Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten Perspektive. Bei
 mehrdeutigen Farben entfällt der Vorschlag. Passt das Bild zu einem Tisch mit anderen Maßen,
-erscheint über dem Bild ein Hinweis zum Umstellen. Den Tisch wählst du selbst.
+erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nur um,
+wenn du ihn mit KI erkennen lässt.
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 
@@ -265,6 +273,13 @@ letzten Ballposition ausgehen. So kann sie auch einen Fehlschuss in der 3D-Ansic
 Im Video kann sie kurze Lücken bis 135 ms zwischen zwei Messungen nachträglich korrigieren.
 Bleibt dieselbe sichtbare Figur unten und passt die Ballposition vor und nach einer Verdeckung
 zu ihrem Fuß, kann die App im Replay bis zu fünf Spielsekunden ergänzen.
+
+Andere Lücken bis zu einer Spielsekunde schließt die 3D-Ansicht im Video, sobald der Ball wieder zu
+sehen ist. Der geschätzte Weg folgt Ort und Richtung des Balls vor und nach der Lücke
+(`live/ball-gap.ts`). In Beispielvideos mit künstlich ausgeblendetem Ball lag er im Mittel 12 mm
+daneben, wenn der Ball 0,3 s fehlte, und 34 mm bei knapp einer Sekunde. Der Ball ist 35 mm dick.
+Live gibt es kein späteres Bild. Dort rollt der Ball höchstens 0,3 s in seiner letzten Richtung
+weiter. Beide Schätzungen erscheinen halb durchsichtig und zählen in keiner Statistik.
 
 Bei schräger Kamerasicht kann eine Stange den eingeklemmten Ball vollständig verdecken.
 Im Videoscan prüft die App anhand der kalibrierten Stangenenden, wo das möglich ist.
@@ -338,7 +353,8 @@ Spielstände fließen nicht in die Torwertung ein.
    Während der Aufnahme den Tab geöffnet und sichtbar lassen. Der fertige Film wird erst beim
    Stoppen lokal abgelegt. Bei zu wenig Speicher lässt sich die Datei herunterladen.
 
-Die Bildanalyse läuft regelbasiert im Browser, ohne KI-Dienst. Sie nutzt Farben, Kanten, kalibrierte
+Die Bildanalyse läuft regelbasiert im Browser. Nur die freiwillige [Tischerkennung](#tisch-mit-ki-erkennen)
+fragt einen KI-Dienst. Die Bildanalyse nutzt Farben, Kanten, kalibrierte
 Geometrie und zeitliche Verläufe. Für schnelle Schüsse möglichst mit 60 Bildern pro Sekunde und
 guter Beleuchtung aufnehmen. Bei niedriger Bildrate oder hoher Auslastung können Schüsse fehlen
 oder Abpraller als Tore erscheinen. Der Scan einer gespeicherten Aufnahme verarbeitet die
@@ -434,6 +450,27 @@ Nach einem Standortwechsel oder bei einer alten Kalibrierung prüft „Tisch erk
 Bild neu. Erst „Kalibrierung speichern“ ersetzt die vorherige Einstellung. Wenn das Ergebnis
 abweicht, unter „Kalibrieren“ die vier Ecken und die vier Stangenenden korrigieren.
 Bei vertauschter Längs- und Querseite hilft „Drehen“.
+
+#### Tisch mit KI erkennen
+
+„Mit KI erkennen“ schickt das aktuelle Bild einmal an ein Modell von Mistral. Es liest den Hersteller
+(Leonhart, Tornado, Garlando, Ullrich, Bonzini), die Ecken des Spielfelds, die Enden der
+Torwartstangen, die Teamfarben und einen farbigen Ball. Die App richtet diese groben Punkte an den Kanten im
+Bild aus, stellt den Tisch um und öffnet die Aufnahme an derselben Stelle. Eine gespeicherte
+Kalibrierung bleibt, bis du die neue speicherst. Für Bonzini fehlen eigene Maße, die App rechnet dann
+mit dem allgemeinen Tisch.
+
+Unter „Mehr“ › „KI einrichten“ trägst du deinen [API-Key](https://console.mistral.ai/api-keys) ein und
+wählst das Modell. Mit „Neue Aufnahmen ohne Nachfrage erkennen“ fragt die App das Modell bei
+jeder neuen Quelle ohne gespeicherte Kalibrierung. Ohne Schlüssel, ohne Netz oder bei einem Fehler
+bleibt die Erkennung im Browser.
+
+- Das Standbild geht direkt vom Browser an Mistral, auch wenn Personen darauf zu sehen sind. Kläre
+  vorher, ob alle Beteiligten einverstanden sind.
+- Der Schlüssel liegt unverschlüsselt im Speicher dieses Browsers. Er wird nicht synchronisiert. Setze
+  bei Mistral ein Ausgabenlimit und richte ihn auf fremden Geräten nicht ein.
+
+Welche Modelle das gut können, misst der [Modellvergleich](frontend/e2e/README.md#tischerkennung-mit-ki-modellen).
 
 **Schussart:** Pull/Push aus der seitlichen Bewegung vor dem Schuss (zum Spieler hin = Pull), „Pin“ wenn der
 Ball 1–4,5 cm vor der Stange unter dem Fuß lag, gerade (< 6°), schräg oder Bande. Eine Heuristik aus der

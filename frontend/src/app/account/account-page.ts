@@ -7,6 +7,7 @@ import {formatNumber} from '../core/format';
 import {ScoutingStore} from '../core/scouting-store';
 import {SyncService} from '../core/sync';
 import {TeamService} from '../core/teams';
+import {TableReader} from '../live/table-reader';
 
 const STATE_LABELS = {
   local: 'Lokal · Daten bleiben auf diesem Gerät.',
@@ -28,6 +29,7 @@ export class AccountPage {
   protected readonly sync = inject(SyncService);
   protected readonly scouting = inject(ScoutingStore);
   protected readonly teams = inject(TeamService);
+  private readonly reader = inject(TableReader);
   protected readonly teamName = signal('');
   protected readonly joinCode = signal('');
   /** Local changes not yet on the server. */
@@ -186,11 +188,12 @@ export class AccountPage {
       pending > 0
       ? `${pending} Änderung(en) sind noch nicht synchronisiert und gehen verloren. `
       : '';
-    if (!window.confirm(`${warning}Alle Spieler, Spiele, Trainingsserien mit Videos und Analysen auf diesem Gerät löschen?`)) {
+    if (!window.confirm(`${warning}Alle Spieler, Spiele, Trainingsserien mit Videos, Analysen und den API-Key auf diesem Gerät löschen?`)) {
       return;
     }
     await this.run(async () => {
       this.archive.disable();
+      this.reader.save({...this.reader.settings(), key: '', automatic: false});
       await this.scouting.clear();
       this.message.set('Lokale Daten gelöscht.');
       // With an account connected, everything is pulled fresh from the server.

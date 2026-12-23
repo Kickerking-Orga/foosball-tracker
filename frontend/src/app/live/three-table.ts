@@ -172,7 +172,11 @@ export class ThreeTable {
   private readonly counters: {team: Team; bead: Mesh; index: number}[] = [];
   private readonly ball: Mesh;
   private readonly ballShadow: Mesh;
-  private readonly ballMaterial = new MeshPhongMaterial({shininess: 20, specular: 0x222222});
+  private readonly ballMaterial = new MeshPhongMaterial({
+    shininess: 20,
+    specular: 0x222222,
+    transparent: true,
+  });
   private readonly contact = new MeshBasicMaterial({
     transparent: true,
     depthWrite: false,
@@ -339,6 +343,7 @@ export class ThreeTable {
     this.ball.visible = this.ballShadow.visible = !!pose.ball;
     if (pose.ball) {
       this.ballMaterial.color.set(toCss(ballColor));
+      this.ballMaterial.opacity = pose.estimated ? 0.5 : 1;
       const {x, y} = pose.ball;
       this.ball.position.set(x, y, profile.ballDiameter / 2);
       this.ballShadow.position.set(x + 4, y - 4, 1.2);

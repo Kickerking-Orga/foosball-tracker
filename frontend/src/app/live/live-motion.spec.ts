@@ -49,6 +49,34 @@ function shot(samples: [number, number][]): FrameResult {
 }
 
 describe('live motion', () => {
+  it('lets a ball that disappears live roll on for a moment and marks it as estimated', () => {
+    const motion = new LiveMotion(table);
+    for (let i = 0; i < 5; i++) motion.update(picture(i / 50, 0, false, 500 + 20 * i));
+    const last = motion.update(picture(0.1, 0, false, 600));
+    expect(last.estimated).toBe(false);
+    const hidden = motion.update(picture(0.2));
+    expect(hidden.estimated).toBe(true);
+    // 1000 mm/s, slowed down by friction.
+    expect(hidden.ball!.x).toBeGreaterThan(680);
+    expect(hidden.ball!.x).toBeLessThan(700);
+    expect(motion.update(picture(0.35)).ball!.x).toBeGreaterThan(hidden.ball!.x);
+    expect(motion.update(picture(0.45)).ball).toBeNull();
+  });
+
+  it('does not let the ball roll on after a goal, and prefers the next real position', () => {
+    const motion = new LiveMotion(table);
+    for (let i = 0; i < 5; i++) motion.update(picture(i / 50, 0, false, 500 + 20 * i));
+    motion.update({...picture(0.1), goal: 'home'});
+    expect(motion.update(picture(0.12)).ball).toBeNull();
+
+    motion.reset();
+    for (let i = 0; i < 5; i++) motion.update(picture(i / 50, 0, false, 500 + 20 * i));
+    motion.update(picture(0.1));
+    const back = motion.update(picture(0.12, 0, false, 560));
+    expect(back.ball!.x).toBe(560);
+    expect(back.estimated).toBe(false);
+  });
+
   const cut = (time: number): FrameResult => ({
     ...picture(time),
     outsideView: true,
@@ -482,18 +510,18 @@ describe('live motion', () => {
     expect(motion.sample(0.175)!.ball?.x).toBe(70);
   });
 
-  it('bridges only short confirmed gaps and never renders an ordinary prediction', () => {
+  it('bridges short confirmed gaps and marks every other hidden position as estimated', () => {
     const motion = new LiveMotion(table);
     motion.update(picture(0, 0, false, 300));
     const missed = motion.update(picture(0.02));
-    expect(missed.ball).toBeNull();
-    expect(motion.sample(0.09)!.ball).toBeNull();
+    expect(missed).toMatchObject({ball: {x: 300, y: 240}, estimated: true});
+    expect(motion.sample(0.09)!.estimated).toBe(true);
     motion.update(picture(0.04, 0, false, 340));
+    expect(motion.sample(0.075)).toMatchObject({estimated: false});
     expect(motion.sample(0.075)!.ball?.x).toBeCloseTo(320);
-    expect(missed.ball).toBeNull();
     motion.update(picture(0.06));
     motion.update(picture(0.16, 0, false, 350));
-    expect(motion.sample(0.14)!.ball).toBeNull();
+    expect(motion.sample(0.14)!.estimated).toBe(true);
     motion.reset();
     const pin = {...picture(0.18), estimatedPin: true};
     expect(motion.update(pin).ball).toEqual(pin.tracked);

@@ -24,6 +24,8 @@ export interface Situation {
   /** A figure on this rod has image-supported contact with the ball. */
   heldRod?: number;
   ball: Point | null;
+  /** The ball is out of sight. Its position is calculated and drawn half transparent. */
+  estimated?: boolean;
   /** Rods none of whose figures was seen; centred in photos, last known position in live mode. */
   unknown: number[];
 }
@@ -70,6 +72,7 @@ export function situationFrom(
       holding?.rod === i ? holding.tilt : row ? observedTilt(row) : 0,
     ),
     ball,
+    estimated: !!ball && !!result.reconstructed,
     unknown: profile.rods
       .filter((_, i) => !observed[i]?.seen.some(Boolean))
       .map((rod) => rod.index),

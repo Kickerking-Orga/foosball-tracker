@@ -720,6 +720,14 @@
                   <app-icon name="target" [size]="18" />
                   Kalibrieren
                 </button>
+                <button
+                  type="button"
+                  [disabled]="recognizing()"
+                  (click)="reader.ready() ? recognizeTable() : readerSetup.open()"
+                >
+                  <app-icon name="wand" [size]="18" />
+                  {{ recognizing() ? 'KI erkennt …' : 'Mit KI erkennen' }}
+                </button>
               }
             </div>
           } @else if (autoCalibrated()) {
@@ -790,6 +798,17 @@
               >
                 <app-icon name="wand" [size]="18" /> Tisch erkennen
               </button>
+              @if (calibrated()) {
+                <button
+                  type="button"
+                  [disabled]="calibrating() || autoCalibrating() || recognizing()"
+                  (click)="reader.ready() ? recognizeTable() : readerSetup.open()"
+                  title="Ein Modell von Mistral liest Hersteller und Lage des Tisches aus dem aktuellen Bild."
+                >
+                  <app-icon name="wand" [size]="18" />
+                  {{ recognizing() ? 'KI erkennt …' : 'Mit KI erkennen' }}
+                </button>
+              }
             }
             @if (simulator()) {
               <button
@@ -829,6 +848,13 @@
                     <app-icon name="cube" [size]="18" />
                     Im Simulator nachstellen
                     <span class="muted small">Stangen und Ball dieses Bildes aufstellen</span>
+                  </button>
+                }
+                @if (src.kind !== 'simulator') {
+                  <button type="button" (click)="readerSetup.open()">
+                    <app-icon name="wand" [size]="18" />
+                    KI einrichten
+                    <span class="muted small">Schlüssel und Modell für die Tischerkennung</span>
                   </button>
                 }
                 @if (canRecord && !clip.recording()) {
@@ -1034,7 +1060,7 @@
         </li>
         <li>
           <strong>Tisch ausrichten.</strong> Lass das ganze Spielfeld im Bild. Fehlen die Linien,
-          wähle „Kalibrieren“ und markiere Ecken, Stangen und Teamfarben.
+          wähle „Mit KI erkennen“ oder markiere unter „Kalibrieren“ Ecken, Stangen und Teamfarben.
         </li>
         <li>
           <strong>Spiel lesen.</strong> Unter „Analyse“ schaltest du Schüsse, Banden und Pässe
@@ -1077,4 +1103,6 @@
     </label>
     <button class="primary" type="button" (click)="guide.close()">Verstanden</button>
   </dialog>
+
+  <app-reader-setup #readerSetup (completed)="recognizeTable()" />
 </main>
