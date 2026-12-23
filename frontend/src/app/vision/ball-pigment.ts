@@ -8,6 +8,15 @@ const YELLOW = 1;
 const RED = 2;
 
 function pigment(r: number, g: number, b: number): number {
+  if (r < 100) return 0;
+  // Strong yellow leaves room from greenish to orange balls. Only dark wood comes close.
+  if (
+    g - b > STRONG * r &&
+    r - b > PALE * r &&
+    r - g < (r > 200 ? 0.3 : 0.22) * r &&
+    (r - g >= -17 || r >= 140)
+  )
+    return YELLOW;
   if (r < 115) return 0;
   if (r - g > 44 && r - b > 56 && g - b < 0.85 * (r - g) && g > 38) return RED;
   if (r >= 129 && g - b > 34 && r - b > 45 && r - g >= -17 && r - g < 51) {
@@ -15,6 +24,10 @@ function pigment(r: number, g: number, b: number): number {
   }
   return 0;
 }
+
+/** Green minus blue in relation to red: lowest value of a yellow ball. */
+const PALE = 0.33;
+const STRONG = 0.42;
 
 const directions = Array.from({length: 16}, (_, i) => {
   const angle = (i * Math.PI) / 8;
@@ -63,6 +76,10 @@ export class BallPigment {
   private pending = 0;
   private count = 0;
   private lost = 0;
+  /** Mean of green minus blue at the centre of clearly visible yellow balls. */
+  private chroma = 0;
+  /** The same in relation to the red channel, which does not depend on the light. */
+  private depth = 0;
   detectedColor?: Rgb;
   private previous: Point | null = null;
 
@@ -81,14 +98,15 @@ export class BallPigment {
     this.enabled = !reference || !!this.explicit;
     for (const team of teams) {
       const hue = pigment(team.r, team.g, team.b);
-      if (hue) this.excluded.add(hue);
+      // Cream legs or a shirt in shadow are no reason to rule out a yellow ball.
+      if (hue === RED) this.excluded.add(RED);
+      if (team.r > 90 && team.g - team.b > PALE * team.r) this.excluded.add(YELLOW);
       if (
         team.r > team.g + 42 &&
         team.r > team.b + 50 &&
         team.g - team.b < 0.85 * (team.r - team.g)
       )
         this.excluded.add(RED);
-      if (team.r > 135 && team.g - team.b > 60) this.excluded.add(YELLOW);
     }
     this.reset();
   }
@@ -100,7 +118,11 @@ export class BallPigment {
     this.warm = false;
     this.mode = this.explicit;
     this.detectedColor = undefined;
-    this.lost = 0;
+    this.lost = this.chroma = this.depth = 0;
+    if (this.explicit === YELLOW) {
+      const {r, g, b} = this.reference!;
+      this.depth = (g - b) / r;
+    }
     this.pending = this.count = 0;
     this.previous = null;
   }
@@ -124,7 +146,7 @@ export class BallPigment {
     if (!this.enabled) return null;
     const {width: w, height: h, data} = frame;
     this.faint.length = 0;
-    const seeds = (this.seeds = this.classify(frame, motion));
+    const seeds = (this.seeds = this.classify(frame, motion, predicted, radiusAt));
     const area = Math.PI * radiusAt(w / 2, h / 2) ** 2;
     // Chroma subsampling can wash the edges of a fast yellow streak into
     // green turf. Supplement only a small moving core, after classifying the
@@ -183,8 +205,18 @@ export class BallPigment {
       best && bestHue === RED && best.sizeCost < 0.4
         ? {x: best.x, y: best.y, excludeSquared: (4 * radiusAt(best.x, best.y)) ** 2}
         : undefined;
-    if (best) this.lost = 0;
-    else if (!this.explicit && ++this.lost > 20) this.reset();
+    if (best) {
+      this.lost = 0;
+      if (bestHue === YELLOW && best.sizeCost < 0.3) {
+        const j = 4 * (Math.floor(best.y) * w + Math.floor(best.x));
+        const chroma = data[j + 1]! - data[j + 2]!;
+        const weight = !this.chroma ? 1 : chroma > this.chroma ? 0.2 : 0.03;
+        this.chroma += (chroma - this.chroma) * weight;
+        this.depth += (chroma / data[j]! - this.depth) * weight;
+      }
+    }
+    // A white leg must not become the ball while a yellow one is only held out of sight.
+    else if (!this.explicit && ++this.lost > (this.chroma ? 150 : 20)) this.reset();
     return best ? [best] : [];
   }
 
@@ -262,13 +294,20 @@ export class BallPigment {
     };
   }
 
-  private classify({width: w, height: h, data}: FrameData, motion: Uint8Array): number {
+  private classify(
+    {width: w, height: h, data}: FrameData,
+    motion: Uint8Array,
+    predicted: Point | null,
+    radiusAt: (x: number, y: number) => number,
+  ): number {
     const map = this.pixels;
     const reference = this.reference;
-    // In shadow both yellow channels lose intensity together. Allow that
-    // reduction in saturation while keeping their balance and rejecting turf.
-    const yellowTolerance =
-      reference && this.explicit === YELLOW ? Math.max(55, (reference.g - reference.b) * 0.63) : 55;
+    const pale = Math.max(PALE, 0.55 * this.depth);
+    // Blur on the pitch and shade weaken the colour. Allow more of both where the ball should be.
+    const shade = this.depth || Infinity;
+    const reach = predicted ? 4 * radiusAt(predicted.x, predicted.y) : 0;
+    const expected = (x: number, y: number) =>
+      !!predicted && Math.abs(x - predicted.x) < reach && Math.abs(y - predicted.y) < reach;
     this.movingPixels = 0;
     motion.fill(0);
     if (!this.explicit) {
@@ -333,6 +372,8 @@ export class BallPigment {
         )
           this.printed[i]++;
         let hue = pigment(r, g, b);
+        // Wood, cream legs and olive shadows are pale compared with a yellow ball.
+        if (hue === YELLOW && !motion[i] && g - b < pale * r) hue = 0;
         // Chroma subsampling blends a fast yellow ball with the green
         // surface. Relax the colour only on newly moving pixels, after
         // establishing the hue. The same disk and outer-ring tests apply.
@@ -340,25 +381,24 @@ export class BallPigment {
           hue = YELLOW;
         if (this.warmPitch)
           hue = r > 166 && red > -4 && red < 58 && gold > 40 && g - b > 22 ? YELLOW : 0;
+        // In shadow a yellow ball gets dark but keeps its strength of colour, unlike shaded turf.
         if (
-          this.explicit === YELLOW &&
+          this.mode === YELLOW &&
+          !this.warmPitch &&
           r >= 72 &&
           red >= -17 &&
           red < 34 &&
-          gold > 41 &&
-          g - b > 41
+          g - b > 41 &&
+          g - b > (expected(i - y * w, y) ? 0.4 : 0.55) * shade * r
         )
           hue = YELLOW;
+        // The same yellow ball ranges from pale to deep within one picture. A sample settles the
+        // hue but not its strength, only red print has to be told from a red ball that way.
         if (hue && reference) {
           const rg = r - g - (reference.r - reference.g);
           const gb = g - b - (reference.g - reference.b);
-          if (
-            (hue === RED) !== (this.explicit === RED) ||
-            Math.abs(rg) > 51 ||
-            Math.abs(gb) > yellowTolerance
-          )
+          if (hue !== this.explicit || (hue === RED && (Math.abs(rg) > 51 || Math.abs(gb) > 55)))
             hue = 0;
-          else hue = this.mode;
         }
         // A red disk in direct light has a brighter blue channel as well.
         // Require strong separation from both other channels in these pixels.
@@ -386,6 +426,10 @@ export class BallPigment {
     {width: w, height: h, data}: FrameData,
     radiusAt: (x: number, y: number) => number,
   ): Point | null {
+    if (this.mode === YELLOW && this.chroma) {
+      const speck = this.speck(w, h, data, radiusAt);
+      if (speck) return speck;
+    }
     const hue = this.explicit;
     if (!hue || this.excluded.has(hue) || this.mode !== hue) return null;
     const map = this.pixels;
@@ -441,8 +485,72 @@ export class BallPigment {
     return best;
   }
 
+  /**
+   * A foot or a shaft can leave no more than a few pixels of a yellow ball. They are still far more
+   * yellow than wood, skin or painted legs. Accept them next to a rod, and only when no other place
+   * on the field shows as much.
+   */
+  private speck(
+    w: number,
+    h: number,
+    data: Uint8ClampedArray,
+    radiusAt: (x: number, y: number) => number,
+  ): Point | null {
+    const limit = Math.max(56, 0.45 * this.chroma);
+    const yellow = (i: number, chroma: number) => {
+      const r = data[4 * i]!,
+        g = data[4 * i + 1]!,
+        b = data[4 * i + 2]!;
+      return r > 95 && g - b >= chroma && r - b >= chroma && r - g > -30 && r - g < 45;
+    };
+    let found: Point | null = null;
+    const {left, right, top, bottom} = this.bounds!;
+    for (let y = top; y <= bottom; y++)
+      for (let i = y * w + left; i <= y * w + right; i++) {
+        if (!yellow(i, limit)) continue;
+        const x = i - y * w;
+        const radius = radiusAt(x, y);
+        // The mask hides the rods, but also everything beyond the field.
+        if (!this.onField(i, w, radius)) continue;
+        if (found) {
+          if (Math.hypot(found.x - x, found.y - y) > 2 * radius) return null;
+          continue;
+        }
+        const reach = Math.ceil(2 * radius);
+        if (radius < 2.4 || x < reach || y < reach || x >= w - reach || y >= h - reach) return null;
+        let n = 0,
+          sx = 0,
+          sy = 0,
+          shaft = 0;
+        for (let v = -reach; v <= reach; v++)
+          for (let u = -reach; u <= reach; u++) {
+            const j = i + v * w + u;
+            if (yellow(j, 0.6 * limit)) {
+              n++;
+              sx += u;
+              sy += v;
+            } else if (!this.mask[j]) shaft++;
+          }
+        if (n < 3 || n > 4 * radius * radius || !shaft) return null;
+        found = {x: x + sx / n + 0.5, y: y + sy / n + 0.5};
+      }
+    return found;
+  }
+
+  private onField(i: number, w: number, radius: number): boolean {
+    let across = 0;
+    for (let k = 0; k < 8; k++) {
+      const d = directions[k]!;
+      const step = Math.round(2.5 * d.x * radius) + w * Math.round(2.5 * d.y * radius);
+      if (this.mask[i + step] && this.mask[i - step]) across++;
+    }
+    return across >= 3;
+  }
+
   private isFigure(data: Uint8ClampedArray, k: number): boolean {
-    return this.teams.some((team) => colorDistance(data[k]!, data[k + 1]!, data[k + 2]!, team) < 44);
+    return this.teams.some(
+      (team) => colorDistance(data[k]!, data[k + 1]!, data[k + 2]!, team) < 44,
+    );
   }
 
   /** Dark red print is more saturated than the calibrated ball. A shaded ball loses brightness
@@ -464,6 +572,7 @@ export class BallPigment {
   ) {
     const map = this.pixels;
     const reference = this.reference;
+    const yellows: {candidate: BallCandidate; score: number; strength: number}[] = [];
     let best: BallCandidate | undefined;
     let bestHue = 0,
       bestScore = Infinity;
@@ -490,8 +599,11 @@ export class BallPigment {
           core = 0,
           field = 0,
           outline = 0,
-          blue = 0;
-        for (const d of directions) {
+          blue = 0,
+          strength = 0;
+        let strip = 0,
+          rim = 0;
+        for (const [k, d] of directions.entries()) {
           const dx = d.x * radius,
             dy = d.y * radius;
           const inner = i + Math.round(0.38 * dx) + w * Math.round(0.38 * dy);
@@ -499,6 +611,7 @@ export class BallPigment {
           if (map[inner] === hue) {
             core++;
             blue += data[4 * inner + 2]!;
+            strength += (data[4 * inner + 1]! - data[4 * inner + 2]!) / data[4 * inner]!;
             if (
               this.warmPitch &&
               data[4 * inner]! > 191 &&
@@ -509,21 +622,25 @@ export class BallPigment {
           const middle = i + Math.round(0.72 * dx) + w * Math.round(0.72 * dy);
           if (map[middle] === hue) inside++;
           const outer = i + Math.round(1.45 * dx) + w * Math.round(1.45 * dy);
-          if (map[outer] === hue) outside++;
-          const k = 4 * outer;
+          if (map[outer] === hue) {
+            outside++;
+            rim |= 1 << k;
+            if (k >= 8 && rim & (1 << (k - 8))) strip++;
+          }
+          const o = 4 * outer;
           if (hue === RED && reference)
             for (const at of [inner, middle, outer])
               if (map[at] === hue && this.isInk(data, 4 * at)) ink++;
           if (this.warmPitch) {
-            if (data[k]! < 80) dark++;
+            if (data[o]! < 80) dark++;
             if (
-              data[k]! > 180 ||
+              data[o]! > 180 ||
               data[4 * (i + Math.round(1.2 * dx) + w * Math.round(1.2 * dy))]! > 180
             )
               extended++;
           }
-          if (data[k + 1]! > data[k]! + 9 && data[k + 1]! > data[k + 2]! + 6) field++;
-          if (Math.min(data[k]!, data[k + 1]!, data[k + 2]!) > 185) outline++;
+          if (data[o + 1]! > data[o]! + 9 && data[o + 1]! > data[o + 2]! + 6) field++;
+          if (Math.min(data[o]!, data[o + 1]!, data[o + 2]!) > 185) outline++;
         }
         const near =
           predicted && Math.hypot(x + 0.5 - predicted.x, y + 0.5 - predicted.y) < radius * 2;
@@ -548,6 +665,8 @@ export class BallPigment {
             (warmCore > 0 || data[4 * i]! <= 220);
           if (!disk && !golden && !tip) continue;
         }
+        // The wooden rim of a slightly shifted table shows as a narrow strip running through.
+        if (hue === YELLOW && strip && !this.warmPitch && inside < 12) continue;
         if (outside > 5 || core < (near ? 5 : 7) || inside < (this.warmPitch ? 0 : near ? 3 : 5))
           continue;
         // Keep tracking a ball rolling over a logo. Never start a new
@@ -564,25 +683,43 @@ export class BallPigment {
         )
           continue;
         if (hue === RED && outline >= 3 && field < 4) continue;
+        const strong = hue === YELLOW && !this.warmPitch && strength > STRONG * core;
         const cost =
           (32 -
             core -
             inside +
             outside * 3 +
-            (this.warmPitch ? 0 : Math.max(0, 6 - field) * 0.8 + outline * 0.7)) /
+            (this.warmPitch ? 0 : (strong ? 0 : Math.max(0, 6 - field) * 0.8) + outline * 0.7)) /
           34;
-        const score = cost - (near ? 0.16 : 0);
-        if (score >= bestScore) continue;
-        bestScore = score;
-        bestHue = hue;
-        best = {
+        const candidate = {
           x: x + 0.5,
           y: y + 0.5,
           area: Math.PI * radius ** 2,
           sizeCost: cost,
           strong: cost < 0.72,
         };
+        const score = cost - (near ? 0.16 : 0);
+        if (hue === YELLOW && !this.warmPitch) {
+          yellows.push({candidate, score, strength: strength / core});
+          continue;
+        }
+        if (score >= bestScore) continue;
+        bestScore = score;
+        bestHue = hue;
+        best = candidate;
       }
+    // Of several yellow spots the ball is the strongest. Shading makes one side of it stronger,
+    // so the shape alone decides on the exact place.
+    let top = yellows[0];
+    for (const spot of yellows)
+      if (spot.score - spot.strength < top!.score - top!.strength) top = spot;
+    for (const {candidate, score} of yellows) {
+      const apart = Math.hypot(candidate.x - top!.candidate.x, candidate.y - top!.candidate.y);
+      if (score >= bestScore || apart > 3 * radiusAt(candidate.x, candidate.y)) continue;
+      bestScore = score;
+      bestHue = YELLOW;
+      best = candidate;
+    }
     return {best, bestHue};
   }
 }
