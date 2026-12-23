@@ -232,11 +232,12 @@ schätzt Blickrichtung und Neigung aus den Spielfeldecken. Ziehen dreht den Tisc
 zwei Finger ändern den Zoom. Auch bei pausiertem Video lassen sich Blickwinkel und Einzelbild wechseln.
 
 Der 3D-Tisch wird aus dem Tischprofil aufgebaut. Die Stangen laufen durch Lager in den Seitenwänden.
-Unter „3D-Tisch gestalten“ wählst du den Tisch und änderst die Farben von Korpus, Rahmen und
-Spielfeld für die laufende Sitzung. Der Browser lädt Three.js bei Bedarf. Ohne WebGL 2 übernimmt eine einfachere Canvas-Ansicht.
+Unter „3D-Tisch gestalten“ wählst du den Tisch. Der Browser lädt Three.js bei Bedarf. Ohne WebGL 2
+übernimmt eine einfachere Canvas-Ansicht.
 
-„Klassisch“, „Leonhart“ und „Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`.
-„Garlando“ und „Tornado“ haben eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
+„Leonhart“ ist der Standard mit grünen Längsseiten und dunkelgrauen Stirnseiten. „Leonhart“ und
+„Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`. „Garlando“ und „Tornado“ haben
+eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
 Ein Wechsel zwischen diesen Maßen baut Simulator und Analyse neu auf und öffnet die Quelle an
 derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Während einer Aufnahme
 oder Trainingsserie ist der Wechsel gesperrt.
@@ -458,7 +459,7 @@ Bei vertauschter Längs- und Querseite hilft „Drehen“.
 Torwartstangen, die Teamfarben und einen farbigen Ball. Die App richtet diese groben Punkte an den Kanten im
 Bild aus, stellt den Tisch um und öffnet die Aufnahme an derselben Stelle. Eine gespeicherte
 Kalibrierung bleibt, bis du die neue speicherst. Für Bonzini fehlen eigene Maße, die App rechnet dann
-mit dem allgemeinen Tisch.
+mit denen von Leonhart.
 
 Unter „Mehr“ › „KI einrichten“ trägst du deinen [API-Key](https://console.mistral.ai/api-keys) ein und
 wählst das Modell. Mit „Neue Aufnahmen ohne Nachfrage erkennen“ fragt die App das Modell bei

@@ -197,15 +197,18 @@ export class CanvasTable {
       const outside = (b.x - a.x) * (eye.y - a.y) - (b.y - a.y) * (eye.x - a.x) < 0;
       if (!outside) continue;
       const panel = [a, b, bottom[j]!, bottom[i]!];
-      this.fill(
-        panel,
-        this.wallGradient(a, b, bottom[i]!, [
-          [0, style === 'classic' ? '#352112' : trim],
-          [0.16, this.appearance.wood],
-          [0.78, this.appearance.wood],
-          [1, '#080e13'],
-        ]),
-      );
+      const panelColor = style === 'leonhart' && a.y !== b.y ? trim : wood;
+      if (style === 'leonhart') this.fill(panel, panelColor);
+      else
+        this.fill(
+          panel,
+          this.wallGradient(a, b, bottom[i]!, [
+            [0, trim],
+            [0.16, panelColor],
+            [0.78, panelColor],
+            [1, '#080e13'],
+          ]),
+        );
       const stripe = (z: number, height: number, color: string) => {
         this.fill(
           [
@@ -217,21 +220,7 @@ export class CanvasTable {
           color,
         );
       };
-      if (style === 'leonhart') {
-        stripe(-D * 0.58, 10, accent);
-        stripe(-D * 0.66, 3, '#cfdddf');
-        if (a.y === b.y) {
-          this.fill(
-            [
-              point(L * 0.09, a.y, D * 0.13),
-              point(L * 0.91, a.y, D * 0.13),
-              point(L * 0.91, a.y, -D * 0.47),
-              point(L * 0.09, a.y, -D * 0.47),
-            ],
-            trim,
-          );
-        }
-      } else if (style === 'garlando') {
+      if (style === 'garlando') {
         stripe(-D * 0.13, 21, accent);
         stripe(-D * 0.31, 5, trim);
       } else if (style === 'tornado') {
@@ -255,43 +244,32 @@ export class CanvasTable {
           this.stroke([slot(-0.07, -0.63), slot(0.07, -0.63)], trim, 5);
         }
       }
-      if (style === 'classic') {
-        for (let j = 1; j < 48; j++) {
-          const z = H - ((H + D) * j) / 48;
-          this.stroke(
-            [
-              {...a, z},
-              {...b, z: z + Math.sin(j) * 4},
-            ],
-            j % 2 ? '#ffffff0d' : '#19080218',
-            1 + (j % 4),
-          );
-        }
+      if (style !== 'leonhart') {
+        stripe(-D * 0.78, 3, '#65717c');
+        stripe(-D * 0.85, 10, '#070b11');
       }
-      stripe(-D * 0.78, 3, '#65717c');
-      stripe(-D * 0.85, 10, '#070b11');
     }
 
     // Top surround and reveal faces, clipped by the playing surface on the near side.
     this.fill(outer, trim);
-    if (style !== 'classic') {
+    if (style !== 'leonhart') {
       for (const y of [-t * 0.76, W + t * 0.76]) {
-        this.stroke([point(-d, y, H), point(L + d, y, H)], style === 'leonhart' ? accent : wood, 4);
-      }
-      for (const x of [0, L]) {
-        const at = (u: number, y: number) => point(x + (x === 0 ? -1 : 1) * u * d, y, H);
-        if (style === 'garlando') this.fill([at(0, 0), at(1, 0), at(1, W), at(0, W)], wood);
-        for (const [a, b] of [
-          [0, mouth.min],
-          [mouth.max, W],
-        ]) {
-          if (style === 'ullrich')
-            this.fill([at(0.1, a + 10), at(0.9, a + 10), at(0.9, b - 10), at(0.1, b - 10)], wood);
-          this.stroke([at(0.82, a + 12), at(0.82, b - 12)], accent, 5);
-        }
+        this.stroke([point(-d, y, H), point(L + d, y, H)], wood, 4);
       }
     }
-    this.stroke(outer, '#626b74', 2, true);
+    for (const x of [0, L]) {
+      const at = (u: number, y: number) => point(x + (x === 0 ? -1 : 1) * u * d, y, H);
+      if (style === 'garlando') this.fill([at(0, 0), at(1, 0), at(1, W), at(0, W)], wood);
+      for (const [a, b] of [
+        [0, mouth.min],
+        [mouth.max, W],
+      ]) {
+        if (style === 'ullrich')
+          this.fill([at(0.1, a + 10), at(0.9, a + 10), at(0.9, b - 10), at(0.1, b - 10)], wood);
+        if (style !== 'leonhart') this.stroke([at(0.82, a + 12), at(0.82, b - 12)], accent, 5);
+      }
+    }
+    this.stroke(outer, style === 'leonhart' ? trim : '#626b74', 2, true);
     ctx.save();
     this.path(rectangle(0, 0, L, W, H));
     ctx.clip();
@@ -319,12 +297,18 @@ export class CanvasTable {
       if (!cut) {
         this.fill(
           [a, b, {...b, z: goalHeight}, {...a, z: goalHeight}],
-          this.gradient(a, {...a, z: goalHeight}, [
-            [0, '#2b424e'],
-            [1, '#4d6876'],
-          ]),
+          style === 'leonhart'
+            ? trim
+            : this.gradient(a, {...a, z: goalHeight}, [
+                [0, '#2b424e'],
+                [1, '#4d6876'],
+              ]),
         );
-        this.stroke([a, {...a, z: goalHeight}, {...b, z: goalHeight}, b], '#444d55', 5);
+        this.stroke(
+          [a, {...a, z: goalHeight}, {...b, z: goalHeight}, b],
+          style === 'leonhart' ? trim : '#444d55',
+          5,
+        );
       }
     }
     this.fill(inner, this.appearance.surface);
@@ -394,17 +378,23 @@ export class CanvasTable {
       if (recessedGoal(this.profile)) {
         this.fill(
           [at(0, -half), at(0.55, -half), at(0.55, half), at(0, half)],
-          this.gradient(at(0, 0), at(0.55, 0), [
-            [0, '#4d6876'],
-            [1, '#283944'],
-          ]),
+          style === 'leonhart'
+            ? this.appearance.trim
+            : this.gradient(at(0, 0), at(0.55, 0), [
+                [0, '#4d6876'],
+                [1, '#283944'],
+              ]),
         );
         this.stroke(
           [at(0.02, -half - 4), at(0.55, -half - 4), at(0.55, half + 4), at(0.02, half + 4)],
-          toCss(color),
+          style === 'leonhart' ? TABLE_ACCENTS.leonhart : toCss(color),
           9,
         );
-        this.stroke([at(0.42, -half), at(0.42, half)], '#8097a0', 2);
+        this.stroke(
+          [at(0.42, -half), at(0.42, half)],
+          style === 'leonhart' ? TABLE_ACCENTS.leonhart : '#8097a0',
+          2,
+        );
       }
       if (!goals && style !== 'garlando' && style !== 'tornado') continue;
       this.stroke([at(depth, -121), at(depth, 121)], '#090e14', 38);
@@ -510,26 +500,23 @@ export class CanvasTable {
           this.disc(handle, D * 0.36, '#a5afb8');
           continue;
         }
-        for (let i = 1; i <= 8; i++) {
-          const y = start + ((handle.y - start) * i) / 9;
-          this.tube(at(y - side), at(y + side), 2.13 * D, [
-            [0, '#04080c'],
-            [1, '#131a23'],
-          ]);
-        }
-        for (const t of [0.06, 0.94]) {
-          const y = start + (handle.y - start) * t;
-          this.tube(
-            at(y - side * 3),
-            at(y + side * 3),
-            2.2 * D,
-            this.appearance.style === 'leonhart'
-              ? [
-                  [0, TABLE_ACCENTS.leonhart],
-                  [1, '#628222'],
-                ]
-              : plastic(style === 'garlando' ? WHITE : colors[rod.team]),
-          );
+        if (style !== 'leonhart') {
+          for (let i = 1; i <= 8; i++) {
+            const y = start + ((handle.y - start) * i) / 9;
+            this.tube(at(y - side), at(y + side), 2.13 * D, [
+              [0, '#04080c'],
+              [1, '#131a23'],
+            ]);
+          }
+          for (const t of [0.06, 0.94]) {
+            const y = start + (handle.y - start) * t;
+            this.tube(
+              at(y - side * 3),
+              at(y + side * 3),
+              2.2 * D,
+              plastic(style === 'garlando' ? WHITE : colors[rod.team]),
+            );
+          }
         }
       }
     }

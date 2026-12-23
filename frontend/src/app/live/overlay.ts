@@ -1,11 +1,11 @@
-import {tableCorners} from '../vision/calibration';
-import {formatNumber} from '../core/format';
-import type {Rgb} from '../vision/color';
-import {toCss} from '../vision/color';
-import type {FrameResult, TableProjection} from '../vision/frame-analyzer';
-import type {Point} from '../vision/geometry';
-import type {Lane, LaneKind} from '../vision/lanes';
-import type {TableProfile, Team} from '../vision/table';
+import { formatNumber } from '../core/format';
+import { tableCorners } from '../vision/calibration';
+import type { Rgb } from '../vision/color';
+import { toCss } from '../vision/color';
+import type { FrameResult, TableProjection } from '../vision/frame-analyzer';
+import type { Point } from '../vision/geometry';
+import type { Lane, LaneKind } from '../vision/lanes';
+import type { TableProfile, Team } from '../vision/table';
 
 /** Match rings on the table to the hint list even where several lane colours overlap. */
 export const LANE_CODES: Record<LaneKind, string> = {shot: 'S', bank: 'B', pass: 'P'};
@@ -25,8 +25,10 @@ export interface OverlayInput {
   profile: TableProfile;
   colors: Record<Team, Rgb>;
   trail: Point[];
-  /** Lanes and best positions; off leaves rods, figures and ball. Default on. */
+  /** Lanes and best positions; off leaves the field and rod axes. Default on. */
   lanes?: boolean;
+  /** Circles around detected figures and the ball. Default off. */
+  showDetectionCircles?: boolean;
 }
 
 /**
@@ -34,7 +36,15 @@ export interface OverlayInput {
  * processed frame; everything is drawn in frame pixels and scaled.
  */
 export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput): void {
-  const {result, projection, profile, colors, trail, lanes = true} = input;
+  const {
+    result,
+    projection,
+    profile,
+    colors,
+    trail,
+    lanes = true,
+    showDetectionCircles = false,
+  } = input;
   const canvas = ctx.canvas;
   const scale = canvas.width / projection.width;
   const px = (p: Point) => projection.toImage(p);
@@ -141,25 +151,26 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
   }
   ctx.restore();
 
-  for (const observation of result.rods) {
-    const {rod} = observation;
-    observation.figures.forEach((y, i) => {
-      const p = rodPx({x: rod.x, y});
-      const figureRadius = (profile.figureWidth / 2) * projection.pixelsPerMm({x: rod.x, y});
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, figureRadius, 0, Math.PI * 2);
-      ctx.lineWidth = line(2);
-      ctx.strokeStyle = 'white';
-      if (observation.seen[i] && !observation.raised) {
-        ctx.fillStyle = toCss(colors[rod.team]);
-        ctx.fill();
-      }
-      else {
-        ctx.setLineDash([line(4), line(3)]);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    });
+  if (showDetectionCircles) {
+    for (const observation of result.rods) {
+      const { rod } = observation;
+      observation.figures.forEach((y, i) => {
+        const p = rodPx({ x: rod.x, y });
+        const figureRadius = (profile.figureWidth / 2) * projection.pixelsPerMm({ x: rod.x, y });
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, figureRadius, 0, Math.PI * 2);
+        ctx.lineWidth = line(2);
+        ctx.strokeStyle = 'white';
+        if (observation.seen[i] && !observation.raised) {
+          ctx.fillStyle = toCss(colors[rod.team]);
+          ctx.fill();
+        } else {
+          ctx.setLineDash([line(4), line(3)]);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+    }
   }
 
   // Ball trail and ball
@@ -173,15 +184,20 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
   const ball = result.ball ?? result.tracked;
   if (ball) {
     const p = ballPx(ball);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, ballRadius * projection.pixelsPerMm(ball) + line(3), 0, Math.PI * 2);
-    ctx.strokeStyle = result.ball || result.estimatedPin || result.coveredBall ? '#ff9f43' : 'rgba(255, 159, 67, 0.5)';
-    ctx.lineWidth = line(3);
-    if (!result.ball) {
-      ctx.setLineDash([line(4), line(3)]);
+    if (showDetectionCircles) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, ballRadius * projection.pixelsPerMm(ball) + line(3), 0, Math.PI * 2);
+      ctx.strokeStyle =
+        result.ball || result.estimatedPin || result.coveredBall
+          ? '#ff9f43'
+          : 'rgba(255, 159, 67, 0.5)';
+      ctx.lineWidth = line(3);
+      if (!result.ball) {
+        ctx.setLineDash([line(4), line(3)]);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
-    ctx.stroke();
-    ctx.setLineDash([]);
     if (result.estimatedPin || result.coveredBall) {
       text(ctx, '≈', p, line(13), '#ffd089');
     }

@@ -22,11 +22,11 @@ export const BRAND_NAMES: Record<TableBrand, string | null> = {
 
 /**
  * The table style with the dimensions for this make. There are none for Bonzini yet, so it uses the
- * general table. Null if the model did not recognise the table.
+ * default table. Null if the model did not recognise the table.
  */
 export function styleOf(brand: TableBrand) {
   if (brand === 'other') return null;
-  return brand === 'bonzini' ? 'classic' : brand;
+  return brand === 'bonzini' ? 'leonhart' : brand;
 }
 
 /** Seen in the picture, in the order top left, top right, bottom right, bottom left. */

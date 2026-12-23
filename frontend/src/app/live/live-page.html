@@ -821,6 +821,18 @@
                 {{ cameraMode() ? 'Kamera bewegen' : 'Ball spielen' }}
               </button>
             }
+            <button
+              type="button"
+              [class.primary]="settings().showDetectionCircles"
+              [attr.aria-pressed]="settings().showDetectionCircles"
+              [disabled]="!calibrated() || calibrating()"
+              (click)="updateSettings({ showDetectionCircles: !settings().showDetectionCircles })"
+            >
+              <app-icon name="target" [size]="18"/>
+              {{
+                settings().showDetectionCircles ? 'Kreise ausblenden' : 'Kreise einblenden'
+              }}
+            </button>
             <button type="button" [disabled]="!replay.clip()" (click)="replayOpen.set(true)">
               <app-icon name="replay" [size]="18" />
               Replay
@@ -1025,7 +1037,12 @@
   </div>
 
   @if (replayOpen() && replay.clip(); as clip) {
-    <app-replay-dialog [clip]="clip" [profile]="profile" (closed)="replayOpen.set(false)" />
+    <app-replay-dialog
+      [clip]="clip"
+      [profile]="profile"
+      [showDetectionCircles]="settings().showDetectionCircles"
+      (closed)="replayOpen.set(false)"
+    />
   }
 
   <dialog #guide aria-labelledby="guide-title" class="guide">

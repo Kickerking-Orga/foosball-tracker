@@ -42,21 +42,6 @@ import {TABLE_NAMES, TABLE_STYLES, type TableStyle} from './table-styles';
         </button>
       }
     </div>
-    <div class="materials">
-      @for (item of parts; track item.id) {
-        <label>
-          <input type="color" [value]="appearance()[item.id]" (change)="change(item.id, $event)" />
-          {{ item.label }}
-        </label>
-      }
-      <button
-        type="button"
-        class="link small"
-        (click)="appearance.set(presets[appearance().style])"
-      >
-        Stilfarben zurücksetzen
-      </button>
-    </div>
   </details>`,
   styles: `
     :host {
@@ -69,7 +54,6 @@ import {TABLE_NAMES, TABLE_STYLES, type TableStyle} from './table-styles';
       color: var(--accent-strong);
       font-size: 0.82rem;
     }
-    .materials,
     .styles {
       display: flex;
       gap: 0.65rem;
@@ -100,21 +84,6 @@ import {TABLE_NAMES, TABLE_STYLES, type TableStyle} from './table-styles';
       color: var(--text-secondary);
       font-size: 0.82rem;
     }
-    label {
-      display: flex;
-      align-items: center;
-      gap: 0.45rem;
-      font-size: 0.86rem;
-    }
-    input[type='color'] {
-      height: 38px;
-      width: 42px;
-      cursor: pointer;
-      background: var(--surface-raised);
-      border-radius: var(--radius-sm);
-      padding: 3px;
-      border: 1px solid var(--border-strong);
-    }
   `,
 })
 export class TableMaterials {
@@ -127,11 +96,6 @@ export class TableMaterials {
   protected readonly presets = TABLE_STYLES;
   protected readonly names = TABLE_NAMES;
   protected readonly styles = Object.keys(TABLE_STYLES) as TableStyle[];
-  protected readonly parts = [
-    {id: 'wood', label: 'Korpus'},
-    {id: 'trim', label: 'Rahmen'},
-    {id: 'surface', label: 'Spielfeld'},
-  ] as const;
 
   constructor() {
     if (!this.choice.refocus) return;
@@ -146,9 +110,5 @@ export class TableMaterials {
   protected choose(style: TableStyle) {
     this.chosen.emit(style);
     this.choice.refocus = this.choice.reopen !== null;
-  }
-
-  protected change(id: Exclude<keyof TableAppearance, 'style'>, event: Event) {
-    this.appearance.update((s) => ({...s, [id]: (event.target as HTMLInputElement).value}));
   }
 }

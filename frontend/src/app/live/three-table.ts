@@ -115,23 +115,6 @@ function pitch(profile: TableProfile, {surface, style}: TableAppearance) {
   });
 }
 
-/** Long grain and growth rings. A luminance map keeps the user-selected wood tint editable. */
-function veneer() {
-  return texture(1024, 256, (ctx) => {
-    const pixels = ctx.createImageData(1024, 256);
-    for (let y = 0; y < 256; y++)
-      for (let x = 0; x < 1024; x++) {
-        const i = 4 * (y * 1024 + x);
-        const edge = y + Math.sin(x * 0.009 + y * 0.04) * 2 + Math.cos(x * 0.023 + y * 0.05);
-        const grain = Math.sin(edge * 1.17) + Math.sin(edge * 2.7) * 0.5 + Math.cos(edge * 0.18);
-        const value = 226 + grain * 11 + Math.sin(x * 5.7 + y * 21.6) * 7;
-        pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = value;
-        pixels.data[i + 3] = 255;
-      }
-    ctx.putImageData(pixels, 0, 0);
-  });
-}
-
 /** Two long studio lights, reflected along the polished shafts. */
 function chromeReflections() {
   const strip = texture(128, 128, (ctx) => {
@@ -158,7 +141,6 @@ export class ThreeTable {
   private readonly scene = new Scene();
   private readonly lens = new PerspectiveCamera();
   private view?: Camera;
-  private readonly grain = veneer();
   private readonly wood = new MeshPhongMaterial({shininess: 20});
   private readonly accent = new MeshPhongMaterial({shininess: 25});
   private readonly materials: Materials;
@@ -281,8 +263,6 @@ export class ThreeTable {
     if (this.style !== appearance.style) {
       this.style = appearance.style;
       this.surfaceColor = undefined;
-      this.wood.map = this.style === 'classic' ? this.grain : null;
-      this.wood.needsUpdate = true;
       this.accent.color.set(TABLE_ACCENTS[this.style]);
       // Replace only style-dependent geometry. Share materials, renderer, shadows and camera.
       const replace = (group: Group, geometry: Group) => {
@@ -353,7 +333,7 @@ export class ThreeTable {
 
   dispose(): void {
     const materials = new Set<Material>([this.accent]);
-    const textures = new Set<Texture>([this.reflection, this.background, this.grain]);
+    const textures = new Set<Texture>([this.reflection, this.background]);
     this.scene.traverse((obj) => {
       if (obj instanceof Mesh) {
         obj.geometry.dispose();

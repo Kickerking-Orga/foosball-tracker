@@ -1,4 +1,4 @@
-import {withTableHandedness, type Calibration} from '../vision/calibration';
+import { type Calibration, withTableHandedness } from '../vision/calibration';
 
 const CALIBRATION_KEY = 'foosball.calibration';
 const VIDEO_CALIBRATIONS_KEY = 'foosball.videoCalibrations';
@@ -21,8 +21,8 @@ export interface LiveSettings {
   trail: boolean;
   /** Master switch for lanes and best positions; the kinds above stay as chosen. */
   lines: boolean;
-  /** Beep when a straight shot from the ball's position would go in. */
-  gapSignal: boolean;
+  /** Draw circles around detected figures and the ball over the video. */
+  showDetectionCircles: boolean;
   /** Width of the analysed frame; larger finds the ball more reliably but costs time. */
   processingWidth: number;
 }
@@ -35,7 +35,7 @@ export const DEFAULT_SETTINGS: LiveSettings = {
   bestPositionCount: 3,
   trail: true,
   lines: true,
-  gapSignal: false,
+  showDetectionCircles: false,
   processingWidth: 480,
 };
 
@@ -95,7 +95,7 @@ export function loadVideoCalibration(key: string): Calibration | null {
 
 export function saveVideoCalibration(key: string, calibration: Calibration): void {
   const all = read<VideoCalibrations>(VIDEO_CALIBRATIONS_KEY) ?? {};
-  all[key] = {calibration, usedAt: Date.now()};
+  all[key] = { calibration, usedAt: Date.now() };
   const kept = Object.entries(all)
     .sort(([, a], [, b]) => b.usedAt - a.usedAt)
     .slice(0, MAX_VIDEO_CALIBRATIONS);
@@ -103,7 +103,11 @@ export function saveVideoCalibration(key: string, calibration: Calibration): voi
 }
 
 export function loadSettings(): LiveSettings {
-  return {...DEFAULT_SETTINGS, ...read<Partial<LiveSettings>>(SETTINGS_KEY)};
+  const settings = read<Partial<LiveSettings> & { gapSignal?: boolean }>(SETTINGS_KEY);
+  if (!settings || typeof settings !== 'object') return { ...DEFAULT_SETTINGS };
+  // Older installs persisted this removed sound toggle.
+  delete settings.gapSignal;
+  return { ...DEFAULT_SETTINGS, ...settings };
 }
 
 export function saveSettings(settings: LiveSettings): void {
@@ -122,8 +126,7 @@ function read<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : null;
-  }
-  catch {
+  } catch {
     return null;
   }
 }

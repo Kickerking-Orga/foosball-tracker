@@ -9,6 +9,7 @@ import {
   Material,
   Mesh,
   Path,
+  PlaneGeometry,
   Shape,
   SphereGeometry,
   TorusGeometry,
@@ -18,7 +19,7 @@ import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {FigureShape, Rod, TableProfile, Team} from '../vision/table';
 import {bumperSeat, counterDepth, recessedGoal, shaft} from './simulator-camera';
-import type {TableStyle} from './table-styles';
+import {DEFAULT_TABLE_STYLE, type TableStyle} from './table-styles';
 
 export interface Materials {
   glazing: Material;
@@ -82,7 +83,7 @@ class Parts {
 export function sidePanel(
   profile: TableProfile,
   thickness: number,
-  style: TableStyle = 'classic',
+  style: TableStyle = DEFAULT_TABLE_STYLE,
 ): BufferGeometry {
   const {
     length: L,
@@ -126,7 +127,11 @@ export function sidePanel(
   return panel;
 }
 
-export function cabinet(profile: TableProfile, m: Materials, style: TableStyle = 'classic'): Group {
+export function cabinet(
+  profile: TableProfile,
+  m: Materials,
+  style: TableStyle = DEFAULT_TABLE_STYLE,
+): Group {
   const parts = new Parts();
   const {length: L, width: W, goalWidth: G, rodHeight, rodDiameter: D} = profile;
   const {
@@ -138,20 +143,41 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
   } = profile.cabinet;
   const lining = Math.min(t * 0.1, 2);
   const length = L + 2 * d;
+  const endPanel = style === 'leonhart' ? m.trim : m.wood;
+  const goalMaterial = style === 'leonhart' ? m.trim : m.goal;
   parts.box(m.trim, L / 2, W / 2, -F / 2, L, W, F);
   for (const side of [-1, 1]) {
     const y = side === -1 ? 0 : W;
     const outer = y + side * t;
     parts.add(m.wood, sidePanel(profile, t - lining, style), 0, side === -1 ? -lining : outer, 0);
     parts.add(m.liner, sidePanel(profile, lining, style), 0, side === -1 ? 0 : W + lining, 0);
-    parts.box(m.trim, L / 2, y + (side * t) / 2, H + 1, length + 2, t + 2, 5, 2);
     if (style === 'leonhart') {
-      parts.box(m.accent, L / 2, y + side * t * 0.76, H + 4, length - 16, 3.4, 1);
-      parts.box(m.accent, L / 2, outer, -F * 0.58, length, 2, 10);
-      parts.box(m.liner, L / 2, outer, -F * 0.66, length, 2, 3);
-      // A contrasting inset panel behind the handles.
-      parts.box(m.trim, L / 2, outer, -F * 0.17, L * 0.82, 4, F * 0.6, 2);
-    } else if (style === 'ullrich') {
+      // The long rails expose their cut faces when viewed from either end.
+      const offset = 0.1;
+      for (const [x, rotation] of [
+        [-d - offset, -Math.PI / 2],
+        [L + d + offset, Math.PI / 2],
+      ] as const) {
+        parts.add(
+          m.trim,
+          new PlaneGeometry(H + F, t).rotateY(rotation),
+          x,
+          y + (side * t) / 2,
+          (H - F) / 2,
+        );
+      }
+    }
+    parts.box(
+      m.trim,
+      L / 2,
+      y + (side * t) / 2,
+      H + 1,
+      length + 2,
+      t + 2,
+      5,
+      2,
+    );
+    if (style === 'ullrich') {
       parts.box(m.wood, L / 2, y + side * t * 0.8, H + 4, length - 20, 6, 1);
       for (const x of [L * 0.22, L * 0.78]) {
         parts.box(m.dark, x, y, -F * 0.45, L * 0.17, 1, F * 0.37);
@@ -188,11 +214,11 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
         parts.box(m.steel, x, outer + side * 12, -F * 0.22, 30, 8, 52, 4);
         parts.box(m.dark, x, outer + side * 16, -F * 0.22, 23, 3, 6);
       }
-    } else {
-      parts.box(m.steel, L / 2, y + side * t * 0.8, H + 3.6, length - 14, 1.8, 0.7);
     }
-    parts.box(m.trim, L / 2, outer, -F * 0.87, length, 3, 12, 1);
-    parts.box(m.steel, L / 2, outer, -F * 0.79, length, 2, 2);
+    if (style !== 'leonhart') {
+      parts.box(m.trim, L / 2, outer, -F * 0.87, length, 3, 12, 1);
+      parts.box(m.steel, L / 2, outer, -F * 0.79, length, 2, 2);
+    }
     for (const rod of profile.rods) {
       // A bearing has two flanges. Their open centre sits on the rod, below the top rail.
       for (const [face, normal] of [
@@ -237,18 +263,15 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
     const x = side === -1 ? 0 : L;
     const middle = x + (side * d) / 2;
     const team = side === -1 ? 'home' : 'away';
-    parts.box(m.wood, middle, W / 2, -F / 2, d, W, F);
-    parts.box(m.goal, middle, W / 2, 0.5, d, G, 1);
-    parts.box(m.goal, x + side * (d - 4), W / 2, h / 2, 8, G, h);
+    parts.box(endPanel, middle, W / 2, -F / 2, d, W, F);
+    parts.box(goalMaterial, middle, W / 2, 0.5, d, G, 1);
+    parts.box(goalMaterial, x + side * (d - 4), W / 2, h / 2, 8, G, h);
     for (const dir of [-1, 1]) {
       const cheek = (W - G) / 2;
       const cy = W / 2 + (dir * (G + cheek)) / 2;
-      parts.box(m.wood, middle, cy, H / 2, d, cheek, H);
+      parts.box(endPanel, middle, cy, H / 2, d, cheek, H);
       parts.box(m.trim, middle, cy, H + 1, d, cheek, 5, 2);
-      if (style === 'leonhart') {
-        parts.box(m.accent, x + side * d * 0.9, cy, H + 4, 4, cheek, 1);
-        parts.box(m.accent, x + side * d, cy, -F * 0.58, 2, cheek, 10);
-      } else if (style === 'ullrich') {
+      if (style === 'ullrich') {
         parts.box(m.wood, middle, cy, H + 4, d * 0.79, cheek * 0.9, 3, 1);
         parts.box(m.accent, x + side * d * 0.82, cy, H + 6, 6, cheek * 0.83, 1);
       } else if (style === 'garlando') {
@@ -259,7 +282,7 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
         parts.box(m.steel, x + side * (d + 2), cy, -F * 0.22, 2, cheek, 5);
       }
       parts.box(
-        m.team[team],
+        style === 'leonhart' ? m.accent : m.team[team],
         x + side * d * 0.275,
         W / 2 + dir * (G / 2 + 4),
         H + 4,
@@ -274,10 +297,20 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
     // Keep the recessed keeper's swing clear. Conventional goal walls instead have a
     // solid lintel and a continuous cap above the mouth.
     if (recessedGoal(profile)) {
-      parts.box(m.glazing, x + side * d * 0.275, W / 2, h + 2, d * 0.55, G, 4);
+      if (style !== 'leonhart')
+        parts.box(m.glazing, x + side * d * 0.275, W / 2, h + 2, d * 0.55, G, 4);
       parts.box(m.trim, x + side * d * 0.775, W / 2, (h + H) / 2, d * 0.45, G, H - h);
       parts.box(m.trim, x + side * d * 0.775, W / 2, H + 1, d * 0.45, G, 5, 2);
-      parts.box(m.team[team], x + side * d * 0.55, W / 2, H + 4, 10, G + 18, 3, 1);
+      parts.box(
+        style === 'leonhart' ? m.accent : m.team[team],
+        x + side * d * 0.55,
+        W / 2,
+        H + 4,
+        10,
+        G + 18,
+        3,
+        1,
+      );
     } else {
       parts.box(m.liner, middle, W / 2, (h + H) / 2, d, G, H - h);
       parts.box(style === 'garlando' ? m.wood : m.trim, middle, W / 2, H + 1, d, G, 5, 2);
@@ -299,7 +332,10 @@ export function cabinet(profile: TableProfile, m: Materials, style: TableStyle =
 }
 
 /** A continuous moulded shell with rounded rectangular sections from toe to collar. */
-export function playerBody(shape: FigureShape, style: TableStyle = 'classic'): BufferGeometry {
+export function playerBody(
+  shape: FigureShape,
+  style: TableStyle = DEFAULT_TABLE_STYLE,
+): BufferGeometry {
   const {chestWidth: w, footWidth: f, footDepth: d, pivotToFoot: h, headAbovePivot: head} = shape;
   const rings = [
     [-h, f * 0.87, d * 0.87],
@@ -364,7 +400,7 @@ export function playingRod(
   rod: Rod,
   m: Materials,
   paint: Material,
-  style: TableStyle = 'classic',
+  style: TableStyle = DEFAULT_TABLE_STYLE,
 ): Group {
   const parts = new Parts();
   const [far, handle] = shaft(profile, rod, 0);
@@ -419,20 +455,25 @@ export function playingRod(
     );
     if (side < 0) geometry.rotateX(Math.PI);
     parts.add(style === 'garlando' ? m.team[rod.team] : m.rubber, geometry, 0, gripStart, 0);
-    for (const u of [0.07, 0.9])
-      parts.cylinder(
-        style === 'leonhart' ? m.accent : style === 'garlando' ? m.liner : m.team[rod.team],
-        0,
-        gripStart + side * grip * u,
-        0,
-        D * 1.1,
-        5,
-      );
-    for (let i = 0; i < 8; i++) {
-      const ring = new TorusGeometry(D * (i === 0 || i === 7 ? 0.98 : 1.02), 0.9, 5, 18).rotateX(
-        Math.PI / 2,
-      );
-      parts.add(m.dark, ring, 0, gripStart + side * grip * (0.25 + i * 0.075), 0);
+    if (style !== 'leonhart') {
+      for (const u of [0.07, 0.9])
+        parts.cylinder(
+          m.liner,
+          0,
+          gripStart + side * grip * u,
+          0,
+          D * 1.1,
+          5,
+        );
+      for (let i = 0; i < 8; i++) {
+        const ring = new TorusGeometry(
+          D * (i === 0 || i === 7 ? 0.98 : 1.02),
+          0.9,
+          5,
+          18,
+        ).rotateX(Math.PI / 2);
+        parts.add(m.dark, ring, 0, gripStart + side * grip * (0.25 + i * 0.075), 0);
+      }
     }
   }
   for (const sign of [-1, 1]) {
