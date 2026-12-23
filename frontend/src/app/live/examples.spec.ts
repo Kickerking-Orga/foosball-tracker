@@ -1,6 +1,10 @@
+import {HttpClient} from '@angular/common/http';
+import {TestBed} from '@angular/core/testing';
+import {of, throwError, type Observable} from 'rxjs';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {TABLE, tableForStyle, TORNADO, GARLANDO} from '../vision/active-table';
-import {EXAMPLES, exampleFrom, initialStyle} from './examples';
+import {AuthStore} from '../core/auth';
+import {EXAMPLES, exampleFrom, ExampleLibrary, initialStyle} from './examples';
 import type {GoalChapter, Pose, ScanMessage, ScanRequest} from './goal-chapters';
 import {VideoIndex} from './video-index';
 
@@ -13,6 +17,42 @@ describe('local examples', () => {
     expect(tableForStyle(initialStyle('?example=tor'))).toBe(TORNADO);
     expect(tableForStyle(initialStyle('?example=tor&table=garlando'))).toBe(GARLANDO);
     expect(initialStyle('')).toBe('leonhart');
+  });
+});
+
+describe('example library', () => {
+  const load = (user: object | null, answer: Observable<unknown>) => {
+    const get = vi.fn(() => answer);
+    TestBed.configureTestingModule({
+      providers: [
+        {provide: AuthStore, useValue: {user: () => user}},
+        {provide: HttpClient, useValue: {get}},
+      ],
+    });
+    return {items: TestBed.inject(ExampleLibrary).load(), get};
+  };
+  // No example server on this computer.
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError())));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('offers the recordings from Nextcloud after signing in', async () => {
+    const video = '/api/examples/tor.mp4?signature=1';
+    const examples = [
+      {id: 'tor', bytes: 9, video, calibration: null},
+      {id: 'unknown', bytes: 9, video, calibration: null},
+    ];
+    const [item, ...rest] = await load({id: 1}, of({examples})).items;
+    expect(rest).toEqual([]);
+    expect(item).toMatchObject({title: 'Tornado · Spredeman / Moore', youtube: 'vNVKCG_mbvc'});
+    expect(item!.video).toBe(location.origin + video);
+  });
+
+  it('stays empty without an account or without a connection', async () => {
+    const {items, get} = load(null, of({examples: []}));
+    expect(await items).toEqual([]);
+    expect(get).not.toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    expect(await load({id: 1}, throwError(() => new Error())).items).toEqual([]);
   });
 });
 

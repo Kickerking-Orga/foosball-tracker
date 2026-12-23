@@ -63,7 +63,11 @@ export async function askMistral(
     throw new MistralError('Mistral ist nicht erreichbar. Prüfe die Internetverbindung.');
   }
   if (response.status === 401 || response.status === 403)
-    throw new MistralError('Mistral lehnt den API-Key ab. Prüfe ihn unter „KI einrichten“.');
+    throw new MistralError(
+      url === MISTRAL_URL
+        ? 'Mistral lehnt den API-Key ab. Prüfe ihn unter „KI einrichten“.'
+        : 'Deine Anmeldung ist abgelaufen. Melde dich unter „Konto“ neu an.',
+    );
   if (response.status === 402 || response.status === 429)
     throw new MistralError(
       'Zu viele Anfragen oder das Guthaben bei Mistral ist aufgebraucht. Versuche es später erneut.',

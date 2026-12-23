@@ -30,12 +30,18 @@ import { READER_MODELS, TableReader } from './table-reader';
             type="password"
             autocomplete="off"
             spellcheck="false"
-            [placeholder]="reader.devKey() ? 'Auf diesem Rechner schon hinterlegt' : ''"
+            [placeholder]="
+              reader.devKey()
+                ? 'Auf diesem Rechner schon hinterlegt'
+                : reader.serverKey()
+                  ? 'Mit deinem Konto schon freigeschaltet'
+                  : ''
+            "
             [value]="reader.settings().key"
           />
         </label>
         <p class="muted small">
-          Den Schlüssel erstellst du unter
+          Mit Anmeldung unter „Konto“ brauchst du keinen eigenen Schlüssel. Sonst erstellst du ihn unter
           <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener"
             >console.mistral.ai</a
           >. Er bleibt unverschlüsselt in diesem Browser und geht nur an Mistral. Richte ihn auf

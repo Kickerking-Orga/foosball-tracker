@@ -12,6 +12,12 @@ import {TABLE_STYLES} from './table-styles';
 import {MistralError} from './mistral';
 import {TableReader} from './table-reader';
 
+const TORNADO_EXAMPLE = {
+  ...EXAMPLES.find(({id}) => id === 'tor')!,
+  video: '/examples/tor.mp4',
+  calibration: null,
+};
+
 afterEach(() => vi.restoreAllMocks());
 
 function host() {
@@ -56,7 +62,7 @@ it('gives the simulator and the analysis the figures of the chosen table', async
   tornado['practice'].session.set(null);
 
   // An example goes on with the same speed and view.
-  tornado['openExample'](EXAMPLES.find((example) => example.id === 'tor')!);
+  tornado['openExample'](TORNADO_EXAMPLE);
   tornado['slowMotion'].set(2);
   tornado['playbackRate'].set(0.5);
   tornado['compare'].set(false);
@@ -81,7 +87,7 @@ describe('table read by a vision model', () => {
   ];
   const saved = {corners: square, homeColor: {r: 1, g: 2, b: 3}, awayColor: {r: 4, g: 5, b: 6}};
   const blank = () => ({data: new Uint8ClampedArray(64 * 36 * 4), width: 64, height: 36});
-  const example = EXAMPLES.find(({id}) => id === 'tor')!;
+  const example = TORNADO_EXAMPLE;
 
   afterEach(() => localStorage.clear());
 

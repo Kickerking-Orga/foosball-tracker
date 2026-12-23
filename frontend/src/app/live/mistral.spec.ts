@@ -26,6 +26,8 @@ it('sends the picture with the key and reads the text after the thoughts', async
 it('explains a refused key and a missing connection', async () => {
   reply(401, { detail: 'Unauthorized' });
   await expect(askMistral('', 1, 'm', 'falsch')).rejects.toThrow('API-Key');
+  reply(401, {});
+  await expect(askMistral('', 1, 'm', 'alt', '/api/mistral')).rejects.toThrow('Anmeldung');
   reply(429, {});
   await expect(askMistral('', 1, 'm', 'k')).rejects.toThrow('Zu viele Anfragen');
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));

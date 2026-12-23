@@ -23,6 +23,7 @@ backend/data/
 /api/.subversion/
 /api/.env*
 !/api/.env.example
+!/api/.env.testing
 /api/bootstrap/cache/
 /api/storage/
 /release/

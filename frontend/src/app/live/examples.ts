@@ -1,9 +1,12 @@
+import {HttpClient} from '@angular/common/http';
 import {computed, inject, Injectable, InjectionToken, isDevMode, signal} from '@angular/core';
+import {firstValueFrom} from 'rxjs';
+import {AuthStore} from '../core/auth';
 import {tableForStyle} from '../vision/active-table';
 import type {LivePage} from './live-page';
 import {DEFAULT_TABLE_STYLE, TABLE_STYLES, type TableStyle} from './table-styles';
 
-/** Local library metadata only. Opening a title seeks to a useful camera view.
+/** Library metadata only, the recordings are not part of the app. Opening a title seeks to a useful camera view.
  * No recording ID or labelled ball positions reach the analyser. */
 export interface Example {
   id: string;
@@ -11,6 +14,13 @@ export interface Example {
   style: TableStyle;
   start: number;
   youtube?: string;
+}
+
+/** An example whose recording is available. */
+export interface LibraryExample extends Example {
+  video: string;
+  calibration: string | null;
+  bytes?: number;
 }
 
 export const EXAMPLES: readonly Example[] = [
@@ -56,7 +66,7 @@ export const EXAMPLES: readonly Example[] = [
 
 export function exampleFrom(search: string) {
   const id = new URLSearchParams(search).get('example');
-  return isDevMode() ? EXAMPLES.find((item) => item.id === id) : undefined;
+  return EXAMPLES.find((item) => item.id === id);
 }
 
 export function initialStyle(search: string): TableStyle {
@@ -65,6 +75,51 @@ export function initialStyle(search: string): TableStyle {
   return style && Object.hasOwn(TABLE_STYLES, style)
     ? (style as TableStyle)
     : (exampleFrom(search)?.style ?? DEFAULT_TABLE_STYLE);
+}
+
+/** Recordings from the example server on this computer or, signed in, from Nextcloud. */
+@Injectable({providedIn: 'root'})
+export class ExampleLibrary {
+  private readonly auth = inject(AuthStore);
+  private readonly http = inject(HttpClient);
+  readonly items = signal<readonly LibraryExample[]>([]);
+
+  async load(): Promise<readonly LibraryExample[]> {
+    const items = (isDevMode() && (await this.local())) || (await this.online());
+    this.items.set(items);
+    return items;
+  }
+
+  private async local(): Promise<LibraryExample[] | null> {
+    const folder = location.origin + '/examples/';
+    try {
+      const manifest = await (await fetch(folder + 'calibrations/index.json')).json();
+      if (manifest?.local !== true) return null;
+    } catch {
+      return null;
+    }
+    return EXAMPLES.map((item) => ({
+      ...item,
+      video: folder + item.id + '.mp4',
+      calibration: folder + 'calibrations/' + item.id + '.json',
+    }));
+  }
+
+  private async online(): Promise<LibraryExample[]> {
+    if (!this.auth.user()) return [];
+    type Answer = {examples: Pick<LibraryExample, 'id' | 'video' | 'calibration' | 'bytes'>[]};
+    try {
+      const {examples} = await firstValueFrom(this.http.get<Answer>('/api/examples'));
+      return EXAMPLES.flatMap((item) => {
+        const found = examples.find(({id}) => id === item.id);
+        // The worker that decodes the recording needs a complete address.
+        const video = found && new URL(found.video, location.origin).href;
+        return found ? [{...item, ...found, video: video!}] : [];
+      });
+    } catch {
+      return [];
+    }
+  }
 }
 
 /** The table picked in this tab. It stays selected while other pages are open. */

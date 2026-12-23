@@ -161,7 +161,7 @@
         </div>
       </section>
 
-      @if (library() && !practice.live()) {
+      @if (library.items().length && !practice.live()) {
         <div class="example-strip">
           <label>
             Beispiele
@@ -172,9 +172,12 @@
               (change)="chooseExample(libraryPicker.value)"
             >
               <option value="" disabled>Video auswählen</option>
-              @for (example of examples; track example.id) {
+              @for (example of library.items(); track example.id) {
                 <option [value]="example.id" [selected]="example.id === selectedExample()?.id">
                   {{ example.title }}
+                  @if (example.bytes; as bytes) {
+                    ({{ formatNumber(bytes / 1e6, 0) }} MB)
+                  }
                 </option>
               }
             </select>

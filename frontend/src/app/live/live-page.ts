@@ -1,5 +1,6 @@
-import { afterNextRender, Component, computed, DestroyRef, effect, type ElementRef, inject, Injector, isDevMode, signal, untracked, viewChild } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, type ElementRef, inject, Injector, signal, untracked, viewChild } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { AuthStore } from '../core/auth';
 import { formatNumber } from '../core/format';
 import { SceneService, type VideoScene } from '../core/scene-service';
 import { ScoutingStore } from '../core/scouting-store';
@@ -27,7 +28,7 @@ import { CalibrationPanel } from './calibration-panel';
 import { CalibrationSession } from './calibration-session';
 import { Calibrator } from './calibrator';
 import { canRecordClips, PictureRecorder } from './clip-recorder';
-import { type Example, exampleFrom, EXAMPLES, LIVE_PROFILE, TableChoice } from './examples';
+import { exampleFrom, ExampleLibrary, type LibraryExample, LIVE_PROFILE, TableChoice } from './examples';
 import { FrameStepper } from './frame-stepper';
 import { GameAnalysis, saveAnalysedGame } from './game-analysis';
 import { GamePanel } from './game-panel';
@@ -126,7 +127,6 @@ export class LivePage {
   protected readonly profile = inject(LIVE_PROFILE);
   protected readonly choice = inject(TableChoice);
   private readonly router = inject(Router);
-  protected readonly examples = EXAMPLES;
   // Align the YouTube link with the displayed frame time at whole-second boundaries.
   protected readonly seconds = (time: number) => Math.floor(time + 0.005);
 
@@ -168,8 +168,9 @@ export class LivePage {
     this.paused.set(false);
     if (this.index.status() === 'queued') this.index.resume();
   }
-  protected readonly library = signal(false);
-  protected readonly selectedExample = signal<Example | null>(null);
+  private readonly auth = inject(AuthStore);
+  protected readonly library = inject(ExampleLibrary);
+  protected readonly selectedExample = signal<LibraryExample | null>(null);
   protected readonly preparingFile = signal(false);
   private exampleRequest?: AbortController;
 
@@ -428,19 +429,20 @@ export class LivePage {
     const {reopen} = this.choice;
     this.choice.reopen = null;
     if (reopen) afterNextRender(() => reopen(this));
-    if (isDevMode())
-      afterNextRender(() => {
-        const current = reopen ? undefined : exampleFrom(location.search);
-        if (current) {
-          this.library.set(true);
-          this.openExample(current);
-        } else {
-          void fetch('/examples/calibrations/index.json')
-            .then((response) => response.json())
-            .then((manifest) => this.library.set(manifest?.local === true))
-            .catch(() => {});
-        }
-      });
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(async () => {
+      const wanted = reopen ? undefined : exampleFrom(location.search);
+      const items = await this.library.load();
+      if (!wanted || destroyRef.destroyed || this.source()) return;
+      const item = items.find(({id}) => id === wanted.id);
+      if (item) this.openExample(item);
+      else
+        this.notice.set({
+          text: this.auth.user()
+            ? 'Dieses Beispielvideo ist gerade nicht verfügbar.'
+            : 'Beispielvideos öffnest du nach der Anmeldung unter „Konto“.',
+        });
+    });
 
     effect(() => {
       const sim = this.simulator(),
@@ -586,7 +588,7 @@ export class LivePage {
       onCleanup(() => void lock?.release());
     });
 
-    inject(DestroyRef).onDestroy(() => {
+    destroyRef.onDestroy(() => {
       this.practice.dispose();
       this.stopSource();
       this.replay.dispose();
@@ -927,11 +929,11 @@ export class LivePage {
   }
 
   protected chooseExample(id: string) {
-    if (EXAMPLES.some((item) => item.id === id))
+    if (this.library.items().some((item) => item.id === id))
       location.assign((this.training ? '/training' : '/') + '?example=' + encodeURIComponent(id));
   }
 
-  private openExample(item: Example): void {
+  private openExample(item: LibraryExample): void {
     this.stopSource();
     const controller = new AbortController();
     this.exampleRequest = controller;
@@ -940,7 +942,7 @@ export class LivePage {
     document.title = item.title + ' · Kicker Tracker';
     const video = this.videoRef().nativeElement;
     const name = item.id + '.mp4';
-    const url = new URL('/examples/' + name, location.origin).href;
+    const url = item.video;
     const key = 'example|' + name;
     this.calibrationKey = key;
     this.videoFile.set({ key, name });
@@ -966,9 +968,10 @@ export class LivePage {
         } else {
           // The example library can supply ordinary, editable measurements.
           // They are never applied to a different upload, even one with the same name.
-          const preset = (await fetch('/examples/calibrations/' + item.id + '.json', { signal })
-            .then((response) => (response.ok ? response.json() : null))
-            .catch(() => null)) as Calibration | null;
+          const preset = (item.calibration &&
+            (await fetch(item.calibration, { signal })
+              .then((response) => (response.ok ? response.json() : null))
+              .catch(() => null))) as Calibration | null;
           if (signal.aborted) return;
           if (isComplete(preset)) this.calibration.set(this.withPitch(preset));
           else this.detectTable();
@@ -1426,7 +1429,7 @@ export class LivePage {
   protected onVideoError(): void {
     if (this.source()?.kind !== 'file' || !this.videoRef().nativeElement.error) return;
     const message = this.selectedExample()
-      ? 'Beispiel nicht verfügbar. Lokale Dateien in frontend/examples/videos/ und Beispielserver prüfen.'
+      ? 'Beispiel nicht verfügbar. Lade die Seite neu oder wähle ein anderes.'
       : 'Video nicht lesbar. Öffne eine andere Datei, etwa ein MP4- oder WebM-Video.';
     this.stopSource();
     this.error.set(message);

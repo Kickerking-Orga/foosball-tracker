@@ -1,4 +1,6 @@
-import { computed, Injectable, isDevMode, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { computed, effect, inject, Injectable, isDevMode, signal } from '@angular/core';
+import { AuthStore } from '../core/auth';
 import { READING_SIZE, type TableReading } from '../vision/ai-table';
 import { loadReaderSettings, saveReaderSettings, type ReaderSettings } from './live-storage';
 import { askMistral, MISTRAL_URL } from './mistral';
@@ -11,6 +13,8 @@ export const READER_MODELS = [
 
 /** The example server on this computer adds the key itself, see `proxy.examples.mjs`. */
 const DEV_URL = '/mistral';
+/** So does our server for signed-in accounts, see `api/app/TableReader.php`. */
+const SERVER_URL = '/api/mistral';
 
 /** A saved model that is no longer offered gives way to the default. */
 function initialSettings(): ReaderSettings {
@@ -19,16 +23,28 @@ function initialSettings(): ReaderSettings {
   return { key: '', automatic: false, ...saved, model: model.id };
 }
 
-/** Reads make and position of the table with a vision model, using the key of the user. */
+/** Reads make and position of the table with a vision model, using the key of the user or a shared one. */
 @Injectable({ providedIn: 'root' })
 export class TableReader {
+  private readonly auth = inject(AuthStore);
   readonly settings = signal(initialSettings());
   readonly devKey = signal(false);
-  readonly ready = computed(() => !!this.settings().key || this.devKey());
+  readonly serverKey = signal(false);
+  readonly ready = computed(() => !!this.settings().key || this.devKey() || this.serverKey());
   /** Read every new source without asking. The user has to allow that. */
   readonly automatic = computed(() => this.ready() && this.settings().automatic);
 
   constructor() {
+    const http = inject(HttpClient);
+    effect((onCleanup) => {
+      this.serverKey.set(false);
+      if (!this.auth.user()) return;
+      const request = http.get<boolean>(SERVER_URL).subscribe({
+        next: (enabled) => this.serverKey.set(enabled === true),
+        error: () => undefined,
+      });
+      onCleanup(() => request.unsubscribe());
+    });
     if (isDevMode())
       fetch(DEV_URL + '/v1/models')
         .then((response) =>
@@ -60,7 +76,8 @@ export class TableReader {
     );
     const { key, model } = this.settings();
     const picture = canvas.toDataURL('image/jpeg', 0.92);
-    const url = key ? MISTRAL_URL : DEV_URL;
-    return (await askMistral(picture, aspect, model, key || null, url)).reading;
+    if (key) return (await askMistral(picture, aspect, model, key, MISTRAL_URL)).reading;
+    const [token, url] = this.devKey() ? [null, DEV_URL] : [this.auth.token(), SERVER_URL];
+    return (await askMistral(picture, aspect, model, token, url)).reading;
   }
 }

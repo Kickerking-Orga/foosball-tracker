@@ -146,6 +146,10 @@ die App nicht; sie weist nur beim Anlegen darauf hin.
 | `POST`         | `/api/teams/join`                                                     | Beitreten mit `code` (Groß-/Kleinschreibung egal); unbekannter Code 404                                                                                   |
 | `POST`         | `/api/teams/{id}/code`                                                | Neuer Beitrittscode, der alte gilt nicht mehr; nur der Besitzer (sonst 403)                                                                               |
 | `DELETE`       | `/api/teams/{id}/members/{userId}`                                    | Mitglied entfernen (Besitzer) oder selbst austreten; der Besitzer nur als Letzter (sonst 409), dann wird das Team gelöscht                                |
+| `GET` | `/api/examples` | Beispielvideos mit Größe und Links zu Video und Kalibrierung, 12 Stunden gültig |
+| `GET` | `/api/examples/{datei}` | Beispielvideo oder Kalibrierung über einen dieser Links, auch in Abschnitten (`Range`) |
+| `GET` | `/api/mistral` | `true`, wenn der Server einen Schlüssel für die Tischerkennung hat |
+| `POST` | `/api/mistral/v1/chat/completions` | Tischbild an Mistral weiterreichen, nur Mistral 5 Nano und Flash, mit Limit je Konto (429) |
 
 Die Datenendpunkte erfordern ein Bearer-Token (`POST /api/auth/register`, `/api/auth/login`). IDs vergibt das Gerät;
 mit `deleted: true` dürfen Name, Titel, Bereich und Text leer sein, der Server speichert sie ohnehin leer;
@@ -192,6 +196,17 @@ php -S 127.0.0.1:8090 public/index.php
 Der Dev-Server leitet `/api` an Port 8090 weiter. Der integrierte PHP-Server dient nur der
 lokalen Entwicklung. Als bisherige Alternative startet `cd backend && ./gradlew bootRun`
 den Java-Dienst mit H2 auf demselben Port.
+
+### Videobeispiele online
+
+Nach der Anmeldung unter „Konto“ stehen auf der Live-Seite unter „Beispiele“ acht Aufnahmen mit Dateigröße,
+gespeicherter Kalibrierung und Link zum YouTube-Original an der aktuellen Stelle. Ohne Konto bleiben sie
+verborgen, weil die Rechte an den YouTube-Aufnahmen bei deren Urhebern liegen. Die Voranalyse lädt das
+ganze Video. Bei bis zu 1,2 GB solltest du dafür im WLAN sein.
+
+Die Dateien liegen in Nextcloud im Ordner `Kicker-Tracker-Beispiele`. Er ist nur zum Lesen für das technische
+Konto und die Lesegruppe freigegeben. Ein weiteres Beispiel braucht dort `<id>.mp4`, auf Wunsch die Kalibrierung
+`<id>.json`, und einen Eintrag in `frontend/src/app/live/examples.ts`.
 
 ### Lokale Videobeispiele
 
@@ -461,14 +476,17 @@ Bild aus, stellt den Tisch um und öffnet die Aufnahme an derselben Stelle. Eine
 Kalibrierung bleibt, bis du die neue speicherst. Für Bonzini fehlen eigene Maße, die App rechnet dann
 mit denen von Leonhart.
 
-Unter „Mehr“ › „KI einrichten“ trägst du deinen [API-Key](https://console.mistral.ai/api-keys) ein und
-wählst das Modell. Mit „Neue Aufnahmen ohne Nachfrage erkennen“ fragt die App das Modell bei
+Angemeldete Konten nutzen den Schlüssel des Servers, bis zu 30 Bilder je Stunde und Konto und 300 am Tag
+für alle zusammen. Ohne Konto trägst du unter „Mehr“ › „KI einrichten“ einen eigenen
+[API-Key](https://console.mistral.ai/api-keys) ein. Er hat Vorrang vor dem des Servers. Dort wählst du auch
+das Modell. Mit „Neue Aufnahmen ohne Nachfrage erkennen“ fragt die App das Modell bei
 jeder neuen Quelle ohne gespeicherte Kalibrierung. Ohne Schlüssel, ohne Netz oder bei einem Fehler
 bleibt die Erkennung im Browser.
 
-- Das Standbild geht direkt vom Browser an Mistral, auch wenn Personen darauf zu sehen sind. Kläre
+- Das Standbild geht an Mistral, auch wenn Personen darauf zu sehen sind. Mit eigenem Schlüssel schickt es
+  der Browser direkt, sonst reicht es der Server weiter, ohne es zu speichern. Kläre
   vorher, ob alle Beteiligten einverstanden sind.
-- Der Schlüssel liegt unverschlüsselt im Speicher dieses Browsers. Er wird nicht synchronisiert. Setze
+- Ein eigener Schlüssel liegt unverschlüsselt im Speicher dieses Browsers. Er wird nicht synchronisiert. Setze
   bei Mistral ein Ausgabenlimit und richte ihn auf fremden Geräten nicht ein.
 
 Welche Modelle das gut können, misst der [Modellvergleich](frontend/e2e/README.md#tischerkennung-mit-ki-modellen).
@@ -769,6 +787,8 @@ und gegebenenfalls im Browser. Das Plesk-Trafficlimit gilt auch für diesen Weg.
 - Die Zielordner `Spiele`, `Training` und `Clips` liegen unter `NEXTCLOUD_FOLDER`.
   Der Server vergibt Dateipfade anhand der UUID. Bestehende Dateien werden geschützt.
   Szenen aus Einzelbildern werden im Browser in MP4 oder WebM umgewandelt.
+- `MISTRAL_API_KEY` in derselben `.env` schaltet die Tischerkennung für angemeldete Konten frei. Der Schlüssel
+  verlässt den Server nur Richtung Mistral.
 - Nur das technische Konto benötigt Schreibrechte. Das Recht zur Weiterfreigabe bleibt
   deaktiviert. Die Lesegruppe erhält ausschließlich Leserechte. Zugangsdaten ausschließlich
   serverseitig in der privaten `.env` oberhalb von `public/` hinterlegen.
