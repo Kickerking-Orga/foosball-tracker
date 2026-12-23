@@ -6,6 +6,7 @@ const VIDEO_CALIBRATIONS_KEY = 'foosball.videoCalibrations';
 const MAX_VIDEO_CALIBRATIONS = 50;
 const SETTINGS_KEY = 'foosball.liveSettings';
 const SHORTCUTS_KEY = 'foosball.shortcuts';
+const READER_KEY = 'foosball.tableReader';
 
 /** Which lines are drawn, and the analysis resolution. */
 export interface LiveSettings {
@@ -37,6 +38,21 @@ export const DEFAULT_SETTINGS: LiveSettings = {
   showDetectionCircles: false,
   processingWidth: 480,
 };
+
+/** Access to the vision model. The key stays in this browser and is never synchronised. */
+export interface ReaderSettings {
+  key: string;
+  model: string;
+  automatic: boolean;
+}
+
+export function loadReaderSettings(): ReaderSettings | null {
+  return read<ReaderSettings>(READER_KEY);
+}
+
+export function saveReaderSettings(settings: ReaderSettings): void {
+  localStorage.setItem(READER_KEY, JSON.stringify(settings));
+}
 
 /** Only the default camera can take over the old calibration that had no device ID. */
 export function loadCalibration(deviceId?: string, migrateLegacy = false): Calibration | null {

@@ -1,6 +1,16 @@
 import {rodEndPoints, tableCorners} from './calibration';
 import {luminance, type FrameData} from './color';
-import {applyHomography, computeHomography, type Mat3, type Point} from './geometry';
+import {
+  applyHomography,
+  cameraOver,
+  computeHomography,
+  distance,
+  planeCamera,
+  projectFrom,
+  solveLinearSystem,
+  type Mat3,
+  type Point,
+} from './geometry';
 import type {TableProfile} from './table';
 
 /** Search range and grid step along the field (mm). */
@@ -92,36 +102,109 @@ function rodContrast(frame: FrameData, profile: TableProfile, field: Mat3): Floa
 }
 
 /**
- * Rod lines alone cannot determine the camera position along the rods. Estimate it from the
- * homography assuming square pixels and a centred lens. After shifting the image origin to the
- * principal point and multiplying the last row by the focal length, the first two columns are
- * orthogonal and equally long. Solve both constraints for focal length squared in least squares.
+ * Rod lines alone cannot determine the camera position along the rods. Take it from the field.
  * For a nearly orthographic view or an implausible estimate use the table centre.
  */
 function cameraPosition(frame: FrameData, field: Mat3, width: number) {
-  const [a, b, c, d, e, f, g, h] = field;
-  const perspective = g * g + h * h;
-  if (perspective * width * width < 1e-5) return {y: width / 2, z: 0};
-  const cx = frame.width / 2,
-    cy = frame.height / 2;
-  const ax = a - cx * g,
-    ay = d - cy * g,
-    bx = b - cx * h,
-    by = e - cy * h;
-  const aa = ax * ax + ay * ay,
-    bb = bx * bx + by * by,
-    ab = ax * bx + ay * by;
-  const focal2 = ((bb - aa) * (g * g - h * h) - 4 * ab * g * h) / (perspective * perspective);
-  if (focal2 <= 0) return {y: width / 2, z: 0};
-  const scale2 = (aa + bb + focal2 * perspective) / 2;
-  // Project the (negative) third column onto the unit table-width direction.
-  const y = -(bx * (c - cx) + by * (f - cy) + focal2 * h) / scale2;
-  const x = -(ax * (c - cx) + ay * (f - cy) + focal2 * g) / scale2;
-  // The remaining component of the translation vector is normal to the field.
-  const z = Math.sqrt(
-    Math.max(0, ((c - cx) ** 2 + (f - cy) ** 2 + focal2) / scale2 - x * x - y * y),
-  );
+  const camera = planeCamera(field, frame.width, frame.height);
+  if (!camera) return {y: width / 2, z: 0};
+  const {y, z} = cameraOver(camera);
   return {y: Math.abs(y - width / 2) < 2 * width ? y : width / 2, z};
+}
+
+/** The visible edges of the field must confirm the camera this closely (share of the frame width). */
+const FAR_EDGE_TOLERANCE = 0.012;
+/** Closer than this (share of the frame width) the marked field already fits the rods. Marking
+ * errors of up to one pixel in 960 stay below it. */
+const SAME_CAMERA_TOLERANCE = 0.002;
+/** The missing strip may be this much (mm) wider than the wall in front of it can cover. */
+const HIDDEN_TOLERANCE = 12;
+
+/**
+ * Largest distance between the marked corners and a field parallel to the rods. Parallel planes
+ * differ only by a shift along their common normal, whatever the optical centre. So a complete
+ * field is recognised even in a cropped picture.
+ */
+function parallelError(rods: Mat3, field: readonly Point[], seen: readonly Point[]): number {
+  const normal = [0, 0, 0].map(() => [0, 0, 0]);
+  const right = [0, 0, 0];
+  const base = field.map(({x, y}) =>
+    [0, 3, 6].map((k) => rods[k]! * x + rods[k + 1]! * y + rods[k + 2]!),
+  );
+  base.forEach(([x, y, w], i) => {
+    const {x: u, y: v} = seen[i]!;
+    for (const [row, error] of [
+      [[1, 0, -u], u * w! - x!],
+      [[0, 1, -v], v * w! - y!],
+    ] as const)
+      for (let j = 0; j < 3; j++) {
+        right[j]! += row[j]! * error;
+        for (let k = 0; k < 3; k++) normal[j]![k]! += row[j]! * row[k]!;
+      }
+  });
+  const [dx, dy, dw] = solveLinearSystem(normal, right);
+  return Math.max(
+    ...base.map(([x, y, w], i) =>
+      distance({x: (x! + dx!) / (w! + dw!), y: (y! + dy!) / (w! + dw!)}, seen[i]!),
+    ),
+  );
+}
+
+/**
+ * Seen at an angle, the cabinet wall nearest to the camera hides the foot of the field. The green
+ * then seems to end too early, which shortens every standing figure and shifts the ball near that
+ * wall. The rods lie above the walls, so they give the camera on their own. If the freely visible
+ * far edges confirm that camera, take the hidden ones from it as well. If more of the field were
+ * missing than the wall can cover, the rods do not fit this table.
+ * All points are normalised to a frame with this aspect ratio.
+ */
+export function floorCorners(
+  profile: TableProfile,
+  corners: readonly Point[],
+  rodEnds: readonly Point[] | undefined,
+  aspect: number,
+): Point[] {
+  if (rodEnds?.length !== 4) return [...corners];
+  const rods = computeHomography(
+    rodEndPoints(profile),
+    rodEnds.map((p) => ({x: p.x * aspect, y: p.y})),
+  );
+  const field = tableCorners(profile);
+  const seen = corners.map((p) => ({x: p.x * aspect, y: p.y}));
+  if (parallelError(rods, field, seen) < SAME_CAMERA_TOLERANCE * aspect) return [...corners];
+  const camera = planeCamera(rods, aspect, 1);
+  if (!camera) return [...corners];
+  const image = (p: Point) => {
+    const q = projectFrom(camera, p, -profile.rodHeight, aspect, 1);
+    return {x: q.x / aspect, y: q.y};
+  };
+  const floor = field.map(image);
+  const over = cameraOver(camera);
+  const {length, width, rodHeight, cabinet} = profile;
+  const shade = cabinet.wallHeight / (over.z + rodHeight - cabinet.wallHeight);
+  const toTable = computeHomography(floor, field);
+  let confirmed = shade > 0;
+  const result = corners.map((corner, i) => {
+    const edge = field[i]!;
+    const marked = applyHomography(toTable, corner);
+    // Where the corner belongs if only the edges next to the camera may end early.
+    const expected = {...edge};
+    for (const [axis, size] of [
+      ['x', length],
+      ['y', width],
+    ] as const) {
+      const inward = (at: number) => (edge[axis] > 0 ? size - at : at);
+      const beyond = -inward(over[axis]);
+      if (beyond <= 0) continue;
+      expected[axis] = marked[axis];
+      if (inward(marked[axis]) > beyond * shade + HIDDEN_TOLERANCE) confirmed = false;
+    }
+    const at = image(expected);
+    if (Math.hypot(corner.x - at.x, (corner.y - at.y) / aspect) >= FAR_EDGE_TOLERANCE)
+      confirmed = false;
+    return expected.x === edge.x && expected.y === edge.y ? corner : floor[i]!;
+  });
+  return confirmed ? result : [...corners];
 }
 
 /** Check an older calibration against the actual shaft contrasts in the new frame. */

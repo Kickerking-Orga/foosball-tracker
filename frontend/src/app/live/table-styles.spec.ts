@@ -5,13 +5,13 @@ import type {Point} from '../vision/geometry';
 import {LEONHART_PRO_TOURNAMENT as table} from '../vision/leonhart';
 import {suggestTableStyle} from './table-styles';
 
-function sample(rim: Rgb) {
+function sample(rim: Rgb, edge = 10) {
   // A green field with two rails, seen from above in either direction.
   const width = 300,
     height = 190;
   const frame: FrameData = {width, height, data: new Uint8ClampedArray(width * height * 4)};
   for (let y = 0; y < height; y++) {
-    const color = y >= 10 && y <= 180 ? {r: 78, g: 102, b: 83} : rim;
+    const color = y >= edge && y <= height - edge ? {r: 78, g: 102, b: 83} : rim;
     for (let x = 0; x < width; x++)
       frame.data.set([color.r, color.g, color.b, 255], (y * width + x) * 4);
   }
@@ -39,6 +39,12 @@ describe('table palette suggestion', () => {
     expect(suggestTableStyle(dark.frame, garlando, table)).toBeNull();
     expect(suggestTableStyle(dark.frame, tornado, table)).toBe('tornado');
     expect(suggestTableStyle(light.frame, tornado, table)).not.toBe('tornado');
+  });
+
+  it('still finds the rails when the calibration ends a few pixels inside them', () => {
+    const {frame, calibration} = sample({r: 176, g: 188, b: 195}, 4);
+    const teams = {homeColor: {r: 175, g: 32, b: 36}, awayColor: {r: 25, g: 47, b: 153}};
+    expect(suggestTableStyle(frame, {...calibration, ...teams}, table)).toBe('garlando');
   });
 
   it('uses the calibrated rails and figure colours independently of the home side', () => {

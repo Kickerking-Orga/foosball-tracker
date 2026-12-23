@@ -161,7 +161,7 @@
         </div>
       </section>
 
-      @if (library() && !practice.live()) {
+      @if (library.items().length && !practice.live()) {
         <div class="example-strip">
           <label>
             Beispiele
@@ -172,9 +172,12 @@
               (change)="chooseExample(libraryPicker.value)"
             >
               <option value="" disabled>Video auswählen</option>
-              @for (example of examples; track example.id) {
+              @for (example of library.items(); track example.id) {
                 <option [value]="example.id" [selected]="example.id === selectedExample()?.id">
                   {{ example.title }}
+                  @if (example.bytes; as bytes) {
+                    ({{ formatNumber(bytes / 1e6, 0) }} MB)
+                  }
                 </option>
               }
             </select>
@@ -289,6 +292,15 @@
           @if (n.openVideo) {
             <button type="button" class="link" (click)="fileInput.click()">Video öffnen</button>
           }
+        </p>
+      }
+      @if (!practice.session() && otherTable(); as style) {
+        <p class="hint small" role="status">
+          Das Bild sieht nach einem {{ tableNames[style] }}-Tisch aus. Maße und Figuren sind noch auf
+          {{ tableNames[choice.style()] }} eingestellt.
+          <button type="button" class="link" (click)="changeTable(style)">
+            Auf {{ tableNames[style] }} umstellen
+          </button>
         </p>
       }
 
@@ -711,6 +723,14 @@
                   <app-icon name="target" [size]="18" />
                   Kalibrieren
                 </button>
+                <button
+                  type="button"
+                  [disabled]="recognizing()"
+                  (click)="reader.ready() ? recognizeTable() : readerSetup.open()"
+                >
+                  <app-icon name="wand" [size]="18" />
+                  {{ recognizing() ? 'KI erkennt …' : 'Mit KI erkennen' }}
+                </button>
               }
             </div>
           } @else if (autoCalibrated()) {
@@ -781,6 +801,17 @@
               >
                 <app-icon name="wand" [size]="18" /> Tisch erkennen
               </button>
+              @if (calibrated()) {
+                <button
+                  type="button"
+                  [disabled]="calibrating() || autoCalibrating() || recognizing()"
+                  (click)="reader.ready() ? recognizeTable() : readerSetup.open()"
+                  title="Ein Modell von Mistral liest Hersteller und Lage des Tisches aus dem aktuellen Bild."
+                >
+                  <app-icon name="wand" [size]="18" />
+                  {{ recognizing() ? 'KI erkennt …' : 'Mit KI erkennen' }}
+                </button>
+              }
             }
             @if (simulator()) {
               <button
@@ -832,6 +863,13 @@
                     <app-icon name="cube" [size]="18" />
                     Im Simulator nachstellen
                     <span class="muted small">Stangen und Ball dieses Bildes aufstellen</span>
+                  </button>
+                }
+                @if (src.kind !== 'simulator') {
+                  <button type="button" (click)="readerSetup.open()">
+                    <app-icon name="wand" [size]="18" />
+                    KI einrichten
+                    <span class="muted small">Schlüssel und Modell für die Tischerkennung</span>
                   </button>
                 }
                 @if (canRecord && !clip.recording()) {
@@ -943,6 +981,7 @@
         <app-table-materials
           [(appearance)]="materials"
           [suggestion]="simulator() ? null : styleSuggestion()"
+          (chosen)="changeTable($event)"
         />
       }
       @switch (panel()) {
@@ -1041,7 +1080,7 @@
         </li>
         <li>
           <strong>Tisch ausrichten.</strong> Lass das ganze Spielfeld im Bild. Fehlen die Linien,
-          wähle „Kalibrieren“ und markiere Ecken, Stangen und Teamfarben.
+          wähle „Mit KI erkennen“ oder markiere unter „Kalibrieren“ Ecken, Stangen und Teamfarben.
         </li>
         <li>
           <strong>Spiel lesen.</strong> Unter „Analyse“ schaltest du Schüsse, Banden und Pässe
@@ -1084,4 +1123,6 @@
     </label>
     <button class="primary" type="button" (click)="guide.close()">Verstanden</button>
   </dialog>
+
+  <app-reader-setup #readerSetup (completed)="recognizeTable()" />
 </main>

@@ -3,9 +3,10 @@ import type {TableProfile} from '../vision/table';
 import type {TableStyle} from './table-styles';
 
 /** Unbranded decorative panels in field millimetres, shared by both renderers. */
-export function fieldInlays({length: L, width: W}: TableProfile, style: TableStyle) {
+export function fieldInlays({length: L, width: W, cabinet}: TableProfile, style: TableStyle) {
   const panels: {points: Point[]; color: string}[] = [];
-  if (style === 'garlando') {
+  const {cornerRamp} = cabinet;
+  if (style === 'garlando' && cornerRamp) {
     // White edge rails with bevelled corner inserts and an opening at each goal.
     const edge = 42;
     for (const side of [0, W]) {
@@ -16,10 +17,10 @@ export function fieldInlays({length: L, width: W}: TableProfile, style: TableSty
         points: [at(0, 0), at(L, 0), at(L, edge), at(0, edge)],
       });
       for (const x of [0, L]) {
-        const inner = x === 0 ? 168 : L - 168;
+        const inner = x === 0 ? cornerRamp - edge : L - cornerRamp + edge;
         panels.push({
           color: '#e5e6df',
-          points: [at(x, edge), at(inner, edge), at(x, 204)],
+          points: [at(x, edge), at(inner, edge), at(x, cornerRamp)],
         });
       }
     }

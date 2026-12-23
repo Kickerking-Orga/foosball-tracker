@@ -42,7 +42,7 @@ class Media
         return config('tracker.dav')."/remote.php/dav/files/$user/$root/$folder/$file->id.$file->extension";
     }
 
-    private function dav(string $method, string $url, array $headers = [], $stream = null)
+    public static function dav(string $method, string $url, array $headers = [], $stream = null)
     {
         $http = Http::withBasicAuth(config('tracker.user'), config('tracker.password'))
             ->withoutRedirecting()->connectTimeout(12)->timeout(180)->withHeaders($headers);
@@ -90,7 +90,7 @@ class Media
                     return $this->progress($row);
                 }
                 // A failed MOVE response may mean Nextcloud already committed the file.
-                $head = $this->dav('HEAD', $this->path($row));
+                $head = self::dav('HEAD', $this->path($row));
                 if ($head->successful()) {
                     abort_unless((int) $head->header('Content-Length') === $row->bytes, 409);
                     DB::table('media')->where('id', $id)->update(['complete' => true]);
@@ -133,10 +133,10 @@ class Media
             $dest = $this->path($file);
             $headers = ['Destination' => $dest, 'OC-Total-Length' => (string) $file->bytes];
             if ($part === 1) {
-                $mk = $this->dav('MKCOL', $url, $headers);
+                $mk = self::dav('MKCOL', $url, $headers);
                 abort_unless($mk->successful() || $mk->status() === 405, 502, 'Nextcloud konnte den Upload nicht anlegen.');
             }
-            $result = $this->dav('PUT', sprintf('%s/%05d', $url, $part),
+            $result = self::dav('PUT', sprintf('%s/%05d', $url, $part),
                 $headers + ['Content-Length' => (string) $length], $source);
             if ($result->status() === 404) {
                 DB::table('media')->where('id', $id)->update(['next' => 1, 'upload' => (string) Str::uuid()]);
@@ -144,9 +144,9 @@ class Media
             abort_unless($result->successful(), 502, 'Nextcloud konnte den Abschnitt nicht speichern.');
             $last = $remaining <= self::SIZE;
             if ($last) {
-                $move = $this->dav('MOVE', $url.'/.file', $headers + ['Overwrite' => 'F']);
+                $move = self::dav('MOVE', $url.'/.file', $headers + ['Overwrite' => 'F']);
                 abort_unless($move->successful(), $move->status() === 412 ? 409 : 502, 'Zusammenfügen fehlgeschlagen.');
-                $head = $this->dav('HEAD', $dest);
+                $head = self::dav('HEAD', $dest);
                 abort_unless($head->successful() && (int) $head->header('Content-Length') === $file->bytes, 502);
             }
             DB::table('media')->where('id', $id)->update(['next' => $part + 1, 'modified' => now(), 'complete' => $last]);
@@ -163,7 +163,7 @@ class Media
         if (! $file) {
             return response()->json(false);
         }
-        $head = $this->dav('HEAD', $this->path($file));
+        $head = self::dav('HEAD', $this->path($file));
 
         return response()->json($head->successful() && (int) $head->header('Content-Length') === $file->bytes);
     }
@@ -173,16 +173,22 @@ class Media
         $this->game($r, $id);
         $file = DB::table('media')->where(['id' => $id, 'kind' => 'game', 'complete' => true])->first();
         abort_unless($file, 404);
-        $res = $this->dav('GET', $this->path($file));
+        $res = self::dav('GET', $this->path($file));
         abort_unless($res->successful(), $res->status() === 404 ? 404 : 502);
 
-        return response()->stream(function () use ($res) {
+        return response()->stream(self::body($res), 200, ['Content-Type' => self::TYPES[$file->extension],
+            'Content-Length' => $file->bytes, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
+    /** Passes a file on in small pieces, so it never has to fit into memory. */
+    public static function body($res): \Closure
+    {
+        return function () use ($res) {
             $body = $res->toPsrResponse()->getBody();
             while (! $body->eof()) {
                 echo $body->read(65536);
             }
             $body->close();
-        }, 200, ['Content-Type' => self::TYPES[$file->extension], 'Content-Length' => $file->bytes,
-            'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+        };
     }
 }

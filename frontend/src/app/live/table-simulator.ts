@@ -85,6 +85,8 @@ const ROD_HIT = 12;
 /** The ball appears a moment after start so the detector can learn an empty table first. */
 const BALL_DELAY_MS = 400;
 const RESPAWN_DELAY_MS = 1000;
+/** Time a rod takes for a quarter-turn, like a controlled flick of the wrist (s). */
+const TURN_SECONDS = 0.08;
 
 type Drag =
   | { kind: 'ball'; samples: { p: Point; t: number }[] }
@@ -117,7 +119,11 @@ export class TableSimulator {
   private readonly offsets: number[];
   private previousOffsets: number[];
   private raisedForward: boolean[] = [];
-  private holding?: { rod: number; tilt: number };
+  /** Current angle of each rod in quarter-turns, on its way to the standing or raised position. */
+  private turns: number[];
+  private holding?: {rod: number; tilt: number};
+  /** Angles taken over from a picture, each until its rod is turned by hand. */
+  private poses: number[] = [];
   private ball: Ball | null = null;
   private ballAt = 0;
   private drag: Drag | null = null;
@@ -134,6 +140,7 @@ export class TableSimulator {
     this.offsets = profile.rods.map(() => 0);
     this.previousOffsets = this.offsets.slice();
     this.raised = signal(profile.rods.map(() => false));
+    this.turns = profile.rods.map(() => 0);
     this.fitPoints = cabinetBounds(profile);
     this.renderer = new TableRenderer(profile, this.canvas);
     this.setView(view, true);
@@ -256,7 +263,9 @@ export class TableSimulator {
       ball && rod !== undefined && situation.tilts?.[rod] !== undefined
         ? { rod, tilt: situation.tilts[rod]! }
         : undefined;
-    this.ball = ball ? { ...this.clampToField(ball), vx: 0, vy: 0 } : null;
+    this.poses = situation.tilts?.slice() ?? [];
+    this.turns = this.profile.rods.map((rod) => this.targetTurn(rod));
+    this.ball = ball ? {...this.clampToField(ball), vx: 0, vy: 0} : null;
     this.ballAt = 0;
   }
 
@@ -285,6 +294,7 @@ export class TableSimulator {
 
   toggleRaised(index: number): void {
     if (this.holding?.rod === index) this.holding = undefined;
+    delete this.poses[index];
     this.raised.update((list) => list.map((up, i) => (i === index ? !up : up)));
   }
 
@@ -391,8 +401,21 @@ export class TableSimulator {
     }
     const previous = this.previousOffsets;
     this.previousOffsets = this.offsets.slice();
+    const previousTurns = this.turns;
+    this.turns = this.profile.rods.map((rod, i) => {
+      const left = this.targetTurn(rod) - previousTurns[i]!;
+      return previousTurns[i]! + Math.sign(left) * Math.min(Math.abs(left), dt / TURN_SECONDS);
+    });
     if (!this.ball || this.drag?.kind === 'ball' || this.holding) return;
-    const scoring = stepBall(this.profile, this.ball, dt, previous, this.offsets, this.raised());
+    const scoring = stepBall(
+      this.profile,
+      this.ball,
+      dt,
+      previous,
+      this.offsets,
+      this.turns,
+      previousTurns,
+    );
     if (scoring) {
       this.goals.update((scores) => ({ ...scores, [scoring]: scores[scoring] + 1 }));
       this.ball = null;
@@ -410,7 +433,7 @@ export class TableSimulator {
         offsets: this.offsets,
         raised: this.raised(),
         raisedForward: this.raisedForward,
-        tilts: this.holding ? this.profile.rods.map((rod) => this.angle(rod)) : undefined,
+        tilts: this.turns,
         ball: this.ball,
       },
       colors,
@@ -421,11 +444,11 @@ export class TableSimulator {
 
   // ---------- helpers ----------
 
-  private angle(rod: Rod): number {
+  private targetTurn(rod: Rod): number {
     const i = rod.index;
     return this.holding?.rod === i
       ? this.holding.tilt
-      : tilt(rod, this.raised()[i]!, this.raisedForward[i]);
+      : (this.poses[i] ?? tilt(rod, this.raised()[i]!, this.raisedForward[i]));
   }
 
   private figures(rod: Rod, index: number): number[] {
@@ -437,7 +460,7 @@ export class TableSimulator {
     const target = { ...field, z: 0 };
     let closest: Rod | undefined;
     for (const [i, rod] of this.profile.rods.entries()) {
-      const lean = this.angle(rod);
+      const lean = this.turns[i]!;
       const onFigure = this.figures(rod, i).some((y) =>
         this.camera.hides(target, ...figureBounds(this.profile, rod, y, lean), 6),
       );

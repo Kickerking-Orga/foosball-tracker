@@ -7,6 +7,25 @@ import {LiveTable} from './live-table';
 import {situationFrom, type Situation} from './situation';
 import {TableSimulator} from './table-simulator';
 
+it('takes over measured angles from a picture until a rod is turned by hand', () => {
+  const rods = TABLE.rods.map((rod) => ({
+    rod,
+    figures: rod.figures,
+    seen: rod.figures.map(() => true),
+    raised: false,
+    tilt: rod.index === 5 ? 0.4 : 0,
+  }));
+  const pose = situationFrom({rods, ball: null} as unknown as FrameResult, TABLE, 'live');
+  const simulator = new TableSimulator(TABLE, {azimuth: 90, elevation: 30, zoom: 1});
+  simulator.setSituation(pose);
+  const turn = () => simulator['targetTurn'](TABLE.rods[5]!);
+  expect(turn()).toBeCloseTo(-0.4);
+  simulator.toggleRaised(5);
+  expect(Math.abs(turn())).toBe(1);
+  simulator.toggleRaised(5);
+  expect(turn()).toBeCloseTo(0);
+});
+
 describe('paused 3D playback', () => {
   it('uses the displayed frame time and applies late seek corrections even at the same timestamp', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);

@@ -1,4 +1,5 @@
 import { SHAFT_WINDOW, type ShaftHold } from './shaft-hold';
+import { bridgeGap } from './ball-gap';
 import { restoreDeparture } from './departure';
 import { bridgeHeldBall, PASS_BUFFER } from './held-ball';
 import type { GameData } from '../core/models';
@@ -185,6 +186,7 @@ export class GoalCollector {
       bridgeHeldBall(this.poses, this.factor, this.profile);
     }
     this.shaft?.bridge(this.poses);
+    if (this.profile) bridgeGap(this.poses, this.factor, this.profile);
     const window = this.shaft ? SHAFT_WINDOW : 6;
     while (this.poses[0]!.time < time - window * this.factor) this.poses.shift();
     if (result.event?.kind === 'shot') {

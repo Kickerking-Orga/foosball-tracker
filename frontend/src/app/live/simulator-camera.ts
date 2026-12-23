@@ -1,5 +1,6 @@
 import {tableCorners, type Calibration} from '../vision/calibration';
 import {applyHomography, computeHomography, type Point} from '../vision/geometry';
+import {floorCorners} from '../vision/rod-calibration';
 import type {Rod, TableProfile} from '../vision/table';
 
 /**
@@ -26,7 +27,11 @@ export function sourceView(
   calibration: Calibration,
   aspect: number,
 ): CameraView {
-  const projection = computeHomography(tableCorners(profile), calibration.corners);
+  const {corners, rodEnds} = calibration;
+  const projection = computeHomography(
+    tableCorners(profile),
+    floorCorners(profile, corners, rodEnds, aspect),
+  );
   const x = profile.length / 2,
     y = profile.width / 2;
   const centre = applyHomography(projection, {x, y});

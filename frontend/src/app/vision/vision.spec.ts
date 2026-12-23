@@ -32,6 +32,7 @@ import {shotStyle} from './shot-style';
 import {TableMeasurement} from './table-measurement';
 import {ShotDetector} from './shot-detector';
 import {LEONHART_CONFIG, LEONHART_PRO_TOURNAMENT as table} from './leonhart';
+import {TORNADO} from './tournament-tables';
 import {centimetresToMillimetres, createProfile, type Rod} from './table';
 
 const rod = (index: number): Rod => table.rods[index]!;
@@ -938,6 +939,21 @@ describe('scouting', () => {
     expect(scouting.report().avgHoldShot).toBeCloseTo(2.2, 1);
   });
 
+  it('does not count the estimated place of a covered ball as time in control', () => {
+    const scouting = new Scouting(table, 'away');
+    const attack = rod(2);
+    const from = {x: attack.x - 25, y: 300};
+    const lanes = {rod: attack, lanes: []};
+    for (let t = 0; t < 1; t += 0.05)
+      scouting.add(frame(t, {ball: null, tracked: from, coveredBall: true, lanes}));
+    const event = {time: 1, speedKmh: 30, rod: attack, kind: 'shot' as const, bank: false};
+    scouting.add(frame(1.05, {event: {...event, from, to: {x: from.x - 250, y: 300}}}));
+    scouting.add(frame(3, {}));
+    const [shot] = scouting.snapshot().shots!;
+    expect(shot).toBeDefined();
+    expect(shot!.hold).toBeUndefined();
+  });
+
   it('keeps the shots of every rod, while the scouting views show the 3-man rod', () => {
     const scouting = new Scouting(table, 'away');
     const from = {x: rod(6).x - 30, y: 300};
@@ -1018,7 +1034,14 @@ describe('table measurement', () => {
     expect(defence.stroke).toBeCloseTo(378, -1);
     defence.figures!.forEach((y, k) => expect(Math.abs(y - [35, 267][k]!)).toBeLessThan(5));
     expect(defence.complete).toBe(true);
-    expect(measurement.configSnippet(LEONHART_CONFIG.rods)).toContain("role: 'defense'");
+    expect(measurement.configSnippet()).toContain("role: 'defense'");
+    // Rods without a measurement keep the dimensions of the table being measured.
+    const rows = new TableMeasurement(TORNADO).configSnippet().split('\n').slice(1, -1);
+    const configured = rows.map((row) => row.match(/figures: \[(.*)\]/)![1]!.split(',').length);
+    expect(configured).toEqual([3, 2, 3, 5, 5, 3, 2, 3]);
+    const [first] = rows.map((row) => row.match(/figures: \[(.*)\], stroke: (.*) }/)!);
+    const goalies = first![1]!.split(',').map((d) => +d + +first![2]! / 2);
+    goalies.forEach((y, i) => expect(y).toBeCloseTo(TORNADO.rods[0]!.figures[i]! / 10));
   });
 });
 

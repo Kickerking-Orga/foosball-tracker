@@ -129,6 +129,11 @@ export class CanvasTable {
     const ball = pose.ball && {...pose.ball, z: profile.ballDiameter / 2};
     this.drawShadows(pose, ball);
 
+    const drawBall = () => {
+      ctx.globalAlpha = pose.estimated ? 0.5 : 1;
+      this.sphere(ball!, ball!.z, ballColor);
+      ctx.globalAlpha = 1;
+    };
     let painted = !ball;
     for (const rod of this.rods) {
       const offset = pose.offsets[rod.index]!;
@@ -136,7 +141,7 @@ export class CanvasTable {
         pose.tilts?.[rod.index] ??
         tilt(rod, pose.raised[rod.index]!, pose.raisedForward?.[rod.index]);
       if (ball && !painted && this.hidesBall(rod, offset, lean, ball)) {
-        this.sphere(ball, ball.z, ballColor);
+        drawBall();
         painted = true;
       }
       this.drawRod(rod, offset);
@@ -144,7 +149,7 @@ export class CanvasTable {
       for (const y of rod.figures) this.drawFigure(rod, y + offset, lean, colors[rod.team]);
       ctx.globalAlpha = 1;
     }
-    if (ball && !painted) this.sphere(ball, ball.z, ballColor);
+    if (!painted) drawBall();
     ctx.restore();
     this.drawExtensions(pose, colors, true);
   }

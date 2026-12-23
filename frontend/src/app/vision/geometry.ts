@@ -64,7 +64,7 @@ export function invertMat3(m: Mat3): Mat3 {
 }
 
 /** Gaussian elimination with partial pivoting. */
-function solveLinearSystem(a: number[][], b: number[]): number[] {
+export function solveLinearSystem(a: number[][], b: number[]): number[] {
   const n = b.length;
   const m = a.map((row, i) => [...row, b[i]!]);
   for (let col = 0; col < n; col++) {
@@ -143,4 +143,73 @@ export function insideConvexPolygon(polygon: readonly Point[], p: Point): boolea
     }
   }
   return true;
+}
+
+/** Squared relative change of scale per mm. */
+const MIN_PERSPECTIVE = 2e-11;
+
+type Vec3 = readonly [number, number, number];
+
+/** A camera above a plane measured in mm: plane axes, normal and origin in camera coordinates. */
+export interface PlaneCamera {
+  focal: number;
+  x: Vec3;
+  y: Vec3;
+  /** Unit normal pointing to the camera's side of the plane. */
+  up: Vec3;
+  origin: Vec3;
+}
+
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/**
+ * Recovers the camera from the image of one plane, assuming square pixels and a centred lens.
+ * After shifting the image origin to the principal point and multiplying the last row by the
+ * focal length, the first two columns are orthogonal and equally long. Solve both constraints
+ * for the focal length squared in least squares. Null for a nearly orthographic view.
+ */
+export function planeCamera(m: Mat3, width: number, height: number): PlaneCamera | null {
+  const [g, h, i] = [m[6], m[7], m[8]];
+  const column = (k: number): Vec3 => [
+    m[k]! - (width / 2) * m[k + 6]!,
+    m[k + 3]! - (height / 2) * m[k + 6]!,
+    0,
+  ];
+  const [a, b, c] = [column(0), column(1), column(2)];
+  const perspective = g * g + h * h;
+  // Less than about 0.5 % change of scale over a whole metre cannot be measured.
+  if (perspective < MIN_PERSPECTIVE * i * i) return null;
+  const focal2 =
+    ((dot(b, b) - dot(a, a)) * (g * g - h * h) - 4 * dot(a, b) * g * h) / perspective ** 2;
+  if (!(focal2 > 0) || !Number.isFinite(focal2)) return null;
+  const focal = Math.sqrt(focal2);
+  const size = Math.sqrt((dot(a, a) + dot(b, b) + focal2 * perspective) / 2);
+  // The plane lies in front of the lens.
+  const scale = (i < 0 ? -1 : 1) / size;
+  const unit = (v: Vec3, depth: number): Vec3 => [v[0] * scale, v[1] * scale, focal * depth * scale];
+  const [x, y, origin] = [unit(a, g), unit(b, h), unit(c, i)];
+  const normal: Vec3 = [
+    x[1] * y[2] - x[2] * y[1],
+    x[2] * y[0] - x[0] * y[2],
+    x[0] * y[1] - x[1] * y[0],
+  ];
+  const side = dot(normal, origin) > 0 ? -1 : 1;
+  return {focal, x, y, up: [normal[0] * side, normal[1] * side, normal[2] * side], origin};
+}
+
+/** Where the camera stands over the plane. */
+export function cameraOver({x, y, up, origin}: PlaneCamera): {x: number; y: number; z: number} {
+  return {x: -dot(x, origin), y: -dot(y, origin), z: -dot(up, origin)};
+}
+
+/** Image of a point at height `z` above the plane. */
+export function projectFrom(
+  {focal, x, y, up, origin}: PlaneCamera,
+  p: Point,
+  z: number,
+  width: number,
+  height: number,
+): Point {
+  const at = (k: number) => x[k]! * p.x + y[k]! * p.y + up[k]! * z + origin[k]!;
+  return {x: (focal * at(0)) / at(2) + width / 2, y: (focal * at(1)) / at(2) + height / 2};
 }

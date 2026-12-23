@@ -1,4 +1,4 @@
-import { BallPigment } from './ball-pigment';
+import { BallPigment, onWarmSurface } from './ball-pigment';
 import { colorDistance, isWhitish, luminance, type FrameData, type Rgb } from './color';
 import type { Point } from './geometry';
 
@@ -11,6 +11,8 @@ export interface BallDetectorOptions {
   ballColor?: Rgb;
   /** A known pitch is more reliable than an introductory broadcast frame. */
   surfaceColor?: Rgb;
+  /** Frame pixels where a coloured emblem is printed on the field. */
+  emblem?: Uint8Array;
   colorTolerance: number;
   /** Minimum brightness change against the learned background. */
   minContrast: number;
@@ -104,7 +106,7 @@ export class BallDetector {
   private lightPitch = false;
   private previousRim: Point | null = null;
   private initialEdge: {point: Point; count: number} | null = null;
-  /** A stationary disk already partly behind a shaft at startup. Never a tracker measurement. */
+  /** A stationary disk partly behind a shaft without an observed approach. Never a tracker measurement. */
   get restingEdge(): Point | null {
     return this.initialEdge && this.initialEdge.count >= 3 ? this.initialEdge.point : null;
   }
@@ -128,7 +130,7 @@ export class BallDetector {
     private readonly fieldLines?: Uint8Array,
     private readonly teams?: readonly Rgb[],
   ) {
-    this.pigment = new BallPigment(fieldMask, options.ballColor, teams);
+    this.pigment = new BallPigment(fieldMask, options.ballColor, teams, options.emblem);
     this.candidates = new Uint8Array(width * height);
     this.previous = new Uint8Array(width * height);
     this.motion = new Uint8Array(width * height);
@@ -202,6 +204,8 @@ export class BallDetector {
     const colored = this.pigment.find(frame, expectedRadiusAt, predicted, this.motion);
     if (colored) {
       this.movingPixels = this.pigment.movingPixels;
+      if (!colored.length || !predicted)
+        this.repeatEdge(this.pigment.split(frame, expectedRadiusAt), priorEdge);
       return colored;
     }
     const bg = this.background;
@@ -290,7 +294,7 @@ export class BallDetector {
         !group.parts.some((part) => part.hasClearFieldPixel) ||
         !this.ballLike(group, radius, expectedArea) ||
         !this.hasSolidCore(group, radius, data) ||
-        (!ballColor && this.onWarmSurface(data, group, radius))
+        (!ballColor && onWarmSurface(frame, group, radius))
       ) {
         // Rejected highlights and uncovered lines would otherwise stay "new" for a long time.
         this.learn(group.parts, frame);
@@ -335,11 +339,14 @@ export class BallDetector {
     ) {
       matches.push(disc);
     }
-    if (!matches.length && edge && !ambiguous) {
-      const same = priorEdge && Math.hypot(edge.x - priorEdge.point.x, edge.y - priorEdge.point.y) <= 1.5;
-      this.initialEdge = {point: edge, count: same ? priorEdge.count + 1 : 1};
-    }
+    if (!matches.length && !ambiguous) this.repeatEdge(edge, priorEdge);
     return matches;
+  }
+
+  private repeatEdge(edge: Point | null, prior: {point: Point; count: number} | null): void {
+    if (!edge) return;
+    const same = prior && Math.hypot(edge.x - prior.point.x, edge.y - prior.point.y) <= 1.5;
+    this.initialEdge = {point: edge, count: same ? prior.count + 1 : 1};
   }
 
   /**
@@ -374,20 +381,6 @@ export class BallDetector {
       const r = radiusAt(g.x, g.y);
       return g.area >= Math.max(4, 0.2 * Math.PI * r * r) && g.area <= 3 * Math.PI * r * r;
     });
-  }
-
-  /** A coin or a ball held above the field can match the shape test. A surrounding
-   * patch of warm, reddish pixels is evidence for a hand rather than the pitch. */
-  private onWarmSurface(data: Uint8ClampedArray, p: Point, radius: number): boolean {
-    let warm = 0;
-    for (const [dx, dy] of DIRECTIONS) {
-      const x = Math.floor(p.x + dx * radius * 1.65);
-      const y = Math.floor(p.y + dy * radius * 1.65);
-      if (x < 0 || y < 0 || x >= this.width || y >= this.height) continue;
-      const j = (y * this.width + x) * 4;
-      if (data[j]! - data[j + 1]! > 18 && data[j + 1]! - data[j + 2]! > 6) warm++;
-    }
-    return warm >= DIRECTIONS.length / 3;
   }
 
   /** Green turf can be bright enough to pass an absolute white threshold.
@@ -536,7 +529,7 @@ export class BallDetector {
       clear < 7 ||
       spill > 4 ||
       contrast < 12 * 32 ||
-      this.onWarmSurface(data, { x, y }, radius)
+      onWarmSurface({ width: this.width, height: this.height, data }, { x, y }, radius)
     )
       return Infinity;
     return 0.15 + (12 - hits + spill) / 16;

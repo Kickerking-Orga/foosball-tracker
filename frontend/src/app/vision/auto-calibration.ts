@@ -1,7 +1,8 @@
 import {swapSides, tableCorners, turnCorners, orderCorners, type Calibration} from './calibration';
-import {luminance, type FrameData, type Rgb} from './color';
+import type {TableReading} from './ai-table';
+import {luminance, sampleColor, type FrameData, type Rgb} from './color';
 import {TableProjection} from './frame-analyzer';
-import {findRodEnds, rodAlignment} from './rod-calibration';
+import {findRodEnds, floorCorners, rodAlignment} from './rod-calibration';
 import {
   distance,
   computeHomography,
@@ -53,6 +54,8 @@ const MIN_EDGE_SHARE = 0.35;
 const MIN_CLEAN_SHARE = 0.15;
 /** A corner moves at most this far from the rough one (share of the frame diagonal). */
 const MAX_CORNER_SHIFT = 0.1;
+/** On average a vision model misses the rod ends by less than this (share of the frame width). */
+const MAX_READING_ERROR = 0.06;
 
 /**
  * Finds the four field corners in frame pixels, or null. Assumes the pitch covers the middle
@@ -101,6 +104,16 @@ export function findFieldCorners(frame: FrameData, profile?: TableProfile): Poin
   if (quad.length !== 4 || area(quad) < MIN_FIELD_SHARE * frame.width * frame.height) {
     return null;
   }
+  return outlineField(frame, quad, field, profile);
+}
+
+/** Moves a rough outline onto the edges of the field. Same result as `findFieldCorners`. */
+function outlineField(
+  frame: FrameData,
+  quad: Point[],
+  field: Rgb,
+  profile?: TableProfile,
+): Point[] | null {
   let refined = quad;
   for (const search of mutedGreen(field) ? EDGE_SEARCH : WIDE_EDGE_SEARCH) {
     refined = refineCorners(frame, refined, field, search * frame.width) ?? refined;
@@ -403,9 +416,89 @@ function visible(points: Point[]) {
  */
 export function autoCalibrate(frame: FrameData, profile: TableProfile): Calibration | null {
   const found = findFieldCorners(frame, profile);
-  if (!found) {
-    return null;
+  return found && fitTable(frame, profile, found);
+}
+
+/**
+ * Calibrates from the points a vision model read. They are some 10 to 40 px off in a 1280 px wide
+ * picture, far too much for a calibration, but close enough to snap to the edges of the field. The
+ * outline found without the model, the snapped points and the raw ones all compete; the best match
+ * with the shafts wins. The shafts do not show a shift along themselves, so at a similar match an
+ * outline from edges is worth more. Snapped to edges far from the model's rod ends, it is not.
+ */
+export function calibrateReading(
+  frame: FrameData,
+  profile: TableProfile,
+  {field, rodEnds, sideways, figures, ball}: TableReading,
+): Calibration | null {
+  const pixels = (p: Point) => ({x: p.x * frame.width, y: p.y * frame.height});
+  // Table order runs counter-clockwise on screen and starts with a long side.
+  const table = ([tl, tr, br, bl]: readonly Point[]) =>
+    (sideways ? [bl!, br!, tr!, tl!] : [tl!, bl!, br!, tr!]).map(pixels);
+  const seen = [field, rodEnds].filter((q) => q !== null).map(table);
+  const starts = [{start: findFieldCorners(frame, profile), trust: 1}];
+  for (const quad of seen) {
+    const color = medianColor(sampleInside(frame, quad, (r, g, b) => luminance(r, g, b) < 200));
+    starts.push({start: color && outlineField(frame, quad, color, profile), trust: 0.95});
+    starts.push({start: quad, trust: 0.9});
   }
+  const [first, second] = (figures ?? []).map(pixels).map((p) => sampleRgb(frame, p.x, p.y));
+  let best: Calibration | null = null;
+  let contrast = 0;
+  for (const {start, trust} of starts) {
+    try {
+      // The local outline may start at the other goal. Keep the one the reading calls the first.
+      const turned = start && seen[0] && meanDistance(start, seen[0]) > meanDistance(swapSides(start), seen[0]);
+      const corners = start && turned ? swapSides(start) : start;
+      const colors = first && second ? {home: first, away: second} : null;
+      const fit = corners && fitTable(frame, profile, corners, colors);
+      const ends = fit?.rodEnds;
+      if (
+        !ends ||
+        (trust < 1 &&
+          rodEnds &&
+          meanDistance(ends.map(pixels), table(rodEnds)) > MAX_READING_ERROR * frame.width)
+      )
+        continue;
+      const value = trust * rodAlignment(frame, profile, ends);
+      if (value > contrast) [best, contrast] = [fit, value];
+    } catch {
+      // Points on one line or crossed over give no projection.
+    }
+  }
+  const spot = ball && pixels(ball);
+  const color = spot && sampleColor(frame, spot.x, spot.y, 1);
+  return best && color && isTintedBall(color, best) ? {...best, ballColor: color} : best;
+}
+
+/**
+ * Yellow, orange and pink balls. The tracker looks for a white one by itself; a wrong colour would
+ * make it miss the ball, so a yellowish white, the pitch and the kits do not count.
+ */
+function isTintedBall(color: Rgb, {homeColor, awayColor}: Calibration): boolean {
+  const {r, g, b} = color;
+  return (
+    r > 110 &&
+    r > g - 10 &&
+    b < 0.57 * r &&
+    [homeColor, awayColor].every((kit) => !kit || rgbDistance(r, g, b, kit) > 60)
+  );
+}
+
+function meanDistance(a: readonly Point[], b: readonly Point[]): number {
+  return a.reduce((sum, p, i) => sum + distance(p, b[i]!), 0) / a.length;
+}
+
+/**
+ * Fits the rods to the field corners (frame pixels, table order) and reads the team colours, or
+ * takes the `known` ones if the two kits are too much alike for that.
+ */
+function fitTable(
+  frame: FrameData,
+  profile: TableProfile,
+  found: Point[],
+  known: Record<Team, Rgb> | null = null,
+): Calibration | null {
   const normalized = found.map((p) => ({x: p.x / frame.width, y: p.y / frame.height}));
   if (!visible(normalized)) return null;
   const first = distance(found[0]!, found[3]!);
@@ -426,7 +519,8 @@ export function autoCalibrate(frame: FrameData, profile: TableProfile): Calibrat
       }
     }
     if (misplacedKeeper(frame, profile, corners, rodEnds)) continue;
-    const colors = findTeamColors(frame, profile, {corners, rodEnds});
+    corners = floorCorners(profile, corners, rodEnds, frame.width / frame.height);
+    const colors = findTeamColors(frame, profile, {corners, rodEnds}) ?? known;
     if (colors) return {corners, rodEnds, homeColor: colors.home, awayColor: colors.away};
   }
   return null;

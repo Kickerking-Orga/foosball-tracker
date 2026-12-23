@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import {BlobSource, UrlSource, Input, MATROSKA, MP4, QTFF, VideoSampleSink, WEBM} from 'mediabunny';
+import {bridgeGap, gapCut} from './ball-gap';
 import {restoreDeparture} from './departure';
 import {bridgeHeldBall} from './held-ball';
 import {ShaftHold, SHAFT_WINDOW} from './shaft-hold';
@@ -52,7 +53,7 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       bankShots: false,
       passes: false,
     });
-    const shaft = new ShaftHold(profile, analyzer.projection, factor);
+    const shaft = new ShaftHold(profile, analyzer.camera, factor);
     const goals = new GoalCollector(factor, profile, shaft);
     const stats = new MatchStats(profile, data.training);
     let lastStats = -Infinity;
@@ -89,6 +90,7 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       bridgePass(poses, factor, profile.ballDiameter);
       bridgeHeldBall(poses, factor, profile);
       shaft.bridge(poses);
+      bridgeGap(poses, factor, profile);
       if (target !== undefined) {
         // Decode further only while the paused picture belongs to an unresolved hold.
         if (time >= target + 0.55 * factor && poses[shaft.cut(poses)]!.time > target) break;
@@ -102,7 +104,7 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
         last = time;
         const teams = goal || time - lastStats >= 3 ? stats.snapshot() : undefined;
         if (teams) lastStats = time;
-        const cut = goal ? poses.length : shaft.cut(poses);
+        const cut = goal ? poses.length : Math.min(shaft.cut(poses), gapCut(poses, factor));
         send({type: 'progress', time, frames, teams, poses: poses.splice(0, cut)});
         if (goal) send({type: 'goal', goal});
       }

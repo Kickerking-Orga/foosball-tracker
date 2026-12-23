@@ -40,6 +40,8 @@ export interface CabinetShape {
   /** Depth of the goal boxes behind the goal lines. */
   goalBoxDepth: number;
   wallHeight: number;
+  /** Rising corners that return the ball: how far they reach along each wall. */
+  cornerRamp?: number;
   /** Visible cabinet front below the field. */
   frontDepth: number;
   goalHeight: number;
@@ -53,6 +55,8 @@ export interface TableProfile {
   length: number;
   width: number;
   goalWidth: number;
+  /** Where the goals lie across the table, if not in the middle. */
+  mouth?: { min: number; max: number };
   ballDiameter: number;
   /** Width of a figure's foot across the table, used for blocking. */
   figureWidth: number;
@@ -64,6 +68,8 @@ export interface TableProfile {
   /** Printed field lines; players use them for orientation. */
   markings: FieldMarking[];
   markingWidth: number;
+  /** A coloured emblem in the middle of the field reaches this far (mm). */
+  emblemRadius?: number;
   cabinet: CabinetShape;
 }
 
@@ -83,7 +89,13 @@ export interface TableConfig {
   field: { length: number; width: number };
   goal: { width: number; height: number };
   ball: { diameter: number };
-  cabinet: { wallThickness: number; goalBoxDepth: number; wallHeight: number; frontDepth: number };
+  cabinet: {
+    wallThickness: number;
+    goalBoxDepth: number;
+    wallHeight: number;
+    frontDepth: number;
+    cornerRamp?: number;
+  };
   rodShape: { diameter: number; height: number; handleLength: number; farEndOverhang: number };
   figure: FigureShape;
   /** All eight rods from the home goal to the away goal. */
@@ -110,6 +122,8 @@ export interface MarkingsConfig {
   centerLine?: boolean;
   centerCircleRadius: number;
   kickOffSpotRadius: number;
+  /** Reach of a coloured emblem printed in the middle of the field. */
+  emblemRadius?: number;
   penaltyArea: { depth: number; width: number };
   goalArea: { depth: number; width: number };
   /** Arc in front of the penalty area; only the part outside the area is drawn. */
@@ -171,6 +185,7 @@ export function createProfile(config: TableConfig): TableProfile {
     }),
     markings: fieldMarkings(config.markings, length, width),
     markingWidth: config.markings.lineWidth,
+    emblemRadius: config.markings.emblemRadius,
     cabinet: {
       ...config.cabinet,
       goalHeight: config.goal.height,
@@ -304,7 +319,9 @@ export function targetGoalX(profile: TableProfile, team: Team): number {
 
 export function goalMouth(profile: TableProfile): { min: number; max: number } {
   const center = profile.width / 2;
-  return {min: center - profile.goalWidth / 2, max: center + profile.goalWidth / 2};
+  return (
+    profile.mouth ?? {min: center - profile.goalWidth / 2, max: center + profile.goalWidth / 2}
+  );
 }
 
 /** Outer toe arc plus the ball radius and 10% of its diameter for projection uncertainty. */

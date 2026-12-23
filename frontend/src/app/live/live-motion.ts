@@ -2,7 +2,7 @@ import type {FrameResult} from '../vision/frame-analyzer';
 import {RAISED_TILT} from '../vision/figure-detector';
 import {distance, type Point} from '../vision/geometry';
 import type {BallSample} from '../vision/shot-style';
-import type {Rod, TableProfile} from '../vision/table';
+import {goalMouth, type Rod, type TableProfile} from '../vision/table';
 import {tilt} from './simulator-camera';
 import {observedTilt, situationFrom, type Situation} from './situation';
 
@@ -11,11 +11,22 @@ const MIN_DELAY = 0.055;
 const MAX_INTERVAL_DELAY = 0.12;
 /** Let the renderer drain the longest presentation buffer when analysis stops. */
 export const LIVE_MOTION_MAX_DELAY = 0.18;
-const TURN_CONFIRM = 0.12;
+const TURN_CONFIRM = 0.08;
+/** Recorded turns are compared with the frames up to this many seconds before and after. */
+const TURN_WINDOW = 0.06;
+/** Smaller changes of the angle are mostly noise and get smoothed (quarter-turns). */
+const SLIGHT_TURN = 0.08;
+/** Turning on by 25° to 125° from frame to frame, twice in the same direction, is a fast spin. */
+const SPIN_MIN = 0.28;
+const SPIN_MAX = 1.4;
 const QUARTER_TURN = 0.09;
 const MAX_ROD_SPEED = 2200; // mm/s
 const MAX_BALL_SPEED = 20000; // mm/s, same limit as the tracker
 const MAX_OCCLUSION = 0.065;
+/** A ball that disappears rolls on for this long (s). Later a guess is worse than none. */
+const MAX_ROLL = 0.3;
+const ROLL_FRICTION = 900; // mm/s²
+const WALL_RESTITUTION = 0.6;
 
 interface Keyframe {
   time: number;
@@ -23,6 +34,8 @@ interface Keyframe {
   pose: Situation;
   goal: boolean;
   flight?: boolean;
+  /** The ball was not seen, see `rollOn`. The next observation replaces its position. */
+  guess?: boolean;
   outsideView?: boolean;
 }
 
@@ -30,10 +43,12 @@ interface RodState {
   position: number;
   jump?: {target: number; since: number};
   turn: number;
-  pendingTurn?: {target: number; since: number};
+  pendingTurn?: {target: number; since: number; step: number};
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+/** The same angle as `to`, a full turn away if that is the shorter way from `from` (quarter-turns). */
+const nearest = (to: number, from: number) => to + 4 * Math.round((from - to) / 4);
 const between = (a: Point, b: Point, t: number): Point => ({
   x: mix(a.x, b.x, t),
   y: mix(a.y, b.y, t),
@@ -46,7 +61,8 @@ const between = (a: Point, b: Point, t: number): Point => ({
  * call sample() on animation frames with the advancing stream clock. A short buffer
  * (55–120 ms, about one analysis interval) lets us interpolate actual observations.
  * During a pin we gradually reserve up to 180 ms to recover a blurred release once
- * the detector confirms the flight. Never extrapolate beyond the last pose.
+ * the detector confirms the flight. Never extrapolate beyond the last pose, except for a ball
+ * that has just gone out of sight, see `rollOn`.
  * Reset on source/calibration changes and explicit seeks, including short forward seeks.
  */
 export class LiveMotion {
@@ -56,7 +72,10 @@ export class LiveMotion {
   private lastPin = -Infinity;
   private suspended = false;
 
-  constructor(private readonly profile: TableProfile) {}
+  constructor(
+    private readonly profile: TableProfile,
+    private readonly live = true,
+  ) {}
 
   reset(): void {
     this.frames.length = 0;
@@ -78,6 +97,7 @@ export class LiveMotion {
     const last = this.frames.at(-1);
     const dt = last ? time - last.time : 0;
     const pose = situationFrom(frame, this.profile, 'live');
+    let guess = false;
     if (!last || dt < 0 || dt > MAX_GAP) {
       this.reset();
       this.rods = pose.offsets.map((position, i) => ({
@@ -133,31 +153,43 @@ export class LiveMotion {
           ? this.slide(rod, state, pose.offsets[i]!, previous, seen, time, dt)
           : previous;
         if (!observed) state.jump = undefined;
-        const target = seen ? pose.tilts![i]! : state.turn;
-        const partial = Math.abs(target) > 0 && Math.abs(target) < 1;
-        if (Math.abs(target - state.turn) < 0.035) {
-          state.pendingTurn = undefined;
-        } else if (partial && Math.abs(target - state.turn) < 0.28) {
+        const target = seen ? nearest(pose.tilts![i]!, state.turn) : state.turn;
+        const change = target - state.turn;
+        let pace = 0;
+        if (Math.abs(change) < 0.28) {
           // A moving foot passes through a series of different angles.
           // Debounce sudden reversals but accept small continuous turns.
-          state.turn = target;
+          const part = Math.abs(change) < SLIGHT_TURN ? 1 - Math.exp(-dt / 0.06) : 1;
+          state.turn = nearest(state.turn + part * change, 0);
           state.pendingTurn = undefined;
-        } else if (!state.pendingTurn || Math.abs(state.pendingTurn.target - target) > 0.25) {
-          state.pendingTurn = {target, since: time};
-        } else if (time - state.pendingTurn.since + Math.min(dt, 0.05) >= TURN_CONFIRM) {
-          state.turn = target;
-          state.pendingTurn = undefined;
+        } else {
+          const pending = state.pendingTurn;
+          const step = pending ? nearest(target, pending.target) - pending.target : change;
+          if (pending && Math.abs(step) > 0.25 && Math.sign(step) === Math.sign(pending.step)) {
+            // Turning on in the same direction is a fast spin, not a misreading.
+            pace = step;
+            state.turn = nearest(target, 0);
+            state.pendingTurn = {target, since: time, step};
+          } else if (!pending || Math.abs(step) > 0.25) {
+            state.pendingTurn = {target, since: time, step};
+          } else if (time - pending.since + Math.min(dt, 0.05) >= TURN_CONFIRM) {
+            state.turn = nearest(target, 0);
+            state.pendingTurn = undefined;
+          }
         }
         pose.raised[i] = Math.abs(state.turn) >= RAISED_TILT;
         pose.raisedForward![i] = pose.raised[i] && Math.sign(state.turn) === tilt(rod, true, true);
         const angle = last.pose.tilts![i]!;
-        pose.tilts![i] =
-          angle +
-          Math.sign(state.turn - angle) * Math.min(Math.abs(state.turn - angle), dt / QUARTER_TURN);
+        let left = nearest(state.turn, angle) - angle;
+        // The shorter way to the new angle can lead against the spin.
+        if (left * pace < 0) left += 4 * Math.sign(pace);
+        const limit = Math.max(Math.abs(pace), dt / QUARTER_TURN);
+        pose.tilts![i] = nearest(angle + Math.sign(left) * Math.min(Math.abs(left), limit), 0);
       });
-      if (!frame.event?.trail?.length) this.filterBall(pose, last, time, dt);
+      if (this.live && !pose.ball && !frame.goal) guess = this.rollOn(pose, time);
+      else if (!frame.event?.trail?.length) this.filterBall(pose, last, time, dt);
     }
-    this.frames.push({time, displayAt: time + this.delay, pose, goal: !!frame.goal});
+    this.frames.push({time, displayAt: time + this.delay, pose, goal: !!frame.goal, guess});
     while (this.frames.length > 2 && this.frames[1]!.time < time - MAX_GAP) this.frames.shift();
     if (frame.event?.trail) this.restoreFlight(frame.event.trail);
     else if (frame.departure && frame.tracked)
@@ -168,7 +200,7 @@ export class LiveMotion {
   /** A paused pass can acquire a covered ball without another independent rod observation. */
   private updateStill(previous: Situation, pose: Situation): Situation {
     const i = pose.heldRod;
-    const next = {...previous, ball: pose.ball, heldRod: i};
+    const next = {...previous, ball: pose.ball, estimated: pose.estimated, heldRod: i};
     if (i === undefined && previous.heldRod === undefined) return next;
     next.tilts = previous.tilts!.slice();
     if (previous.heldRod !== undefined) next.tilts[previous.heldRod] = 0;
@@ -207,7 +239,7 @@ export class LiveMotion {
     const first = observations.findIndex((o) => !o.outsideView);
     if (first === -1) return () => null;
     if (first > 0) observations = observations.slice(first);
-    const filter = new LiveMotion(profile);
+    const filter = new LiveMotion(profile, false);
     const frames = observations.map((observation) => {
       filter.update(observation);
       // Keep references so later observations can complete short gaps in the shot.
@@ -250,40 +282,52 @@ export class LiveMotion {
       return observedTilt(row);
     });
     if (!raw.some(Boolean)) return;
-    const window = TURN_CONFIRM / 2;
+    // A blurred rod can be missing for a single frame in the middle of a turn.
+    raw.forEach((value, i) => {
+      const [before, after] = [raw[i - 1], raw[i + 1]];
+      if (value !== null || before == null || after == null) return;
+      if (observations[i]!.outsideView || frames[i]!.flight) return;
+      if (frames[i + 1]!.time - frames[i - 1]!.time > TURN_WINDOW) return;
+      raw[i] = nearest((before + nearest(after, before)) / 2, 0);
+    });
     const neighbour = (i: number, j: number) => {
       const dt = frames[j] && Math.abs(frames[i]!.time - frames[j]!.time);
-      return dt && dt <= window ? raw[j] : null;
+      return dt && dt <= TURN_WINDOW ? raw[j] : null;
     };
     const angles = raw.map((value, i) => {
       if (value === null) return null;
-      const frame = frames[i]!;
-      const prev = neighbour(i, i - 1),
-        next = neighbour(i, i + 1);
-      const held = frame.pose.heldRod === k;
-      // Preserve measured contact. A confirmed turn can overrule an
+      const {pose} = frames[i]!;
+      const held = pose.heldRod === k;
+      // Preserve measured contact. A confirmed lift can overrule an
       // inferred pin or hold without changing the ball track itself.
       if (held && !observations[i]!.estimatedPin && !observations[i]!.reconstructed) return null;
-      const supported =
-        (prev != null && Math.abs(prev - value) < 0.25) ||
-        (next != null && Math.abs(next - value) < 0.25);
-      if (held && (!value || !supported)) return frame.pose.tilts![k]!;
-      // Crossing another rod can swap head and foot for two frames. A
-      // complete reversal and return within this window needs stronger evidence.
-      if (
-        value &&
-        ((prev === -value && next === value && neighbour(i, i + 2) === prev) ||
-          (next === -value && prev === value && neighbour(i, i - 2) === next))
-      )
-        return -value;
-      if (prev != null && prev === next) {
-        // A single missed frame can split a genuine turn right at its onset.
-        // Confirm the same direction in two more independent observations.
-        if (value && neighbour(i, i + 2) === value && neighbour(i, i + 3) === value) return value;
-        return prev;
+      const nearby = [value];
+      for (const step of [-1, 1]) {
+        for (let j = i + step, v = neighbour(i, j); v != null; j += step, v = neighbour(i, j))
+          nearby.push(nearest(v, value));
       }
-      if (!supported) return null;
-      return value;
+      if (nearby.length === 1) return held ? pose.tilts![k]! : null;
+      // A turn from the frame before or after, bridging one frame that stands still.
+      const step = (side: number) => {
+        for (const j of [i + side, i + 2 * side]) {
+          const v = neighbour(i, j);
+          const turn = v == null ? 0 : side * (nearest(v, value) - value);
+          if (Math.abs(turn) > SPIN_MIN) return Math.abs(turn) < SPIN_MAX ? turn : 0;
+        }
+        return 0;
+      };
+      if (step(-1) * step(1) > 0) return value;
+      // The median drops short misreadings but keeps the pace of a genuine turn. On a circle
+      // it is the angle closest to all others.
+      const spread = nearby.map((a) =>
+        nearby.reduce((sum, b) => sum + Math.abs(nearest(b, a) - a), 0),
+      );
+      const least = Math.min(...spread) + 1e-9;
+      const angle = nearby
+        .filter((_, j) => spread[j]! <= least)
+        .reduce((a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a));
+      // A slightly tilted foot still touches the ball.
+      return held && Math.abs(angle) < RAISED_TILT ? pose.tilts![k]! : angle;
     });
     for (let i = 0; i < frames.length; i++) {
       const frame = frames[i]!,
@@ -295,14 +339,17 @@ export class LiveMotion {
       let total = angle,
         weight = 1;
       for (const step of [-1, 1]) {
+        let turned = angle;
         for (let j = i + step; angles[j] != null; j += step) {
-          const w = 1 - Math.abs(frames[j]!.time - frame.time) / window;
+          const w = 1 - Math.abs(frames[j]!.time - frame.time) / TURN_WINDOW;
           if (w <= 0) break;
-          total += angles[j]! * w;
+          // From frame to frame, so a spin keeps counting beyond half a turn.
+          turned = nearest(angles[j]!, turned);
+          total += turned * w;
           weight += w;
         }
       }
-      const blended = total / weight;
+      const blended = nearest(total / weight, 0);
       if (pose.heldRod === k) {
         if (Math.abs(blended - pose.tilts![k]!) < 0.1) continue;
         pose.heldRod = undefined;
@@ -318,7 +365,7 @@ export class LiveMotion {
     return {
       ...(t < 0.5 ? a.pose : b.pose),
       offsets: a.pose.offsets.map((v, k) => mix(v, b.pose.offsets[k]!, t)),
-      tilts: a.pose.tilts!.map((v, k) => mix(v, b.pose.tilts![k]!, t)),
+      tilts: a.pose.tilts!.map((v, k) => mix(v, nearest(b.pose.tilts![k]!, v), t)),
       ball,
     };
   }
@@ -340,7 +387,7 @@ export class LiveMotion {
       else if (frame.time === b.t) ball = b.p;
       else if (gap <= MAX_OCCLUSION) ball = between(a.p, b.p, (frame.time - a.t) / gap);
       const held = frame.pose.heldRod;
-      frame.pose = {...frame.pose, ball, heldRod: undefined};
+      frame.pose = {...frame.pose, ball, estimated: false, heldRod: undefined};
       if (held !== undefined) {
         frame.pose.tilts = frame.pose.tilts!.slice();
         // Keep contact at the instant of release, then return the foot upright.
@@ -348,6 +395,7 @@ export class LiveMotion {
         frame.pose.tilts[held] = frame.pose.tilts[held]! * release;
       }
       frame.flight = true;
+      frame.guess = false;
     }
   }
 
@@ -382,11 +430,42 @@ export class LiveMotion {
     return previous + Math.sign(delta) * step;
   }
 
+  /**
+   * A camera has no later picture that shows where a hidden ball went. Let it roll on in its last
+   * direction for a moment, slowed down by friction and thrown back by the walls.
+   */
+  private rollOn(pose: Situation, time: number): boolean {
+    const seen = this.frames.filter((f) => f.pose.ball && !f.guess).slice(-4);
+    const last = seen.at(-1);
+    if (!last || time - last.time > MAX_ROLL) return false;
+    if (this.frames.some((f) => f.goal && f.time >= last.time)) return false;
+    const [from, to] = [seen[0]!.pose.ball!, last.pose.ball!];
+    const span = last.time - seen[0]!.time;
+    const speed = span && last.pose.heldRod === undefined ? distance(from, to) / span : 0;
+    const rolling = Math.min(time - last.time, speed / ROLL_FRICTION);
+    const way = speed ? (rolling - (ROLL_FRICTION * rolling ** 2) / (2 * speed)) / span : 0;
+    const {length, width, ballDiameter} = this.profile;
+    const rebound = (value: number, size: number) => {
+      const [min, max] = [ballDiameter / 2, size - ballDiameter / 2];
+      if (value < min) value = min + (min - value) * WALL_RESTITUTION;
+      if (value > max) value = max - (value - max) * WALL_RESTITUTION;
+      return Math.max(min, Math.min(max, value));
+    };
+    const x = to.x + (to.x - from.x) * way;
+    const y = rebound(to.y + (to.y - from.y) * way, width);
+    const mouth = goalMouth(this.profile);
+    // On its way into the goal. The detector decides whether it scored.
+    if ((x < 0 || x > length) && y > mouth.min && y < mouth.max) return false;
+    pose.ball = {x: rebound(x, length), y};
+    pose.estimated = true;
+    return true;
+  }
+
   private filterBall(pose: Situation, last: Keyframe, time: number, dt: number): void {
     const ball = pose.ball;
     if (!ball) return;
     const diameter = this.profile.ballDiameter;
-    const previous = last.pose.ball;
+    const previous = last.guess ? null : last.pose.ball;
     if (previous) {
       if (pose.heldRod !== undefined) return; // Filtered together with the foot.
       const travel = distance(previous, ball);
@@ -394,7 +473,7 @@ export class LiveMotion {
         pose.ball = null;
         return;
       }
-      const before = this.frames.at(-2)?.pose.ball;
+      const before = this.frames.at(-2)?.guess ? null : this.frames.at(-2)?.pose.ball;
       // An isolated excursion and immediate return inside the display buffer.
       const nearWall =
         Math.min(
@@ -426,7 +505,7 @@ export class LiveMotion {
       const start = this.frames[i]!;
       const gap = time - start.time;
       if (gap > QUARTER_TURN || start.goal || start.flight) return;
-      if (!start.pose.ball) continue;
+      if (!start.pose.ball || start.guess) continue;
       // The toe can obscure the ball when catching or releasing it. Only
       // extend the window for a confirmed contact within one ball radius.
       const held = pose.heldRod ?? start.pose.heldRod;
@@ -435,7 +514,12 @@ export class LiveMotion {
       if (travel > (gap > MAX_OCCLUSION ? diameter / 2 : diameter + gap * 3000)) return;
       for (const missing of this.frames.slice(i + 1)) {
         const t = (missing.time - start.time) / gap;
-        missing.pose = {...missing.pose, ball: between(start.pose.ball, ball, t)};
+        missing.pose = {
+          ...missing.pose,
+          ball: between(start.pose.ball, ball, t),
+          estimated: false,
+        };
+        missing.guess = false;
         if (held !== undefined) {
           missing.pose.tilts = missing.pose.tilts!.slice();
           missing.pose.tilts[held] = mix(start.pose.tilts![held]!, pose.tilts![held]!, t);
