@@ -1,5 +1,4 @@
 import {swapSides, tableCorners, turnCorners, orderCorners, type Calibration} from './calibration';
-import type {TableReading} from './ai-table';
 import {luminance, sampleColor, type FrameData, type Rgb} from './color';
 import {TableProjection} from './frame-analyzer';
 import {findRodEnds, floorCorners, rodAlignment} from './rod-calibration';
@@ -419,8 +418,23 @@ export function autoCalibrate(frame: FrameData, profile: TableProfile): Calibrat
   return found && fitTable(frame, profile, found);
 }
 
+/** In the picture, in the order top left, top right, bottom right, bottom left. */
+type Quad = [Point, Point, Point, Point];
+
+/** What the table network read from one picture. Points are normalised to the picture (0..1). */
+export interface TableReading {
+  /** Where the playing field meets the walls. */
+  field: Quad;
+  /** Where the two goalie rods enter the side walls. */
+  rodEnds: Quad;
+  /** The goals are at the left and right side of the picture, not at its top and bottom. */
+  sideways: boolean;
+  /** On the chest of one figure per team, first the team of the goalie at the top (or left). */
+  figures: [Point, Point] | null;
+}
+
 /**
- * Calibrates from the points a vision model read. They are some 10 to 40 px off in a 1280 px wide
+ * Calibrates from the points the network read. They can be some 10 to 40 px off in a 1280 px wide
  * picture, far too much for a calibration, but close enough to snap to the edges of the field. The
  * outline found without the model, the snapped points and the raw ones all compete; the best match
  * with the shafts wins. The shafts do not show a shift along themselves, so at a similar match an
@@ -429,13 +443,13 @@ export function autoCalibrate(frame: FrameData, profile: TableProfile): Calibrat
 export function calibrateReading(
   frame: FrameData,
   profile: TableProfile,
-  {field, rodEnds, sideways, figures, ball}: TableReading,
+  {field, rodEnds, sideways, figures}: TableReading,
 ): Calibration | null {
   const pixels = (p: Point) => ({x: p.x * frame.width, y: p.y * frame.height});
   // Table order runs counter-clockwise on screen and starts with a long side.
   const table = ([tl, tr, br, bl]: readonly Point[]) =>
     (sideways ? [bl!, br!, tr!, tl!] : [tl!, bl!, br!, tr!]).map(pixels);
-  const seen = [field, rodEnds].filter((q) => q !== null).map(table);
+  const seen = [field, rodEnds].map(table);
   const starts = [{start: findFieldCorners(frame, profile), trust: 1}];
   for (const quad of seen) {
     const color = medianColor(sampleInside(frame, quad, (r, g, b) => luminance(r, g, b) < 200));
@@ -456,7 +470,6 @@ export function calibrateReading(
       if (
         !ends ||
         (trust < 1 &&
-          rodEnds &&
           meanDistance(ends.map(pixels), table(rodEnds)) > MAX_READING_ERROR * frame.width)
       )
         continue;
@@ -466,23 +479,7 @@ export function calibrateReading(
       // Points on one line or crossed over give no projection.
     }
   }
-  const spot = ball && pixels(ball);
-  const color = spot && sampleColor(frame, spot.x, spot.y, 1);
-  return best && color && isTintedBall(color, best) ? {...best, ballColor: color} : best;
-}
-
-/**
- * Yellow, orange and pink balls. The tracker looks for a white one by itself; a wrong colour would
- * make it miss the ball, so a yellowish white, the pitch and the kits do not count.
- */
-function isTintedBall(color: Rgb, {homeColor, awayColor}: Calibration): boolean {
-  const {r, g, b} = color;
-  return (
-    r > 110 &&
-    r > g - 10 &&
-    b < 0.57 * r &&
-    [homeColor, awayColor].every((kit) => !kit || rgbDistance(r, g, b, kit) > 60)
-  );
+  return best;
 }
 
 function meanDistance(a: readonly Point[], b: readonly Point[]): number {

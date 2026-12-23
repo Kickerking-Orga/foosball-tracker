@@ -1218,10 +1218,6 @@ dialog {
   max-height: 50dvh;
   object-fit: contain;
 }
-.reader-form {
-  display: grid;
-  gap: 0.9rem;
-}
 body:has(dialog[open]) {
   overflow: hidden;
 }

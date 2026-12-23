@@ -1,5 +1,4 @@
-import type {TableReading} from './ai-table';
-import {calibrateReading, findTeamColors} from './auto-calibration';
+import {calibrateReading, findTeamColors, type TableReading} from './auto-calibration';
 import {isComplete, swapSides, type Calibration} from './calibration';
 import {colorDistance, sampleColor, type FrameData, type Rgb} from './color';
 import {pitchColor, TableProjection} from './frame-analyzer';
@@ -14,7 +13,7 @@ import {
 import type {TableProfile} from './table';
 
 /** Size of the picture the network was trained with, see `docs/tischmodell.md`. */
-export const NET_SIZE = {width: 320, height: 192};
+export const NET_SIZE = {width: 384, height: 224};
 /** One cell of a heatmap covers this many pixels of the input. */
 const STRIDE = 4;
 const [MAP_WIDTH, MAP_HEIGHT] = [NET_SIZE.width / STRIDE, NET_SIZE.height / STRIDE];
@@ -355,12 +354,10 @@ export function readTable(
   const raw = seen.map((s) => normal(s.p));
   const [first, second] = [raw[POINTS]!, raw[POINTS + 1]!];
   const reading: TableReading = {
-    brand: 'other',
     sideways,
     field: quad([0, 1, 2, 3], raw),
     rodEnds: quad(goalies, fit!.onRods.map(normal)),
     figures: Math.min(seen[POINTS]!.seen, seen[POINTS + 1]!.seen) > MIN_CHEST ? [first, second] : null,
-    ball: null,
   };
   const order = tableOrder(sideways);
   return {

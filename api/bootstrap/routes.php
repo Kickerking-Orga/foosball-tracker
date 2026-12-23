@@ -4,7 +4,6 @@ use App\Access;
 use App\Examples;
 use App\Media;
 use App\Records;
-use App\TableReader;
 use App\Teams;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -20,8 +19,6 @@ Route::get('examples/{file}', [Examples::class, 'file'])->where('file', '[a-z-]+
     ->middleware('signed:relative')->name('example');
 Route::middleware('account')->group(function () {
     Route::get('examples', [Examples::class, 'index']);
-    Route::get('mistral', [TableReader::class, 'enabled']);
-    Route::post('mistral/v1/chat/completions', [TableReader::class, 'read']);
     Route::get('me', [Access::class, 'me']);
     Route::post('auth/logout-everywhere', [Access::class, 'revoke']);
     Route::get('teams', [Teams::class, 'index']);

@@ -24,11 +24,6 @@
               {
                 "glob": "**/*",
                 "input": "public"
-              },
-              {
-                "glob": "ort-wasm-simd-threaded.wasm",
-                "input": "node_modules/onnxruntime-web/dist",
-                "output": "ort"
               }
             ],
             "styles": [
@@ -64,11 +59,6 @@
                   "input": "public"
                 },
                 {
-                  "glob": "ort-wasm-simd-threaded.wasm",
-                  "input": "node_modules/onnxruntime-web/dist",
-                  "output": "ort"
-                },
-                {
                   "glob": "*.mp4",
                   "input": "examples/videos",
                   "output": "examples"
@@ -97,7 +87,7 @@
               "host": "localhost",
               "ssl": false,
               "port": 4201,
-              "proxyConfig": "proxy.examples.mjs"
+              "proxyConfig": "proxy.conf.json"
             }
           },
           "defaultConfiguration": "development",

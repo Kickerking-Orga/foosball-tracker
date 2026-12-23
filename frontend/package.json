@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "scripts": {
     "ng": "ng",
+    "postinstall": "node pack-runtime.mjs",
     "start": "ng serve",
     "start:examples": "ng serve --configuration examples",
     "build": "ng build",

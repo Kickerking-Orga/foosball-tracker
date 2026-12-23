@@ -1,6 +1,7 @@
-import {Component, input, model, output} from '@angular/core';
+import {Component, inject, input, model, output} from '@angular/core';
 import {Icon, type IconName} from '../shared/icon';
 import type {LiveSettings} from './live-storage';
+import {TableAi} from './table-ai';
 
 type LineKey = 'shots' | 'bankShots' | 'passes' | 'bestPositions' | 'trail';
 
@@ -25,6 +26,7 @@ export class AnalysisPanel {
   readonly slowMotion = model.required<number>();
   readonly changed = output<Partial<LiveSettings>>();
 
+  protected readonly ai = inject(TableAi);
   protected readonly lines = LINES;
 
   protected showLine(key: LineKey, on: boolean): void {

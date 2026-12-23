@@ -222,7 +222,19 @@ const checks = {
   // Uses the real network: new cameras are found in the picture, known ones recognised after a cut.
   async kamerawechsel(browser, scenario) {
     const page = await openApp(browser);
+    let downloads = 0;
+    page.on('request', (request) => (downloads += /\/(ort|models)\//.test(request.url())));
     await loadVideo(page, scenario);
+    await page.getByRole('button', {name: 'Mit KI erkennen'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Tisch-KI herunterladen?'});
+    await dialog.waitFor();
+    check('Tisch-KI lädt nicht ungefragt', downloads === 0, `${downloads} Anfragen`);
+    await dialog.getByRole('button', {name: 'Herunterladen'}).click();
+    await dialog.waitFor({state: 'hidden'});
+    await page.waitForFunction(
+      () => !ng.getComponent(document.querySelector('app-live-page')).autoCalibrating(),
+    );
+    check('Tisch-KI nach Zustimmung geladen', downloads === 2, `${downloads} Anfragen`);
     const {cameras, maxCornerError} = scenario.expect;
     await page.evaluate(() => (document.querySelector('video').loop = false));
     await seek(page, 0, {play: true});

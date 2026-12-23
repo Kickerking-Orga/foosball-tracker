@@ -62,15 +62,6 @@ class Dav(BaseHTTPRequestHandler):
                         for path, body in self.files.items() if path.startswith(self.path))
         self.respond(207,f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">{items}</d:multistatus>'.encode())
 
-    def do_POST(self):
-        """Stand-in for Mistral. Answers with what it was asked."""
-        asked = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.headers['Authorization'] != 'Bearer fixture-key':
-            self.respond(401)
-            return
-        self.respond(200,json.dumps(dict(choices=[dict(message=dict(content=asked))])).encode(),
-                     {'Content-Type':'application/json'})
-
 
 class Contract(unittest.TestCase):
     def call(self, method, path, body=None, token='', expected=200, span=None):
@@ -117,27 +108,6 @@ class Contract(unittest.TestCase):
         self.assertEqual(f'bytes 5-7/{len(blob)}',self.headers['Content-Range'])
         self.assertEqual(blob[9:9+8388608],call('GET',video,expected=206,span='bytes=9-'))
         call('GET',video,expected=416,span=f'bytes={len(blob)}-')
-
-    def test_table_reader(self):
-        call = self.call
-        path = 'mistral/v1/chat/completions'
-        ask = lambda **changes: dict(dict(model='mistral-5-nano',response_format={'type':'json_schema'},
-            messages=[dict(role='user',content=[dict(type='text',text='Read'),
-                      dict(type='image_url',image_url='data:image/jpeg;base64,AA')])]),**changes)
-        call('GET','mistral',expected=401)
-        call('POST',path,ask(),expected=401)
-        token = self.account()
-        self.assertIs(True,call('GET','mistral',token=token))
-        sent = call('POST',path,ask(max_tokens=10**6),token)['choices'][0]['message']['content']
-        self.assertEqual(('mistral-5-nano',16000,'Read'),
-                         (sent['model'],sent['max_tokens'],sent['messages'][0]['content'][0]['text']))
-        call('POST',path,ask(model='mistral-large'),token,400)
-        remote = ask()
-        remote['messages'][0]['content'][1]['image_url'] = 'https://example.org/a.jpg'
-        call('POST',path,remote,token,400)
-        for _ in range(29):
-            call('POST',path,ask(),token)
-        call('POST',path,ask(),token,429)
 
     def test_tracker(self):
         call = self.call
