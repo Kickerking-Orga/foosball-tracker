@@ -2,7 +2,7 @@
 
 Das Tischmodell ist ein kleines neuronales Netz. Es bekommt ein einzelnes Bild und sagt, wo darin der Kicker steht: die vier Ecken des Spielfelds und beide Enden aller acht Stangen. Es läuft vollständig im Browser. Kein Bild verlässt das Gerät, es gibt keine Kosten pro Bild und keine Wartezeit auf einen Server.
 
-> **Stand: 23. Dezember 2026.** Das kleine Modell ist in die App eingebaut, zusammen mit dem Gedächtnis für Kameraeinstellungen. Der Code liegt in `frontend/src/app/vision/`: `table-net.ts` liest das Bild und passt den Tisch ein, `camera-analyzer.ts` merkt sich die Kameras, `net-runtime.ts` lädt Modell und Laufzeit. Das Modell selbst ist `frontend/public/models/tischmodell.onnx`.
+> **Stand: 23. Dezember 2026.** Das kleine Modell ist in die App eingebaut, zusammen mit dem Gedächtnis für Kameraeinstellungen. Der Code liegt in `frontend/src/app/vision/`: `table-net.ts` liest das Bild und passt den Tisch ein, `camera-analyzer.ts` merkt sich die Kameras, `net-runtime.ts` lädt Modell und Laufzeit, aber erst nach der Zustimmung in `live/table-ai.ts`. Das Modell selbst ist `frontend/public/models/tischmodell.onnx`.
 
 ## Was das Netz sieht und was es liefert
 
@@ -69,7 +69,7 @@ Grün ist der Normalfall und kostet fast nichts. Orange läuft nur bei einer Kam
 
 Der gleiche Ablauf steckt in der Live-Ansicht und in der Hintergrundanalyse geöffneter Videos. Beide vergleichen fünfmal pro Sekunde. Ein einzelnes abweichendes Bild zählt noch nicht als Schnitt, es könnte ein Arm sein. Unter „Analyse“ › „Einstellungen“ lässt sich „Kamerawechsel folgen“ abschalten, dann gilt wie früher eine Kalibrierung für die ganze Aufnahme. Simulator und Fotos nutzen das Gedächtnis nicht.
 
-Lässt sich das Modell nicht laden, etwa ohne Netz beim ersten Besuch, sucht die App den Tisch wie bisher allein über die Kanten des Spielfelds und folgt keinen Kamerawechseln.
+Ohne heruntergeladenes Modell sucht die App den Tisch allein über die Kanten des Spielfelds und folgt keinen Kamerawechseln. Alles andere funktioniert auch so.
 
 ### Gleiche Kamera: nichts ändern
 
@@ -92,7 +92,7 @@ Streams wechseln oft zwischen wenigen festen Kameras. Zu jeder Kalibrierung blei
 | | Dauer | Ergebnis |
 |---|---|---|
 | Referenzbilder vergleichen | rund 0,1 ms | Exakt die alte Kalibrierung |
-| Netz neu lesen lassen | rund 20 ms | Neue Kalibrierung, weicht um einige Punkte ab |
+| Netz neu lesen lassen | rund 26 ms | Neue Kalibrierung, weicht um einige Punkte ab |
 | Netz und Kantensuche | rund 220 ms | Neue Kalibrierung, weicht um einige Punkte ab |
 
 Der Vergleich ist also gut hundertmal schneller. Wichtiger als das Tempo ist die Ruhe: Nach jedem Schnitt liegt das Feld wieder auf denselben Punkten.
@@ -124,32 +124,32 @@ Eine falsche gemerkte Kalibrierung würde bei jeder Rückkehr stören. Deshalb g
 - **Ruhige Kamera.** Das Netz liest ein zweites Bild, das eine halbe Sekunde später kommt. Beide Bilder und beide Ergebnisse müssen übereinstimmen. Ohne diese Prüfung merkte sich der Ablauf auch Überblendungen, bei denen zwei Kameras ineinanderlaufen.
 - **Punkte passen zusammen.** Weichen die 20 Punkte im Mittel um mehr als 10 Bildpunkte vom starren Tisch ab, übernimmt die Kantensuche. Bei normaler Ansicht sind es im Mittel 4 bis 5, bei Bildern von oben 13 bis 15.
 
-Die Kantensuche `calibrateReading` in `vision/auto-calibration.ts` nutzt auch „Mit KI erkennen“. Diese Erkennung über die Schnittstelle von Mistral bleibt für den Hersteller des Tisches zuständig. Sie braucht je Bild 12 bis 16 Sekunden, das Tischmodell rund 20 Millisekunden.
+„Mit KI erkennen“ in der Kalibrierung nutzt denselben Ablauf für ein einzelnes Bild.
 
 ## Aufbau
 
-Beide Varianten haben den gleichen Aufbau: Blau wird das Bild schrittweise kleiner und die Bedeutung größer, grün geht es zurück zur genauen Stelle, orange sind die Ausgaben. Sie unterscheiden sich in Bildgröße, Zahl der Kanäle und Zahl der Blöcke. Ein Kanal ist eine Karte, die auf ein bestimmtes Merkmal reagiert, etwa auf helle schräge Linien.
+Beide Varianten haben den gleichen Aufbau: Blau wird das Bild schrittweise kleiner und die Bedeutung größer, grün geht es zurück zur genauen Stelle, orange sind die Ausgaben. Sie unterscheiden sich in der Zahl der Kanäle und Blöcke. Ein Kanal ist eine Karte, die auf ein bestimmtes Merkmal reagiert, etwa auf helle schräge Linien.
 
 ### Klein, in der App
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
 flowchart TD
-    I["Bild 320 × 192, 3 Farben"] --> S0["Eingang: Faltung 3×3<br/>160 × 96, 16 Kanäle"]
-    S0 --> S1["Stufe 1: 2 Blöcke 3×3<br/>80 × 48, 24 Kanäle"]
-    S1 --> S2["Stufe 2: 2 Blöcke 3×3<br/>40 × 24, 32 Kanäle"]
-    S2 --> S3["Stufe 3: 3 Blöcke 5×5<br/>20 × 12, 64 Kanäle"]
-    S3 --> S4["Stufe 4: 2 Blöcke 5×5<br/>10 × 6, 96 Kanäle"]
+    I["Bild 384 × 224, 3 Farben"] --> S0["Eingang: Faltung 3×3<br/>192 × 112, 16 Kanäle"]
+    S0 --> S1["Stufe 1: 2 Blöcke 3×3<br/>96 × 56, 24 Kanäle"]
+    S1 --> S2["Stufe 2: 2 Blöcke 3×3<br/>48 × 28, 32 Kanäle"]
+    S2 --> S3["Stufe 3: 3 Blöcke 5×5<br/>24 × 14, 64 Kanäle"]
+    S3 --> S4["Stufe 4: 2 Blöcke 5×5<br/>12 × 7, 96 Kanäle"]
     S4 --> G["Gesamteindruck<br/>1 × 1, 64 Kanäle"]
-    S4 --> M0["10 × 6, 48 Kanäle"]
+    S4 --> M0["12 × 7, 48 Kanäle"]
     G --> M0
-    M0 -- "2× größer" --> M1["Mischen<br/>20 × 12, 48 Kanäle"]
-    M1 -- "2× größer" --> M2["Mischen<br/>40 × 24, 48 Kanäle"]
-    M2 -- "2× größer" --> M3["Mischen<br/>80 × 48, 48 Kanäle"]
+    M0 -- "2× größer" --> M1["Mischen<br/>24 × 14, 48 Kanäle"]
+    M1 -- "2× größer" --> M2["Mischen<br/>48 × 28, 48 Kanäle"]
+    M2 -- "2× größer" --> M3["Mischen<br/>96 × 56, 48 Kanäle"]
     S3 -. Details .-> M1
     S2 -. Details .-> M2
     S1 -. Details .-> M3
-    M3 --> H["22 Karten 80 × 48<br/>Ecken, Stangenenden, Trikots"]
+    M3 --> H["22 Karten 96 × 56<br/>Ecken, Stangenenden, Trikots"]
     G --> Z["25 Zahlen<br/>nicht im Bild, Kicker ja/nein, quer, Torwart"]
 
     classDef ein fill:#e4e7ec,stroke:#56606e,color:#1c222b
@@ -199,9 +199,9 @@ flowchart TD
 | | Klein | Mittel |
 |---|---|---|
 | Verwendung | In der App, auf allen Geräten | Nur Vergleich |
-| Eingangsbild | 320 × 192 | 384 × 224 |
+| Eingangsbild | 384 × 224 | 384 × 224 |
 | Gelernte Werte | 290.751 | 842.287 |
-| Rechenschritte je Bild (Multiplikation und Addition) | 138 Mio. | 317 Mio. |
+| Rechenschritte je Bild (Multiplikation und Addition) | 193 Mio. | 317 Mio. |
 | Modelldatei, Gewichte mit 16 Bit | 0,6 MB | 1,7 MB |
 | Rasterweite der Karten im Eingangsbild | 4 Punkte | 4 Punkte |
 | Sichtfeld eines Werts nach Stufe 3 / 4 | 199 / 391 Punkte | 279 / 599 Punkte |
@@ -221,7 +221,7 @@ Eine normale Faltung verrechnet jeden Kanal mit jedem Nachbarpunkt aller Kanäle
 
 ![Ausgewählte Kanäle jeder Stufe: am Eingang einzelne Kanten, in der Mitte grobe Tischteile, am Ende helle Flecken an Ecken und Stangenenden](bilder/tischmodell-innenleben.webp)
 
-Am Eingang reagieren die Kanäle auf Kanten und Stangen. Mit jeder Stufe wird das Bild gröber und die Bedeutung größer, bis die letzte Stufe nur noch 10 × 6 Felder kennt, dafür aber den ganzen Tisch überblickt. Danach geht es zurück: Das grobe Wissen „hier ist die linke Tischseite“ wird Schritt für Schritt mit den feinen Kanten der früheren Stufen verbunden. Die unterste Reihe zeigt das Ergebnis. Dort leuchten bereits die gesuchten Stellen.
+Am Eingang reagieren die Kanäle auf Kanten und Stangen. Mit jeder Stufe wird das Bild gröber und die Bedeutung größer, bis die letzte Stufe nur noch 12 × 7 Felder kennt, dafür aber den ganzen Tisch überblickt. Danach geht es zurück: Das grobe Wissen „hier ist die linke Tischseite“ wird Schritt für Schritt mit den feinen Kanten der früheren Stufen verbunden. Die unterste Reihe zeigt das Ergebnis. Dort leuchten bereits die gesuchten Stellen. Das Bild stammt aus der ersten Fassung mit 320 × 192 Punkten, das Prinzip ist gleich geblieben.
 
 ### Warum das schnell ist
 
@@ -233,7 +233,7 @@ Am Eingang reagieren die Kanäle auf Kanten und Stangen. Mit jeder Stufe wird da
 
 ## Tempo und Browser
 
-Gemessen am 23. Dezember 2026 auf einem Laptop mit AMD Ryzen 7 7840HS unter Linux, mittlere Zeit je Bild aus 30 Durchläufen. Alle vier Browser haben mit demselben Modell und demselben Testbild das gleiche Ergebnis geliefert.
+Gemessen am 23. Dezember 2026 auf einem Laptop mit AMD Ryzen 7 7840HS unter Linux, mittlere Zeit je Bild aus 30 Durchläufen. Alle vier Browser haben mit demselben Modell und demselben Testbild das gleiche Ergebnis geliefert. Die Spalten „Klein“ zeigen die erste Fassung mit 320 × 192 Punkten. Die heutige Fassung braucht im direkten Vergleich auf einem Kern das 1,4-Fache, in Chrome also rund 26 ms.
 
 | Browser | Klein, 1 Kern | Mittel, 1 Kern | Klein, 4 Kerne | Mittel, 4 Kerne | Grafikchip (WebGPU) |
 |---|---|---|---|---|---|
@@ -242,7 +242,7 @@ Gemessen am 23. Dezember 2026 auf einem Laptop mit AMD Ryzen 7 7840HS unter Linu
 | WebKitGTK 2.54 (Technik von Safari) | 17 ms | 36 ms | 18 ms | 35 ms | nicht vorhanden |
 | Ladybird 2026.52 (Alpha) | 37 ms | 66 ms | 37 ms | 59 ms | nicht vorhanden |
 
-Das kleine Modell braucht überall etwa die halbe Zeit. Ein Kern reicht aus, weil das Netz nur nach einem Kamerawechsel läuft.
+Das kleine Modell braucht heute rund 70 % der Zeit des mittleren. Ein Kern reicht aus, weil das Netz nur nach einem Kamerawechsel läuft.
 
 | Browser | Tischmodell | Einschränkung |
 |---|---|---|
@@ -253,9 +253,9 @@ Das kleine Modell braucht überall etwa die halbe Zeit. Ein Kern reicht aus, wei
 
 **Voraussetzungen.** Nötig sind WebAssembly mit SIMD und ein Web Worker. WebGPU ist freiwillig. Mehrere Kerne stehen erst zur Verfügung, wenn der Server die Kopfzeilen `Cross-Origin-Opener-Policy: same-origin` und `Cross-Origin-Embedder-Policy: require-corp` sendet. Das tut er derzeit nicht. Die App rechnet deshalb mit einem Kern.
 
-**Download.** Zum Modell kommt einmalig die Laufzeit [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html) mit etwa 2,4 MB (Brotli). Beides lädt die App erst, wenn sie zum ersten Mal einen Tisch sucht. Danach hält der Service Worker es offline vor. Der Server muss `.wasm` komprimiert ausliefern, sonst sind es 15 MB.
+**Download.** Zum Modell kommt einmalig die Laufzeit [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html), zusammen rund 4,4 MB. Die App lädt beides nie von selbst. Erst wer „Mit KI erkennen“ antippt und im Dialog zustimmt, startet den Download. Die Dateien liegen danach im Cache des Browsers und funktionieren offline. Unter „Mehr“ › „Tisch-KI“ lassen sie sich wieder entfernen. `pack-runtime.mjs` packt die Laufzeit vor dem Bau mit gzip, damit es nicht vom Server abhängt, ob 3,8 oder 15 MB übertragen werden. Nach einem Austausch des Modells muss die Versionsnummer in `MODEL` (`net-runtime.ts`) steigen, dann holen Geräte mit Zustimmung die neue Datei.
 
-**Handys.** Dort ist noch nichts gemessen. Ein aktuelles Spitzengerät dürfte auf einem Kern ähnlich schnell sein wie der Laptop, ein Mittelklassegerät zwei- bis dreimal langsamer. Für das kleine Modell wären das grob 20 bis 60 ms je Kamerawechsel.
+**Handys.** Dort ist noch nichts gemessen. Ein aktuelles Spitzengerät dürfte auf einem Kern ähnlich schnell sein wie der Laptop, ein Mittelklassegerät zwei- bis dreimal langsamer. Für das kleine Modell wären das grob 25 bis 80 ms je Kamerawechsel.
 
 Quellen zur Verfügbarkeit: [WebGPU in den großen Browsern](https://web.dev/blog/webgpu-supported-major-browsers), [Umsetzungsstand von WebGPU](https://github.com/gpuweb/gpuweb/wiki/Implementation-Status), [Ladybird Alpha](https://www.omgubuntu.co.uk/2026/11/ladybird-browser-enters-alpha).
 
@@ -263,19 +263,44 @@ Quellen zur Verfügbarkeit: [WebGPU in den großen Browsern](https://web.dev/blo
 
 Geprüft mit Bildern aus sieben Spielvideos mit Tischen von Leonhart, Garlando, Tornado, Bonzini und Ullrich. Ein Bild gilt als richtig, wenn Ecken und Stangenenden im Mittel höchstens 12 Bildpunkte neben der geprüften Kalibrierung liegen, gerechnet auf 1280 Punkte Bildbreite. Das ist knapp ein Prozent der Bildbreite. **Jedes Video hat eine Modellfassung gelesen, die dieses Video im Training nie gesehen hat.**
 
-| | Bisher, ohne KI | Klein | Mittel |
-|---|---|---|---|
-| 15 ausgesuchte schwierige Bilder | 8 | 14 | 15 |
-| 175 zufällige Spielbilder | 135 | 170 | 174 |
-| 6 Bilder von oben | 6 | 6 | 6 |
-| 38 Bilder ohne sichtbaren Tisch richtig abgelehnt | 38 | 38 | 38 |
-| Mittlere Abweichung der Kalibrierungen | 4 Punkte | 6 Punkte | 5 Punkte |
+| | Ohne KI | Klein, erste Fassung | **Klein, heute** | Mittel |
+|---|---|---|---|---|
+| 15 ausgesuchte schwierige Bilder | 8 | 14 | **15** | 15 |
+| 175 zufällige Spielbilder | 135 | 170 | **173** | 174 |
+| 6 Bilder von oben | 6 | 6 | **6** | 6 |
+| 38 Bilder ohne sichtbaren Tisch richtig abgelehnt | 38 | 38 | **38** | 38 |
 
 Gemessen mit dem Programmcode der App: Netz, starrer Tisch und bei Bedarf Kantensuche. Verglichen werden die vier Ecken und die vier Enden der Torwartstangen.
 
-**Entscheidung: Das mittlere Modell entfällt.** Es löst fünf von 196 Bildern mehr. Bei drei davon liegt das kleine Modell mit 12,1 bis 12,3 Punkten nur knapp über der Grenze von 12. Dafür braucht das mittlere Modell die doppelte Zeit und den dreifachen Download. In der App läuft deshalb auf allen Geräten das kleine.
+Eine zweite Messung nimmt 1066 Bilder derselben Videos und prüft nur einen Durchlauf des Netzes mit dem starren Tisch, ohne Kantensuche:
 
-Was der starre Tisch bringt, gemessen mit dem kleinen Modell an 295 normalen Bildern:
+| | Klein, erste Fassung | **Klein, heute** | Mittel |
+|---|---|---|---|
+| Richtig | 1046 (98,1 %) | **1059 (99,3 %)** | 1058 (99,2 %) |
+| Mittlere Abweichung | 5,6 Punkte | **4,7 Punkte** | 4,8 Punkte |
+| 90 % der Bilder liegen unter | 8,5 Punkten | **6,2 Punkten** | 6,6 Punkten |
+
+**Entscheidung: Das mittlere Modell entfällt.** Das kleine ist inzwischen gleich genau, bei einem Drittel der Dateigröße. Zwei Änderungen haben das gebracht: Das Eingangsbild wuchs von 320 × 192 auf 384 × 224 Punkte, und das mittlere Modell diente dem kleinen beim Training als Lehrer. Die Modelldatei blieb bei 0,6 MB.
+
+### Fremde Videos
+
+Die sieben Videos oben bestimmten auch Aufbau und Grenzwerte. Deshalb folgte eine Prüfung an 32 Aufnahmen von YouTube, die weder im Training noch bei der Entwicklung vorkamen, mit je bis zu 40 Bildern über die ganze Länge verteilt. Für 25 davon gibt es eine geprüfte Lage des Tisches. Sie ist der Mittelwert vieler übereinstimmender Bilder je Kamera und wurde mit dem Auge am Bild kontrolliert. Welche Kamera ein Bild zeigt, entscheidet ein Bildvergleich, nicht das Netz.
+
+| 790 Bilder mit ganzem Tisch, 175 ohne | Ohne KI | Klein, erste Fassung | **Klein, heute** | Mittel |
+|---|---|---|---|---|
+| Leonhart, Garlando, Tornado, Bonzini, Lehmacher (23 Videos, 710 Bilder) | 286 | 700 | **703 (99,0 %)** | 672 |
+| Fireball und Roberto Sport (2 Videos, 80 Bilder) | 1 | 33 | **38** | 36 |
+| Bilder ohne ganzen Tisch, fälschlich kalibriert | 0 | 0 | **0** | 0 |
+| Mittlere Abweichung | 7,2 Punkte | 3,9 Punkte | **4,2 Punkte** | 3,9 Punkte |
+
+- **Bekannte Bauarten klappen auch in fremden Hallen.** Die Genauigkeit ist dieselbe wie an den eigenen Videos.
+- **Unbekannte Bauarten sind die Schwäche.** Für Fireball und Roberto Sport hat die App keine Maße. Die Stangen trifft das Netz, der Rand des Spielfelds liegt oft um 20 Punkte daneben, oder die App gibt keine Kalibrierung aus.
+- **Das mittlere Modell** ist hier mit einer der drei Prüffassungen vertreten, die weniger Videos kannte als die ausgelieferte kleine Fassung. Der Rückstand entsteht fast nur an einem Bonzini-Video.
+- **Nicht gewertet** sind sieben Videos mit bewegter Kamera, abgeschnittenem Tisch oder zu dunklem Bild. Dort findet die App den Tisch selten oder gar nicht, zum Beispiel in 5 von 40 Bildern eines Bonzini-Spiels.
+
+### Was der starre Tisch bringt
+
+Gemessen mit der ersten Fassung des kleinen Modells an 295 normalen Bildern:
 
 | | Ecken, mittlere Abweichung | Stangenenden, mittlere Abweichung |
 |---|---|---|
@@ -288,6 +313,28 @@ Drei Beobachtungen:
 - **Die Handkamera bleibt offen.** Bei einer Aufnahme mit bewegter Weitwinkelkamera findet das Netz den Tisch in 22 von 24 Bildern, das Ergebnis ist aber zu ungenau. Der Ablauf erkennt das an der hohen Abweichung und gibt keine Kalibrierung aus. Eine ruhige Kamera ist Voraussetzung.
 - **Echte Bilder helfen.** Nur mit Simulatorbildern trainiert lag das Netz an echten Tischen bei den Stangen im Mittel 8 Punkte daneben. Mit zusätzlichen Bildern aus anderen echten Videos sind es unter 6.
 
+## Vergleich mit einem bezahlten KI-Dienst
+
+Bis Dezember 2026 konnte die App Bilder zur Erkennung an Mistral schicken. Beide Wege lasen dieselben 196 Bilder mit Tisch und 38 ohne Tisch. Die Modelle von Mistral bekamen danach dieselbe Kantensuche wie das eigene Netz.
+
+| | Eigenes Netz, klein | Mistral 5 Flash | Mistral 5 Nano | Ohne KI |
+|---|---|---|---|---|
+| Tisch richtig kalibriert | **194 von 196** | 184, mit zweitem Versuch 188 | 180, mit zweitem Versuch 181 | 149 |
+| Bilder ohne Tisch abgelehnt | 38 von 38 | 38 von 38 | 37 von 38 | 38 von 38 |
+| Dauer je Bild | **rund 0,03 s** | 12 bis 15 s | 12 bis 15 s | 0,2 s |
+| Keine Antwort nach 45 s | nie | 6 bis 9 % | 6 bis 9 % | nie |
+| Kosten je Bild | keine | rund 0,2 Cent | rund 0,1 Cent | keine |
+| Bild verlässt das Gerät | nein | ja | ja | nein |
+| Hersteller erkannt, mit zweitem Versuch | nein | 196 von 196 | 195 von 196 | über Farben, siehe unten |
+
+**Entscheidung: Die Anbindung an Mistral ist entfernt.** Das eigene Netz ist mindestens so genau, mehrere hundertmal schneller, kostenlos und braucht weder Schlüssel noch Internet. Nur den Hersteller erkannte der Dienst besser.
+
+### Hersteller erkennen
+
+Die App schlägt den Hersteller über die Farben von Bande, Feld und Figuren vor und lässt die Wahl offen, wenn die Farben nicht eindeutig sind. Ob ein gelernter Weg mehr bringt, zeigt ein Versuch: 41 Farbwerte vom gerade gerückten Tisch und eine einfache Zuordnung mit 168 Gewichten. Bei 27 von 29 Videos stimmte der Hersteller, obwohl das jeweilige Video beim Lernen fehlte. Beide Fehler verwechseln Leonhart und Tornado.
+
+Das wäre weniger als 1 KB zusätzlich und ohne messbare Rechenzeit. Geprüft ist es für Leonhart, Garlando, Tornado und Bonzini. Für Ullrich gibt es nur ein Video, das reicht nicht. Eingebaut ist der Versuch nicht.
+
 ## Training
 
 ```mermaid
@@ -298,21 +345,24 @@ flowchart LR
     X --> A["Stufe A<br/>130.000 Bilder, nur Simulator"]
     A --> B["Stufe B<br/>zusätzlich Bilder aus echten Spielen"]
     Q["1222 Bilder aus sieben Spielvideos<br/>bleiben auf dem Rechner"] --> B
-    B --> O["ONNX-Datei, 16 Bit"]
+    B --> C["Stufe C, nur klein<br/>mittleres Modell als Lehrer"]
+    C --> O["ONNX-Datei, 16 Bit"]
 ```
 
 - **Simulator statt Handarbeit.** Der Simulator der App kennt jede Stange exakt. Er zeichnet Tische in vielen Farben, Bauarten, Blickwinkeln und Lichtverhältnissen, auch von oben und in Nahaufnahme. So entstehen fehlerfreie Vorgaben, ohne Bilder von Hand zu markieren.
 - **Störungen.** Beim Training werden Bilder gedreht, gespiegelt, beschnitten, unscharf gemacht, komprimiert und mit Armen und Personen überdeckt.
 - **Vorgabe.** Jede Karte soll genau an der richtigen Stelle hell sein. Liegt der Punkt außerhalb des Bildes, soll stattdessen die Zahl „nicht im Bild“ ansteigen. Dadurch kann das Netz einen Punkt offenlassen, statt zu raten.
+- **Lehrer.** In Stufe C lernt das kleine Modell zur Hälfte aus den bekannten Punkten und zur Hälfte aus den Karten des mittleren. Der Lehrer kannte die zurückgehaltenen Videos ebenfalls nicht.
 - **Auslieferung.** Die Modelldatei der App hat zum Schluss alle sieben Videos gesehen. Die Zahlen oben stammen von den Fassungen, denen das jeweilige Video fehlte.
 - **Prüfung an fremden Tischen.** Für die Messung wird jeweils mindestens ein ganzes Video zurückgehalten. Das Netz kennt diesen Tisch und diese Halle dann nicht.
 - **Rechte.** Die Hintergründe stammen aus [COCO val2017](https://cocodataset.org/#termsofuse), Fotos mit unterschiedlichen Lizenzen der jeweiligen Urheber. Sie dienen nur dem Training und werden nicht mit der App verteilt.
 
 ## Grenzen
 
-- Das Netz bestimmt die Lage des Tisches. Es erkennt die Marke nicht sicher. Ob drei Torwartfiguren zu sehen sind, ist ein Hinweis, die Auswahl des Tischprofils bleibt eine eigene Aufgabe.
+- Das Netz bestimmt die Lage des Tisches. Es erkennt die Marke nicht. Ob drei Torwartfiguren zu sehen sind, ist ein Hinweis, die Auswahl des Tischprofils bleibt eine eigene Aufgabe.
 - Der Tisch muss vollständig im Bild und die Kamera ruhig sein. Sonst pausiert die Auswertung, und die gemerkten Kalibrierungen bleiben unverändert.
 - Der starre Tisch braucht das richtige Tischprofil. Bei falschen Maßen im Profil verschieben sich vor allem die Ecken.
 - Folgt die App einer anderen Kamera, ordnet sie die Tore über die Trikotfarben zu. Bei sehr ähnlichen Farben können Heim und Gast dort vertauscht sein.
 - Die Grenzwerte für Ruhe und Übereinstimmung sind an denselben Videos gewählt, an denen sie gemessen wurden. Neue Streams können andere Werte brauchen.
-- Die Prüfung stützt sich auf wenige Videos. Neue Hallen, Tische und Kameras können schlechter abschneiden.
+- Tische ohne eigenes Maßprofil in der App werden oft ungenau eingepasst, siehe [fremde Videos](#fremde-videos).
+- Sehr flache, dunkle oder abgeschnittene Ansichten erkennt die App selten.
