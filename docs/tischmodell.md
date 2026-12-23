@@ -333,7 +333,7 @@ Bis Dezember 2026 konnte die App Bilder zur Erkennung an Mistral schicken. Beide
 
 Den Hersteller erkennt ein eigener kleiner Baustein (`live/table-make.ts`). Er rückt den kalibrierten Tisch gerade, liest 41 Farbwerte von Banden, Kopfenden, Ecken und Feld und ordnet sie mit 210 gelernten Gewichten zu. Das ergibt rund 2 KB im Programm und 4 ms je Bild. Ein Download ist nicht nötig, der Baustein arbeitet auch ohne das Tischnetz.
 
-Mögliche Antworten sind Leonhart, Garlando, Tornado, Bonzini und „andere Marke“. Die App mittelt mindestens acht Bilder und schlägt nur einen Hersteller vor, der im Mittel mindestens 50 % erreicht. Umgestellt wird erst auf Klick.
+Mögliche Antworten sind Leonhart, Garlando, Tornado, Bonzini und „andere Marke“. Die App mittelt mindestens acht Bilder und schlägt nur einen Hersteller vor, der im Mittel mindestens 50 % erreicht. Die App stellt dann einmal je Quelle um und bietet den Weg zurück an.
 
 Geprüft mit 38 Videos. Jedes Video fehlte beim Lernen der Gewichte, mit denen es bewertet wurde. Die Schwelle von 50 % ist an denselben Videos gewählt, neue Videos können etwas schlechter abschneiden:
 

@@ -71,7 +71,7 @@ mit ihren Stärken und Schwächen.
 
 - Spieler, Spiele, Notizen und ältere Scouting-Aufnahmen liegen immer zuerst in IndexedDB auf dem Gerät
   und bekommen dort eine UUID.
-- **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab.
+- **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab, YouTube-Links über dessen Player von `youtube-nocookie.com`.
   Auch die [Tisch-KI](#tisch-mit-ki-erkennen) rechnet auf dem Gerät und verschickt kein Bild.
 - **Mit Konto** werden Änderungen per `PUT …/{id}` übertragen und Änderungen anderer Geräte per
   `GET …?since=…` geholt (Spieler, Aufnahmen, Spiele, Notizen; siehe Sync-API). Bei Konflikten gewinnt die
@@ -274,10 +274,11 @@ derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Währen
 oder Trainingsserie ist der Wechsel gesperrt.
 
 Die App erkennt Leonhart, Garlando, Tornado und Bonzini an den Farben des kalibrierten Tischs und
-schlägt den passenden vor. Dafür wertet sie mehrere Bilder über rund zwei Sekunden aus. Ist sie nicht sicher
-oder ist es eine andere Marke, etwa Ullrich, entfällt der Vorschlag ([Genauigkeit](docs/tischmodell.md#hersteller-erkennen)).
-Passt das Bild zu einem Tisch mit anderen Maßen,
-erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nicht um.
+stellt sich darauf ein. Dafür wertet sie mehrere Bilder über rund zwei Sekunden aus. Über dem Bild steht
+dann der erkannte Tisch mit einem Link zurück zum vorherigen. Je Quelle stellt die App höchstens einmal um,
+eine Wahl von Hand bleibt bestehen. Läuft schon eine Spielanalyse, Aufnahme oder Trainingsserie, erscheint
+nur ein Hinweis zum Umstellen. Ist sich die App nicht sicher oder ist es eine andere Marke, etwa Ullrich,
+bleibt der eingestellte Tisch ([Genauigkeit](docs/tischmodell.md#hersteller-erkennen)).
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 
@@ -369,9 +370,13 @@ Spielstände fließen nicht in die Torwertung ein.
 
 **Kamera und Streams aufnehmen**
 
-1. „Kamera“ öffnen oder über „Stream“ eine direkte Video- oder HLS-Adresse angeben. Für fremde
+1. „Kamera“ öffnen oder über „Stream“ einen YouTube-Link oder eine direkte Video- oder HLS-Adresse angeben.
+   Ein YouTube-Video spielt im eingebetteten Player. Der Browser fragt einmal, ob du diesen Tab teilen
+   möchtest, ausgewertet wird nur der Player ([Element Capture](https://developer.chrome.com/docs/web-platform/element-capture)).
+   Das geht in Chrome und Edge ab Version 132 am Computer. Danach das Video im Bild starten und ganz sichtbar
+   lassen, sonst pausiert die Analyse. Für fremde
    Domains müssen die Medien und bei HLS alle Segmente den [CORS-Zugriff](https://github.com/video-dev/hls.js#cors)
-   erlauben. Für Twitch und YouTube den Player in einem separaten Tab möglichst bildfüllend
+   erlauben. Für Twitch, andere Browser und YouTube-Videos ohne Einbettung den Player in einem separaten Tab möglichst bildfüllend
    öffnen und „Tab oder Fenster teilen“ verwenden. Die [Browserfreigabe](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)
    muss für jede Sitzung erteilt werden. Manche eingebetteten Browser unterstützen die Auswahl
    nicht. Eine normale Kanalseite ist keine direkte Medienadresse.
@@ -654,7 +659,8 @@ mehrere Kameras, lässt sich die aktive Kamera unter der Quellenauswahl wechseln
 jede Kamera ihre. Die App sucht beim Öffnen und bei laufendem Video auch nach einem Vorspann
 nach Spielfeldecken, Stangenenden und Teamfarben. Neben weißen Bällen kann sie gelbe und rote
 Bälle über wiederkehrende runde Farbflächen erkennen. Falls Figuren oder Aufdrucke ähnlich aussehen,
-hilft eine manuelle Farbprobe. Bei einem Kameraschnitt wird die bisherige Ballspur verworfen,
+hilft die Auswahl „Ball“ unter dem Bild (Weiß / automatisch, Gelb oder Rot) oder beim Kalibrieren
+ein Tipp auf den Ball. Bei einem Kameraschnitt wird die bisherige Ballspur verworfen,
 wenn die kalibrierte Spielfläche verschwindet. Die Heim-Seite rät die App. Stimmt
 sie nicht, unter „Kalibrieren“ die Seiten tauschen. Ohne Kalibrierung steht direkt unter dem Video ein
 Hinweis mit „Kalibrieren“; fehlen die Linien, steht dort der Grund (Ball nicht erkannt, Ball rollt).

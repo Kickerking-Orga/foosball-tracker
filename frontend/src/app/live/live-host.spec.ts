@@ -8,7 +8,7 @@ import type {TrainingSession} from '../training/training';
 import {EXAMPLES} from './examples';
 import {LiveHost} from './live-host';
 import {LivePage} from './live-page';
-import {TABLE_STYLES} from './table-styles';
+import {TABLE_STYLES, type TableStyle} from './table-styles';
 
 const TORNADO_EXAMPLE = {
   ...EXAMPLES.find(({id}) => id === 'tor')!,
@@ -73,4 +73,37 @@ it('gives the simulator and the analysis the figures of the chosen table', async
   const video = fixture.nativeElement.querySelector('video') as HTMLVideoElement;
   expect(video.playbackRate).toBe(0.5);
   expect(garlando['compare']()).toBe(false);
+});
+
+it('takes over the recognised table once and leaves the choice of the user alone', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const {fixture, page} = host();
+  const recognise = (style: TableStyle) => {
+    page()['styleSuggestion'].set(style);
+    page()['adoptTable']();
+    return page();
+  };
+  page()['changeTable']('leonhart');
+  page()['openExample'](TORNADO_EXAMPLE);
+  page()['practice'].session.set({} as TrainingSession);
+  expect(recognise('bonzini')['choice'].style()).toBe('leonhart');
+  page()['practice'].session.set(null);
+
+  const bonzini = recognise('bonzini');
+  await fixture.whenStable();
+  expect(bonzini['choice'].style()).toBe('bonzini');
+  expect(bonzini['selectedExample']()?.id).toBe('tor');
+  fixture.detectChanges();
+  const hint = () => fixture.nativeElement.querySelector('.hint[role=status]') as HTMLElement;
+  expect(hint().textContent).toContain('Bonzini-Tisch erkannt');
+
+  hint().querySelector('button')!.click();
+  await fixture.whenStable();
+  expect(recognise('bonzini')['choice'].style()).toBe('leonhart');
+  fixture.detectChanges();
+  expect(hint().textContent).toContain('Auf Bonzini umstellen');
+
+  // Another video may show another table.
+  page()['openExample'](TORNADO_EXAMPLE);
+  expect(recognise('tornado')['choice'].style()).toBe('tornado');
 });

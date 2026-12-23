@@ -10,7 +10,8 @@ const CHROME =
 export const VIDEO_DIR = join(dirname(fileURLToPath(import.meta.url)), 'videos');
 
 export function launch() {
-  return chromium.launch({executablePath: CHROME});
+  // Answers the question whether the app may share its own tab, see the YouTube check.
+  return chromium.launch({executablePath: CHROME, args: ['--auto-accept-this-tab-capture']});
 }
 
 /** A fresh browser profile without account; the API is blocked, everything stays local. */

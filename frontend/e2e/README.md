@@ -59,6 +59,10 @@ die Zeitstempel im Video zur Ballbewegung passen (sonst springt das gemessene Te
 | `pull-shot`      | Heim-3er: Ball unter dem Fuß gezogen, dann gerade aufs Tor                                                                                                                                 | Schussart „Pin-Pull · gerade“, Tor, Replay                                                                                                                |
 | `schuesse-lang`  | 126 s, 40 Schüsse von allen Stangen beider Teams (vorne öfter), 18–40 km/h, mit Pull/Push, Pin, Bandenschüssen von Torwart und 2er, ab und zu daneben; Verteidiger stehen jedes Mal anders | Schuss-Statistik: Anteil erkannter Schüsse und Tore, keine Abpraller als Schüsse, Ø Tempo; jeder Schuss steht mit Stange, Tempo und Tor in der JSON-Datei |
 
+`check-video-mode.mjs youtube` prüft zusätzlich YouTube-Links. An die Stelle des Players tritt das Video `schraeg`,
+eine Verbindung zu YouTube braucht der Test nicht. Echte YouTube-Videos lassen sich automatisiert nur rund eine
+Minute ab dem Anfang abspielen, danach liefert YouTube dem Testbrowser keine Daten mehr.
+
 ## Messreihe mit echten Videos
 
 `pnpm e2e:measure video.mp4 [video.truth.json] [--rate 0.5]` vergleicht die Schusserkennung mit von Hand

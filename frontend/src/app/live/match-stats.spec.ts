@@ -5,7 +5,7 @@ import type { FrameResult } from '../vision/frame-analyzer';
 import type { ShotEvent } from '../vision/shot-detector';
 import { assignSlot, MatchStats, relativeFrame } from './match-stats';
 import { VideoIndex } from './video-index';
-import { mediaUrl } from './stream-source';
+import { mediaUrl, youtubeVideo } from './stream-source';
 import { editGameData } from '../games/game-review';
 
 const five = TABLE.rods[4]!;
@@ -180,5 +180,26 @@ describe('live sources and archive', () => {
     ])
       expect(() => mediaUrl(url)).toThrow();
     expect(mediaUrl(' https://example.org/a.m3u8?x=3 ').pathname).toBe('/a.m3u8');
+  });
+
+  it('finds the video and its start in every kind of YouTube link', () => {
+    const id = 'I62p3YHm1-o';
+    for (const [link, start] of [
+      [`https://www.youtube.com/watch?v=${id}`, 0],
+      [`https://m.youtube.com/watch?list=x&v=${id}&t=90s`, 90],
+      [` youtu.be/${id}?si=abc&t=1h2m3s `, 3723],
+      [`https://www.youtube.com/live/${id}?start=45`, 45],
+      [`https://youtube.com/shorts/${id}?t=bald`, 0],
+    ] as const)
+      expect(youtubeVideo(link)).toEqual({ id, start });
+    for (const link of [
+      'https://www.youtube.com/@ITSF',
+      'https://www.youtube.com/playlist?list=PL1234567890',
+      `https://youtu.be/${id}"><script>`,
+      `https://youtube.com.example.org/watch?v=${id}`,
+      `https://example.org/watch?v=${id}`,
+      '',
+    ])
+      expect(youtubeVideo(link)).toBeNull();
   });
 });

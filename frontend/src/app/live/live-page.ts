@@ -25,7 +25,7 @@ import { AnalysisClient } from './analysis-client';
 import { AnalysisLoop, type LoopConfig } from './analysis-loop';
 import { AnalysisPanel } from './analysis-panel';
 import { CalibrationPanel } from './calibration-panel';
-import { CalibrationSession } from './calibration-session';
+import { BALL_COLORS, CalibrationSession } from './calibration-session';
 import { Calibrator } from './calibrator';
 import { canRecordClips, PictureRecorder } from './clip-recorder';
 import { exampleFrom, ExampleLibrary, type LibraryExample, LIVE_PROFILE, TableChoice } from './examples';
@@ -52,7 +52,15 @@ import { type CameraView, OVERVIEW } from './simulator-camera';
 import { SimulatorPanel } from './simulator-panel';
 import { inSimulatorColors, situationFrom } from './situation';
 import { type PointerPhase, StageGestures } from './stage-gestures';
-import { mediaUrl, playStream } from './stream-source';
+import {
+  canCaptureElement,
+  mediaUrl,
+  playStream,
+  restrictTo,
+  THIS_TAB,
+  youtubePlayer,
+  youtubeVideo,
+} from './stream-source';
 import { TableMaterials } from './table-materials';
 import { TableAi, TableAiDialog } from './table-ai';
 import { simulatorColors, TableSimulator } from './table-simulator';
@@ -81,12 +89,25 @@ const NOT_LOCATED = {
 const CLIP_NAME = 'kicker-clip';
 
 type Source =
-  | {kind: 'stream'; stream: MediaStream | null; url?: string; controller: AbortController}
+  | {
+      kind: 'stream';
+      stream: MediaStream | null;
+      url?: string;
+      /** Embedded player below the picture that is captured from it. */
+      player?: HTMLElement;
+      controller: AbortController;
+    }
   | {kind: 'camera'; stream: MediaStream; deviceId: string | undefined}
   | {kind: 'file'; url: string; file: File | null}
   /** A still picture, painted again and again into a stream so the analysis runs as for a camera. */
   | {kind: 'photo'; stream: MediaStream; repaint: number; file: File}
   | {kind: 'simulator'; stream: MediaStream; simulator: TableSimulator};
+
+/** Moving an embedded page keeps it running. Chrome 132 can only load it again. */
+function movePlayer(player: HTMLElement, parent: HTMLElement, before: Node | null): void {
+  if (player.isConnected && parent.moveBefore) parent.moveBefore(player, before);
+  else parent.insertBefore(player, before);
+}
 
 export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
 
@@ -284,7 +305,7 @@ export class LivePage {
   private readonly injector = inject(Injector);
   private readonly sourceToggle = viewChild.required<ElementRef<HTMLButtonElement>>('sourceToggle');
   private readonly sourceOptions = viewChild.required<ElementRef<HTMLElement>>('sourceOptions');
-  private readonly shareTab = viewChild<ElementRef<HTMLButtonElement>>('shareTab');
+  private readonly streamUrl = viewChild<ElementRef<HTMLInputElement>>('streamUrl');
   protected readonly sourcesOpen = signal(false);
   protected readonly laneCodes = LANE_CODES;
   protected readonly sources: { kind: Source['kind']; label: string; icon: IconName }[] = [
@@ -333,7 +354,16 @@ export class LivePage {
     return style && tableForStyle(style) !== this.profile ? style : null;
   });
   protected readonly tableNames = TABLE_NAMES;
+  /** The table that was set before the one in the picture was recognised and taken over. */
+  protected readonly switchedFrom = signal<TableStyle | null>(null);
+  /** This source got its table by hand or automatically and keeps it. */
+  private tableSettled = false;
   protected readonly teamLabels = TEAM_LABELS;
+  private readonly player = computed(() => {
+    const source = this.source();
+    return source?.kind === 'stream' ? source.player : undefined;
+  });
+  protected readonly cropped = signal(false);
   protected readonly liveInput = computed(
     () => this.source()?.kind === 'camera' || this.source()?.kind === 'stream',
   );
@@ -438,7 +468,8 @@ export class LivePage {
   protected readonly calibrated = computed(() => isComplete(this.activeCalibration()));
   protected readonly aspect = computed(() => {
     const size = this.videoSize();
-    return size ? size.width / size.height : 16 / 9;
+    // The size of the player depends on the stage, not the other way round.
+    return size && !this.player() ? size.width / size.height : 16 / 9;
   });
   protected readonly processingSize = computed(() => {
     const size = this.videoSize();
@@ -578,6 +609,7 @@ export class LivePage {
         if (rating) ratings.push(rating);
         this.styleSuggestion.set(suggestMake(ratings));
         if (++tries >= 20) clearInterval(timer);
+        this.adoptTable();
       }, 250);
       onCleanup(() => clearInterval(timer));
     });
@@ -782,7 +814,7 @@ export class LivePage {
     this.error.set(null);
     this.streamOpen.update((open) => !open);
     if (this.streamOpen()) {
-      afterNextRender(() => this.shareTab()?.nativeElement.focus(), { injector: this.injector });
+      afterNextRender(() => this.streamUrl()?.nativeElement.focus(), { injector: this.injector });
     } else {
       const toggle = this.sourceToggle().nativeElement;
       const stream = this.sourceOptions().nativeElement.querySelector<HTMLButtonElement>(
@@ -792,16 +824,26 @@ export class LivePage {
     }
   }
 
-  protected async startStream(raw?: string, shared?: MediaStream): Promise<void> {
+  protected async startStream(
+    raw?: string,
+    shared?: {stream?: MediaStream; player?: HTMLElement},
+  ): Promise<void> {
     this.error.set(null);
+    const youtube = raw === undefined ? null : youtubeVideo(raw);
+    if (youtube && !canCaptureElement()) {
+      this.error.set(
+        'YouTube-Links gehen nur in Chrome oder Edge am Computer. Öffne das Video sonst in einem eigenen Tab und wähle „Tab oder Fenster teilen“.',
+      );
+      return;
+    }
     let url: URL | undefined;
     try {
-      if (raw !== undefined) url = mediaUrl(raw);
+      if (raw !== undefined && !youtube) url = mediaUrl(raw);
     } catch (e) {
       this.error.set((e as Error).message);
       return;
     }
-    if (!url && !shared && !navigator.mediaDevices?.getDisplayMedia) {
+    if (!url && !shared?.stream && !navigator.mediaDevices?.getDisplayMedia) {
       this.error.set(
         'Dieser Browser bietet keine Tabfreigabe. Verwende eine direkte Medienadresse.',
       );
@@ -809,10 +851,12 @@ export class LivePage {
     }
     const controller = new AbortController();
     const previous = this.cameraRequest;
-    let stream: MediaStream | null = shared ?? null;
+    let stream = shared?.stream ?? null;
     try {
       if (!url && !stream)
-        stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: false});
+        stream = await navigator.mediaDevices.getDisplayMedia(
+          youtube ? THIS_TAB : {video: true, audio: false},
+        );
       if (previous !== this.cameraRequest) {
         stream?.getTracks().forEach((t) => t.stop());
         return;
@@ -830,10 +874,20 @@ export class LivePage {
         );
       };
       this.calibration.set(null);
-      this.source.set({kind: 'stream', controller, stream, url: raw});
+      const player = shared?.player ?? (youtube ? youtubePlayer(youtube) : undefined);
+      this.source.set({kind: 'stream', controller, stream, url: raw, player});
       this.streamOpen.set(false);
       this.game.newSource('Stream ' + sessionStamp());
       video.addEventListener('ended', finish, { once: true, signal: controller.signal });
+      if (player) {
+        movePlayer(player, video.parentElement!, video);
+        if (!shared) {
+          await restrictTo(stream!, player);
+          this.notice.set({
+            text: 'Starte das Video im Bild. Lass es ganz sichtbar, sonst pausiert die Analyse.',
+          });
+        }
+      }
       if (url) await playStream(video, url, controller.signal, failed);
       else if (stream) {
         video.srcObject = stream;
@@ -844,11 +898,12 @@ export class LivePage {
       }
       if (controller.signal.aborted) return;
       this.paused.set(false);
-      await this.calibrateAutomatically(null);
+      // The table shows up once the user has started the player, see onTimeUpdate.
+      if (!player) await this.calibrateAutomatically(null);
     } catch {
       if (controller.signal.aborted || (!url && !stream && previous !== this.cameraRequest)) return;
-      if (this.source()?.kind === 'stream' && this.videoRef().nativeElement.srcObject === stream)
-        this.stopSource();
+      const source = this.source();
+      if (source?.kind === 'stream' && source.controller === controller) this.stopSource();
       this.error.set(
         url
           ? 'Stream konnte nicht geöffnet werden. Prüfe CORS und das Videoformat.'
@@ -1283,19 +1338,38 @@ export class LivePage {
     this.paused.set(false);
   }
 
-  /** The look changes at once. Other dimensions or figures need a new page, see LiveHost. */
-  protected changeTable(style: TableStyle): void {
-    if (tableForStyle(style) !== this.profile) {
-      if (
-        this.practice.session() ||
-        this.match.recording() ||
-        this.match.saving() ||
-        this.clip.recording() ||
-        this.preparingFile()
-      ) {
-        this.notice.set({text: 'Beende zuerst die Aufnahme. Danach kannst du den Tisch wechseln.'});
-        return;
-      }
+  /** Takes over the table recognised in the picture, unless that would interrupt something. */
+  private adoptTable(): void {
+    const style = this.styleSuggestion();
+    const previous = this.choice.style();
+    if (!style || style === previous || this.tableSettled) return;
+    if (this.tableLocked() || this.game.active() || this.calibrating()) return;
+    this.changeTable(style, previous);
+  }
+
+  private tableLocked(): boolean {
+    return (
+      !!this.practice.session() ||
+      this.match.recording() ||
+      this.match.saving() ||
+      this.clip.recording() ||
+      this.preparingFile()
+    );
+  }
+
+  /**
+   * The look changes at once. Other dimensions or figures need a new page, see LiveHost.
+   * @param from the table it replaces if the app chose the new one by itself
+   */
+  protected changeTable(style: TableStyle, from: TableStyle | null = null): void {
+    const rebuild = tableForStyle(style) !== this.profile;
+    if (rebuild && this.tableLocked()) {
+      this.notice.set({text: 'Beende zuerst die Aufnahme. Danach kannst du den Tisch wechseln.'});
+      return;
+    }
+    this.tableSettled = !!this.source();
+    this.switchedFrom.set(from);
+    if (rebuild) {
       this.choice.reopen = this.reopening();
     } else if (style !== this.materials().style) {
       this.materials.set(TABLE_STYLES[style]);
@@ -1313,8 +1387,11 @@ export class LivePage {
     const lineup = this.game.lineup();
     const format = this.game.format();
     const compare = this.compare();
+    const switchedFrom = this.switchedFrom();
     const open = this.sourceOpener();
     return (page) => {
+      page.tableSettled = true;
+      page.switchedFrom.set(switchedFrom);
       page.game.lineup.set(lineup);
       page.game.format.set(format);
       open(page);
@@ -1334,24 +1411,38 @@ export class LivePage {
       case 'photo':
         return (page) => void page.showPhoto(source.file);
       case 'stream': {
+        const {player} = source;
         // Closing this page stops its tracks. A copy keeps the shared tab without a new prompt.
-        const shared = source.stream?.clone();
+        let stream = source.stream?.clone();
+        if (player) {
+          // A copy would show the whole tab again. Hand over the player and its picture themselves.
+          stream = source.stream!;
+          this.source.set({...source, stream: null, player: undefined});
+          movePlayer(player, document.body, null);
+        }
         const calibration = this.calibration();
         return (page) => {
-          void page.startStream(source.url, shared);
+          void page.startStream(source.url, {stream, player});
           page.calibration.set(calibration);
         };
       }
       case 'file': {
         const time = this.frames.time();
+        const paused = this.paused();
         const example = this.selectedExample();
         const slowMotion = this.slowMotion();
         const rate = this.playbackRate();
+        const resume = (page: LivePage) => {
+          if (paused) return;
+          page.notice.set(null);
+          page.resume(page.videoRef().nativeElement);
+        };
         if (example)
           return (page) => {
             page.playbackRate.set(rate);
             page.openExample({...example, start: time});
             page.slowMotion.set(slowMotion);
+            resume(page);
           };
         const scene: VideoScene = {
           gameId: this.savedSource() ?? undefined,
@@ -1362,7 +1453,7 @@ export class LivePage {
         };
         return (page) => {
           page.playbackRate.set(rate);
-          void page.loadFile(source.file!, scene);
+          void page.loadFile(source.file!, scene).then(() => resume(page));
         };
       }
     }
@@ -1390,9 +1481,14 @@ export class LivePage {
       void saveAnalysedGame(this.game, this.store, this.profile);
     }
     const current = this.source();
+    if (current) {
+      this.tableSettled = false;
+      this.switchedFrom.set(null);
+    }
     if (current?.kind === 'stream') {
       current.controller.abort();
       current.stream?.getTracks().forEach((t) => t.stop());
+      current.player?.remove();
     }
     if (this.liveInput()) this.index.reset();
     if (current?.kind === 'simulator') {
@@ -1423,6 +1519,7 @@ export class LivePage {
     this.autoCalibrating.set(false);
     this.source.set(null);
     this.videoSize.set(null);
+    this.cropped.set(false);
     this.calibrationSession.set(null);
     this.cameraMode.set(false);
     if (this.panel() === 'camera') {
@@ -1607,7 +1704,9 @@ export class LivePage {
   protected onMetadata(event: Event): void {
     const video = event.target as HTMLVideoElement;
     const { videoWidth: width, videoHeight: height } = video;
-    this.videoSize.set(width && height ? { width, height } : null);
+    // Of a player that is partly out of sight only the rest is captured.
+    this.cropped.set(!!this.player() && Math.abs((height * 16) / (width * 9) - 1) > 0.02);
+    this.videoSize.set(width && height && !this.cropped() ? { width, height } : null);
   }
 
   // ---------- settings ----------
@@ -1682,14 +1781,35 @@ export class LivePage {
     );
   }
 
-  private finishCalibration(calibration: Calibration): void {
-    calibration = this.withPitch(calibration);
+  protected readonly ballColors = BALL_COLORS;
+  /** Empty for a colour taken from the picture. */
+  protected readonly ballName = computed(() => {
+    const color = this.calibration()?.ballColor;
+    const same = (other?: Rgb) =>
+      other?.r === color?.r && other?.g === color?.g && other?.b === color?.b;
+    return BALL_COLORS.find((ball) => same(ball.color))?.name ?? '';
+  });
+
+  protected chooseBall(event: Event): void {
+    const name = (event.target as HTMLSelectElement).value;
+    const {color: ballColor} = BALL_COLORS.find((ball) => ball.name === name)!;
+    const calibration = {...this.calibration()!, ballColor};
+    this.calibration.set(calibration);
+    if (!this.unsavedCalibration()) this.storeCalibration(calibration);
+  }
+
+  private storeCalibration(calibration: Calibration): void {
     const source = this.source();
     if (this.calibrationKey) {
       saveVideoCalibration(this.calibrationKey, calibration);
     } else if (source?.kind === 'camera') {
       saveCalibration(calibration, source.deviceId);
     }
+  }
+
+  private finishCalibration(calibration: Calibration): void {
+    calibration = this.withPitch(calibration);
+    this.storeCalibration(calibration);
     this.originalCalibration.set(null);
     this.calibration.set(calibration);
     this.unsavedCalibration.set(false);

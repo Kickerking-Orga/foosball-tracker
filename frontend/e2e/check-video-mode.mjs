@@ -1,7 +1,17 @@
 // Checks the video mode with the recorded test videos: `pnpm e2e` (dev server must be running).
 // Every check loads a video like a user would and compares the result with the expectation
 // stored next to the video. Exit code 1 if anything fails.
-import {hints, inApp, launch, loadVideo, openApp, readScenario, seek} from './lib.mjs';
+import {join} from 'node:path';
+import {
+  hints,
+  inApp,
+  launch,
+  loadVideo,
+  openApp,
+  readScenario,
+  seek,
+  VIDEO_DIR,
+} from './lib.mjs';
 
 const results = [];
 const check = (name, ok, detail) => {
@@ -219,6 +229,74 @@ const checks = {
     await page.context().close();
   },
 
+  // A test video takes the place of YouTube, everything around it is real.
+  async youtube(browser, scenario) {
+    const page = await openApp(browser);
+    await page.context().route('https://www.youtube-nocookie.com/**', (route) =>
+      route.request().url().includes('/embed/')
+        ? route.fulfill({
+            contentType: 'text/html',
+            body: `<body style="margin:0;background:#000"><video src="/video" style="width:100%;height:100vh" autoplay muted loop></video>`,
+          })
+        : route.fulfill({contentType: 'video/webm', path: join(VIDEO_DIR, scenario.video)}),
+    );
+    const state = () =>
+      inApp(
+        page,
+        `return {
+          size: c.videoSize(), cropped: c.cropped(), corners: c.calibration()?.corners,
+          time: c.loop.latest?.time, table: c.choice.style(), error: c.error(),
+        };`,
+      );
+    const running = () =>
+      page.waitForFunction(
+        () => ng.getComponent(document.querySelector('app-live-page')).loop.latest?.ball,
+        null,
+        {timeout: 15000},
+      );
+    await page.locator('.segmented button', {hasText: 'Stream'}).click();
+    await page.getByLabel('YouTube-Link').fill('https://youtu.be/abcdefghijk?t=5');
+    await page.getByRole('button', {name: 'Verbinden'}).click();
+    await running();
+    const {size, corners} = await state();
+    // The player adds black bars to the 4:3 video.
+    const worst = Math.max(
+      ...scenario.calibration.corners.map((t) =>
+        Math.min(...corners.map((p) => Math.hypot(p.x - (t.x * 0.75 + 0.125), p.y - t.y))),
+      ),
+    );
+    check(
+      'YouTube-Player wird ausgewertet',
+      Math.abs(size.width / size.height - 16 / 9) < 0.02 && worst <= scenario.expect.maxCornerError,
+      `${size.width} × ${size.height}, größte Abweichung ${(worst * 100).toFixed(1)} %`,
+    );
+    const player = page.frames().find((frame) => frame.url().includes('/embed/'));
+    await player.evaluate(() => (window.first = true));
+    await inApp(page, "c.changeTable('bonzini');");
+    await page.waitForTimeout(500);
+    await running();
+    const switched = await state();
+    check(
+      'Player läuft beim Tischwechsel weiter',
+      switched.table === 'bonzini' && !switched.error && (await player.evaluate(() => first)),
+      switched.table,
+    );
+    await page.setViewportSize({width: 1280, height: 500});
+    await page.locator('.stage').evaluate((stage) => {
+      scrollTo(0, scrollY + stage.getBoundingClientRect().top + stage.clientHeight / 3);
+    });
+    await page.waitForTimeout(700);
+    const part = await state();
+    await page.locator('.stage').evaluate((stage) => stage.scrollIntoView({block: 'end'}));
+    await page.waitForTimeout(700);
+    const whole = await state();
+    check(
+      'Analyse pausiert, solange der Player nicht ganz zu sehen ist',
+      part.cropped && !part.size && !whole.cropped && !!whole.size,
+    );
+    await page.context().close();
+  },
+
   // Uses the real network: new cameras are found in the picture, known ones recognised after a cut.
   async kamerawechsel(browser, scenario) {
     const page = await openApp(browser);
@@ -376,8 +454,9 @@ for (const [name, run] of Object.entries(checks)) {
   if (only.length > 0 && !only.includes(name)) {
     continue;
   }
-  console.log(`\n${name}: ${readScenario(name).title}`);
-  await run(browser, readScenario(name));
+  const scenario = readScenario(name === 'youtube' ? 'schraeg' : name);
+  console.log(`\n${name}: ${scenario.title}`);
+  await run(browser, scenario);
 }
 await browser.close();
 const failed = results.filter((ok) => !ok).length;
