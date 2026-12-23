@@ -273,8 +273,10 @@ Ein Wechsel zwischen diesen Maßen baut Simulator und Analyse neu auf und öffne
 derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Während einer Aufnahme
 oder Trainingsserie ist der Wechsel gesperrt.
 
-Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten Perspektive. Bei
-mehrdeutigen Farben entfällt der Vorschlag. Passt das Bild zu einem Tisch mit anderen Maßen,
+Die App erkennt Leonhart, Garlando, Tornado und Bonzini an den Farben des kalibrierten Tischs und
+schlägt den passenden vor. Dafür wertet sie mehrere Bilder über rund zwei Sekunden aus. Ist sie nicht sicher
+oder ist es eine andere Marke, etwa Ullrich, entfällt der Vorschlag ([Genauigkeit](docs/tischmodell.md#hersteller-erkennen)).
+Passt das Bild zu einem Tisch mit anderen Maßen,
 erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nicht um.
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
@@ -495,8 +497,8 @@ Netz. Es gehört nicht zum normalen Laden der Seite: Beim ersten Klick fragt die
 ohne Internet. Ab dann hilft es auch beim automatischen Kalibrieren und folgt Kamerawechseln. Eine neue Fassung holt
 die App selbst nach. Unter „Mehr“ › „Tisch-KI“ lässt es sich wieder entfernen.
 
-Eine gespeicherte Kalibrierung bleibt, bis du die neue speicherst. Den Hersteller erkennt das Netz nicht. Passen die
-Farben im Bild zu einem Tisch mit anderen Maßen, bietet die App das Umstellen an. Genauigkeit, Tempo und der Vergleich mit einem
+Eine gespeicherte Kalibrierung bleibt, bis du die neue speicherst. Den Hersteller erkennt die App getrennt davon, auch
+ohne das Netz. Hat der erkannte Tisch andere Maße, bietet sie das Umstellen an. Genauigkeit, Tempo und der Vergleich mit einem
 bezahlten KI-Dienst stehen im [Tischmodell](docs/tischmodell.md#vergleich-mit-einem-bezahlten-ki-dienst).
 
 **Schussart:** Pull/Push aus der seitlichen Bewegung vor dem Schuss (zum Spieler hin = Pull), „Pin“ wenn der

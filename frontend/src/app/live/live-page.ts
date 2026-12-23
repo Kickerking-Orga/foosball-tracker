@@ -56,7 +56,8 @@ import { mediaUrl, playStream } from './stream-source';
 import { TableMaterials } from './table-materials';
 import { TableAi, TableAiDialog } from './table-ai';
 import { simulatorColors, TableSimulator } from './table-simulator';
-import { suggestTableStyle, TABLE_NAMES, TABLE_STYLES, type TableStyle } from './table-styles';
+import { rateMake, suggestMake } from './table-make';
+import { TABLE_NAMES, TABLE_STYLES, type TableStyle } from './table-styles';
 import { TruthPanel } from './truth-panel';
 import { VideoIndex } from './video-index';
 
@@ -569,12 +570,14 @@ export class LivePage {
         cal = this.activeCalibration();
       this.styleSuggestion.set(null);
       if (!source || source.kind === 'simulator' || !isComplete(cal)) return;
+      const ratings: number[][] = [];
       let tries = 0;
       const timer = setInterval(() => {
         const frame = this.grabFrame();
-        if (frame) this.styleSuggestion.set(suggestTableStyle(frame, cal, this.profile));
-        // Titles, cuts and arms can hide the rails in the first picture.
-        if (this.styleSuggestion() || ++tries > 20) clearInterval(timer);
+        const rating = frame && rateMake(frame, cal.corners);
+        if (rating) ratings.push(rating);
+        this.styleSuggestion.set(suggestMake(ratings));
+        if (++tries >= 20) clearInterval(timer);
       }, 250);
       onCleanup(() => clearInterval(timer));
     });

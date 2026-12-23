@@ -19,7 +19,7 @@ describe('table materials', () => {
     const root: HTMLElement = fixture.nativeElement;
     const appearance = fixture.componentInstance.appearance;
     fixture.componentInstance.chosen.subscribe((style) => appearance.set(TABLE_STYLES[style]));
-    expect(root.querySelector('summary')?.textContent).toContain('Farbvorschlag · Ullrich');
+    expect(root.querySelector('summary')?.textContent).toContain('Vorschlag · Ullrich');
     expect(appearance()).toEqual(TABLE_STYLES.leonhart);
     const buttons = Array.from(root.querySelectorAll('button'));
     const ullrich = buttons.find((button) => button.textContent?.includes('Ullrich'))!;

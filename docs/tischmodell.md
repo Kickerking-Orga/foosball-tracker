@@ -325,15 +325,26 @@ Bis Dezember 2026 konnte die App Bilder zur Erkennung an Mistral schicken. Beide
 | Keine Antwort nach 45 s | nie | 6 bis 9 % | 6 bis 9 % | nie |
 | Kosten je Bild | keine | rund 0,2 Cent | rund 0,1 Cent | keine |
 | Bild verlässt das Gerät | nein | ja | ja | nein |
-| Hersteller erkannt, mit zweitem Versuch | nein | 196 von 196 | 195 von 196 | über Farben, siehe unten |
+| Hersteller erkannt, mit zweitem Versuch | nein | 196 von 196 | 195 von 196 | eigener Baustein, siehe unten |
 
-**Entscheidung: Die Anbindung an Mistral ist entfernt.** Das eigene Netz ist mindestens so genau, mehrere hundertmal schneller, kostenlos und braucht weder Schlüssel noch Internet. Nur den Hersteller erkannte der Dienst besser.
+**Entscheidung: Die Anbindung an Mistral ist entfernt.** Das eigene Netz ist mindestens so genau, mehrere hundertmal schneller, kostenlos und braucht weder Schlüssel noch Internet. Nur den Hersteller erkennt der Dienst besser.
 
 ### Hersteller erkennen
 
-Die App schlägt den Hersteller über die Farben von Bande, Feld und Figuren vor und lässt die Wahl offen, wenn die Farben nicht eindeutig sind. Ob ein gelernter Weg mehr bringt, zeigt ein Versuch: 41 Farbwerte vom gerade gerückten Tisch und eine einfache Zuordnung mit 168 Gewichten. Bei 27 von 29 Videos stimmte der Hersteller, obwohl das jeweilige Video beim Lernen fehlte. Beide Fehler verwechseln Leonhart und Tornado.
+Den Hersteller erkennt ein eigener kleiner Baustein (`live/table-make.ts`). Er rückt den kalibrierten Tisch gerade, liest 41 Farbwerte von Banden, Kopfenden, Ecken und Feld und ordnet sie mit 210 gelernten Gewichten zu. Das ergibt rund 2 KB im Programm und 4 ms je Bild. Ein Download ist nicht nötig, der Baustein arbeitet auch ohne das Tischnetz.
 
-Das wäre weniger als 1 KB zusätzlich und ohne messbare Rechenzeit. Geprüft ist es für Leonhart, Garlando, Tornado und Bonzini. Für Ullrich gibt es nur ein Video, das reicht nicht. Eingebaut ist der Versuch nicht.
+Mögliche Antworten sind Leonhart, Garlando, Tornado, Bonzini und „andere Marke“. Die App mittelt mindestens acht Bilder und schlägt nur einen Hersteller vor, der im Mittel mindestens 50 % erreicht. Umgestellt wird erst auf Klick.
+
+Geprüft mit 38 Videos. Jedes Video fehlte beim Lernen der Gewichte, mit denen es bewertet wurde. Die Schwelle von 50 % ist an denselben Videos gewählt, neue Videos können etwas schlechter abschneiden:
+
+| | Farbregel vorher | gelernt |
+|---|---|---|
+| Bekannte Marke richtig (29 Videos) | 19 | 26 |
+| Bekannte Marke falsch | 2 | 0 |
+| Bekannte Marke offen | 8 | 3 |
+| Andere Marke fälschlich zugeordnet (9 Videos) | 1 | 1 |
+
+Der verbleibende Fehler ist ein Tisch von Fireball, der als Leonhart durchgeht. Für Ullrich gibt es nur ein Video. Das reicht nicht zum Lernen, Ullrich zählt deshalb zu „andere Marke“ und bleibt von Hand wählbar. Neue Gewichte müssen mit den Farbwerten aus `table-make.ts` gelernt werden, sonst passen sie nicht zur App.
 
 ## Training
 
@@ -359,7 +370,7 @@ flowchart LR
 
 ## Grenzen
 
-- Das Netz bestimmt die Lage des Tisches. Es erkennt die Marke nicht. Ob drei Torwartfiguren zu sehen sind, ist ein Hinweis, die Auswahl des Tischprofils bleibt eine eigene Aufgabe.
+- Das Netz bestimmt die Lage des Tisches. Die Marke erkennt ein [eigener Baustein](#hersteller-erkennen), das Tischprofil wählst du selbst.
 - Der Tisch muss vollständig im Bild und die Kamera ruhig sein. Sonst pausiert die Auswertung, und die gemerkten Kalibrierungen bleiben unverändert.
 - Der starre Tisch braucht das richtige Tischprofil. Bei falschen Maßen im Profil verschieben sich vor allem die Ecken.
 - Folgt die App einer anderen Kamera, ordnet sie die Tore über die Trikotfarben zu. Bei sehr ähnlichen Farben können Heim und Gast dort vertauscht sein.
