@@ -495,7 +495,8 @@ export class Scouting {
     }
     const control = this.control;
     if (!control || control.role !== rod.role || result.time - control.last > CONTROL_GAP) {
-      if (result.speed < CONTROL_SPEED) {
+      // The estimated place of a covered ball can prolong control, but not establish it.
+      if (result.speed < CONTROL_SPEED && !result.coveredBall) {
         this.control = {role: rod.role, since: result.time, last: result.time};
       }
       return;

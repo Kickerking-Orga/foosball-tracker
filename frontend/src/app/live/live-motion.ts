@@ -11,7 +11,14 @@ const MIN_DELAY = 0.055;
 const MAX_INTERVAL_DELAY = 0.12;
 /** Let the renderer drain the longest presentation buffer when analysis stops. */
 export const LIVE_MOTION_MAX_DELAY = 0.18;
-const TURN_CONFIRM = 0.12;
+const TURN_CONFIRM = 0.08;
+/** Recorded turns are compared with the frames up to this many seconds before and after. */
+const TURN_WINDOW = 0.06;
+/** Smaller changes of the angle are mostly noise and get smoothed (quarter-turns). */
+const SLIGHT_TURN = 0.08;
+/** Turning on by 25° to 125° from frame to frame, twice in the same direction, is a fast spin. */
+const SPIN_MIN = 0.28;
+const SPIN_MAX = 1.4;
 const QUARTER_TURN = 0.09;
 const MAX_ROD_SPEED = 2200; // mm/s
 const MAX_BALL_SPEED = 20000; // mm/s, same limit as the tracker
@@ -30,10 +37,12 @@ interface RodState {
   position: number;
   jump?: {target: number; since: number};
   turn: number;
-  pendingTurn?: {target: number; since: number};
+  pendingTurn?: {target: number; since: number; step: number};
 }
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+/** The same angle as `to`, a full turn away if that is the shorter way from `from` (quarter-turns). */
+const nearest = (to: number, from: number) => to + 4 * Math.round((from - to) / 4);
 const between = (a: Point, b: Point, t: number): Point => ({
   x: mix(a.x, b.x, t),
   y: mix(a.y, b.y, t),
@@ -133,27 +142,38 @@ export class LiveMotion {
           ? this.slide(rod, state, pose.offsets[i]!, previous, seen, time, dt)
           : previous;
         if (!observed) state.jump = undefined;
-        const target = seen ? pose.tilts![i]! : state.turn;
-        const partial = Math.abs(target) > 0 && Math.abs(target) < 1;
-        if (Math.abs(target - state.turn) < 0.035) {
-          state.pendingTurn = undefined;
-        } else if (partial && Math.abs(target - state.turn) < 0.28) {
+        const target = seen ? nearest(pose.tilts![i]!, state.turn) : state.turn;
+        const change = target - state.turn;
+        let pace = 0;
+        if (Math.abs(change) < 0.28) {
           // A moving foot passes through a series of different angles.
           // Debounce sudden reversals but accept small continuous turns.
-          state.turn = target;
+          const part = Math.abs(change) < SLIGHT_TURN ? 1 - Math.exp(-dt / 0.06) : 1;
+          state.turn = nearest(state.turn + part * change, 0);
           state.pendingTurn = undefined;
-        } else if (!state.pendingTurn || Math.abs(state.pendingTurn.target - target) > 0.25) {
-          state.pendingTurn = {target, since: time};
-        } else if (time - state.pendingTurn.since + Math.min(dt, 0.05) >= TURN_CONFIRM) {
-          state.turn = target;
-          state.pendingTurn = undefined;
+        } else {
+          const pending = state.pendingTurn;
+          const step = pending ? nearest(target, pending.target) - pending.target : change;
+          if (pending && Math.abs(step) > 0.25 && Math.sign(step) === Math.sign(pending.step)) {
+            // Turning on in the same direction is a fast spin, not a misreading.
+            pace = step;
+            state.turn = nearest(target, 0);
+            state.pendingTurn = {target, since: time, step};
+          } else if (!pending || Math.abs(step) > 0.25) {
+            state.pendingTurn = {target, since: time, step};
+          } else if (time - pending.since + Math.min(dt, 0.05) >= TURN_CONFIRM) {
+            state.turn = nearest(target, 0);
+            state.pendingTurn = undefined;
+          }
         }
         pose.raised[i] = Math.abs(state.turn) >= RAISED_TILT;
         pose.raisedForward![i] = pose.raised[i] && Math.sign(state.turn) === tilt(rod, true, true);
         const angle = last.pose.tilts![i]!;
-        pose.tilts![i] =
-          angle +
-          Math.sign(state.turn - angle) * Math.min(Math.abs(state.turn - angle), dt / QUARTER_TURN);
+        let left = nearest(state.turn, angle) - angle;
+        // The shorter way to the new angle can lead against the spin.
+        if (left * pace < 0) left += 4 * Math.sign(pace);
+        const limit = Math.max(Math.abs(pace), dt / QUARTER_TURN);
+        pose.tilts![i] = nearest(angle + Math.sign(left) * Math.min(Math.abs(left), limit), 0);
       });
       if (!frame.event?.trail?.length) this.filterBall(pose, last, time, dt);
     }
@@ -250,40 +270,52 @@ export class LiveMotion {
       return observedTilt(row);
     });
     if (!raw.some(Boolean)) return;
-    const window = TURN_CONFIRM / 2;
+    // A blurred rod can be missing for a single frame in the middle of a turn.
+    raw.forEach((value, i) => {
+      const [before, after] = [raw[i - 1], raw[i + 1]];
+      if (value !== null || before == null || after == null) return;
+      if (observations[i]!.outsideView || frames[i]!.flight) return;
+      if (frames[i + 1]!.time - frames[i - 1]!.time > TURN_WINDOW) return;
+      raw[i] = nearest((before + nearest(after, before)) / 2, 0);
+    });
     const neighbour = (i: number, j: number) => {
       const dt = frames[j] && Math.abs(frames[i]!.time - frames[j]!.time);
-      return dt && dt <= window ? raw[j] : null;
+      return dt && dt <= TURN_WINDOW ? raw[j] : null;
     };
     const angles = raw.map((value, i) => {
       if (value === null) return null;
-      const frame = frames[i]!;
-      const prev = neighbour(i, i - 1),
-        next = neighbour(i, i + 1);
-      const held = frame.pose.heldRod === k;
-      // Preserve measured contact. A confirmed turn can overrule an
+      const {pose} = frames[i]!;
+      const held = pose.heldRod === k;
+      // Preserve measured contact. A confirmed lift can overrule an
       // inferred pin or hold without changing the ball track itself.
       if (held && !observations[i]!.estimatedPin && !observations[i]!.reconstructed) return null;
-      const supported =
-        (prev != null && Math.abs(prev - value) < 0.25) ||
-        (next != null && Math.abs(next - value) < 0.25);
-      if (held && (!value || !supported)) return frame.pose.tilts![k]!;
-      // Crossing another rod can swap head and foot for two frames. A
-      // complete reversal and return within this window needs stronger evidence.
-      if (
-        value &&
-        ((prev === -value && next === value && neighbour(i, i + 2) === prev) ||
-          (next === -value && prev === value && neighbour(i, i - 2) === next))
-      )
-        return -value;
-      if (prev != null && prev === next) {
-        // A single missed frame can split a genuine turn right at its onset.
-        // Confirm the same direction in two more independent observations.
-        if (value && neighbour(i, i + 2) === value && neighbour(i, i + 3) === value) return value;
-        return prev;
+      const nearby = [value];
+      for (const step of [-1, 1]) {
+        for (let j = i + step, v = neighbour(i, j); v != null; j += step, v = neighbour(i, j))
+          nearby.push(nearest(v, value));
       }
-      if (!supported) return null;
-      return value;
+      if (nearby.length === 1) return held ? pose.tilts![k]! : null;
+      // A turn from the frame before or after, bridging one frame that stands still.
+      const step = (side: number) => {
+        for (const j of [i + side, i + 2 * side]) {
+          const v = neighbour(i, j);
+          const turn = v == null ? 0 : side * (nearest(v, value) - value);
+          if (Math.abs(turn) > SPIN_MIN) return Math.abs(turn) < SPIN_MAX ? turn : 0;
+        }
+        return 0;
+      };
+      if (step(-1) * step(1) > 0) return value;
+      // The median drops short misreadings but keeps the pace of a genuine turn. On a circle
+      // it is the angle closest to all others.
+      const spread = nearby.map((a) =>
+        nearby.reduce((sum, b) => sum + Math.abs(nearest(b, a) - a), 0),
+      );
+      const least = Math.min(...spread) + 1e-9;
+      const angle = nearby
+        .filter((_, j) => spread[j]! <= least)
+        .reduce((a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a));
+      // A slightly tilted foot still touches the ball.
+      return held && Math.abs(angle) < RAISED_TILT ? pose.tilts![k]! : angle;
     });
     for (let i = 0; i < frames.length; i++) {
       const frame = frames[i]!,
@@ -295,14 +327,17 @@ export class LiveMotion {
       let total = angle,
         weight = 1;
       for (const step of [-1, 1]) {
+        let turned = angle;
         for (let j = i + step; angles[j] != null; j += step) {
-          const w = 1 - Math.abs(frames[j]!.time - frame.time) / window;
+          const w = 1 - Math.abs(frames[j]!.time - frame.time) / TURN_WINDOW;
           if (w <= 0) break;
-          total += angles[j]! * w;
+          // From frame to frame, so a spin keeps counting beyond half a turn.
+          turned = nearest(angles[j]!, turned);
+          total += turned * w;
           weight += w;
         }
       }
-      const blended = total / weight;
+      const blended = nearest(total / weight, 0);
       if (pose.heldRod === k) {
         if (Math.abs(blended - pose.tilts![k]!) < 0.1) continue;
         pose.heldRod = undefined;
@@ -318,7 +353,7 @@ export class LiveMotion {
     return {
       ...(t < 0.5 ? a.pose : b.pose),
       offsets: a.pose.offsets.map((v, k) => mix(v, b.pose.offsets[k]!, t)),
-      tilts: a.pose.tilts!.map((v, k) => mix(v, b.pose.tilts![k]!, t)),
+      tilts: a.pose.tilts!.map((v, k) => mix(v, nearest(b.pose.tilts![k]!, v), t)),
       ball,
     };
   }

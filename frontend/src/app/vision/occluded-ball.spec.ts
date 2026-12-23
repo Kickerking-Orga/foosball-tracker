@@ -114,6 +114,27 @@ describe('partially occluded white ball', () => {
     expect(detector.estimate(glare, [o], colors, 1.23, null)).toBeNull();
   });
 
+  it('does not take a painted line along a bright shaft for a ball beside the foot', () => {
+    const o = observation(6);
+    const p = {x: o.rod.x, y: o.figures[0]! + 25};
+    const frame = picture(overhead, p, 'shaft');
+    const find = () => {
+      const detector = new OccludedBall(table, overhead);
+      detector.estimate(frame, [o], colors, 0, null);
+      return detector.estimate(frame, [o], colors, 0.03, null);
+    };
+    expect(find()).not.toBeNull();
+    // Both edges go on to the next figure.
+    const c = overhead.ballToImage(p);
+    const r = (table.ballDiameter / 2) * overhead.pixelsPerMm(p);
+    for (let y = Math.floor(c.y); y < c.y + 5 * r; y++)
+      for (const x of [-0.8, -0.65, 0.65, 0.8]) {
+        const i = 4 * (y * frame.width + Math.floor(c.x + x * r));
+        frame.data.fill(205, i, i + 3);
+      }
+    expect(find()).toBeNull();
+  });
+
   it('rejects a lone edge, a different colour, stale figures and distant recent tracks', () => {
     const o = observation(2);
     const frame = picture(overhead, pin(o), 'foot');

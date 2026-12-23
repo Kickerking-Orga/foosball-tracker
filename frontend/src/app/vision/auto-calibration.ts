@@ -1,7 +1,7 @@
 import {swapSides, tableCorners, turnCorners, orderCorners, type Calibration} from './calibration';
 import {luminance, type FrameData, type Rgb} from './color';
 import {TableProjection} from './frame-analyzer';
-import {findRodEnds, rodAlignment} from './rod-calibration';
+import {findRodEnds, floorCorners, rodAlignment} from './rod-calibration';
 import {
   distance,
   computeHomography,
@@ -426,6 +426,7 @@ export function autoCalibrate(frame: FrameData, profile: TableProfile): Calibrat
       }
     }
     if (misplacedKeeper(frame, profile, corners, rodEnds)) continue;
+    corners = floorCorners(profile, corners, rodEnds, frame.width / frame.height);
     const colors = findTeamColors(frame, profile, {corners, rodEnds});
     if (colors) return {corners, rodEnds, homeColor: colors.home, awayColor: colors.away};
   }

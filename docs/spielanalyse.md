@@ -14,7 +14,7 @@ Ein älteres gespeichertes Spiel behält seine bisherigen Daten. Fehlen die Mess
 
 Bei durchgehender Wiedergabe einer voranalysierten Datei werden für die Spielbeobachtung auch die Messungen zwischen zwei angezeigten Bildern verwendet. Wenn du bewusst vorspulst, beginnt die Beobachtung an der gewählten Stelle wieder. Geht das Video zum Anfang zurück, pausiert die Beobachtung, um doppelte Zählungen zu vermeiden.
 
-Liegt ein weißer Ball schon zu Beginn teilweise verdeckt zwischen Stange und Feldlinie, kann ein wiederholt sichtbarer heller Rand auf die Angriffszone hinweisen. Dafür sind drei aufeinanderfolgende Beobachtungen nötig. Die App darf damit die Abwehrbewegung beschreiben. Aus der Schätzung allein darf sie keine Ballkontrolle, keinen Pass und keinen Schuss ableiten.
+Liegt ein weißer Ball schon zu Beginn teilweise verdeckt zwischen Stange und Feldlinie, kann ein wiederholt sichtbarer heller Rand auf die Angriffszone hinweisen. Bei einem farbigen Ball mit gespeicherter Farbprobe gilt das jederzeit für den Rand neben einer Stange. Dafür sind drei aufeinanderfolgende Beobachtungen nötig. Die App darf damit die Abwehrbewegung beschreiben. Aus der Schätzung allein darf sie keine Ballkontrolle, keinen Pass und keinen Schuss ableiten.
 
 ## Angriffsfolgen lesen
 

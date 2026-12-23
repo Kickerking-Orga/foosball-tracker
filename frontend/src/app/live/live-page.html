@@ -291,6 +291,15 @@
           }
         </p>
       }
+      @if (!practice.session() && otherTable(); as style) {
+        <p class="hint small" role="status">
+          Das Bild sieht nach einem {{ tableNames[style] }}-Tisch aus. Maße und Figuren sind noch auf
+          {{ tableNames[choice.style()] }} eingestellt.
+          <button type="button" class="link" (click)="changeTable(style)">
+            Auf {{ tableNames[style] }} umstellen
+          </button>
+        </p>
+      }
 
       <section
         class="monitor"
@@ -931,6 +940,7 @@
         <app-table-materials
           [(appearance)]="materials"
           [suggestion]="simulator() ? null : styleSuggestion()"
+          (chosen)="changeTable($event)"
         />
       }
       @switch (panel()) {

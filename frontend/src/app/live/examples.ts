@@ -1,5 +1,6 @@
-import {InjectionToken, isDevMode} from '@angular/core';
+import {computed, inject, Injectable, InjectionToken, isDevMode, signal} from '@angular/core';
 import {tableForStyle} from '../vision/active-table';
+import type {LivePage} from './live-page';
 import {TABLE_STYLES, type TableStyle} from './table-styles';
 
 /** Local library metadata only. Opening a title seeks to a useful camera view.
@@ -59,8 +60,21 @@ export function initialStyle(search: string): TableStyle {
     : (exampleFrom(search)?.style ?? 'classic');
 }
 
-// Each tab owns the geometry it started with. All its workers, replay views,
-// statistics and the simulator must use the same physical table.
+/** The table picked in this tab. It stays selected while other pages are open. */
+@Injectable({providedIn: 'root'})
+export class TableChoice {
+  readonly style = signal<TableStyle>(initialStyle(location.search));
+  readonly profile = computed(() => tableForStyle(this.style()));
+  /** Whether the design panel is unfolded, so it survives a rebuild of the live page. */
+  readonly panelOpen = signal(false);
+  /** Continues the running source in the live page built for the new dimensions. */
+  reopen: ((page: LivePage) => void) | null = null;
+  /** The rebuild removed the focused table button; its successor takes the focus. */
+  refocus = false;
+}
+
+// Workers, replay views, statistics and the simulator of one live page must all use the
+// same physical table. LiveHost builds a new page when the dimensions change.
 export const LIVE_PROFILE = new InjectionToken('Live table profile', {
-  factory: () => tableForStyle(initialStyle(location.search)),
+  factory: () => inject(TableChoice).profile(),
 });

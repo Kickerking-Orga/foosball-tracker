@@ -21,11 +21,28 @@ const directions = Array.from({length: 16}, (_, i) => {
   return {x: Math.cos(angle), y: Math.sin(angle)};
 });
 
+/** A coin or a ball held above the field can match the shape test. A surrounding
+ * patch of warm, reddish pixels is evidence for a hand rather than the pitch. */
+export function onWarmSurface({width, height, data}: FrameData, p: Point, radius: number): boolean {
+  let warm = 0;
+  for (let i = 0; i < 12; i++) {
+    const angle = (i * Math.PI) / 6;
+    const x = Math.floor(p.x + Math.cos(angle) * radius * 1.65);
+    const y = Math.floor(p.y + Math.sin(angle) * radius * 1.65);
+    if (x < 0 || y < 0 || x >= width || y >= height) continue;
+    const j = (y * width + x) * 4;
+    if (data[j]! - data[j + 1]! > 18 && data[j + 1]! - data[j + 2]! > 6) warm++;
+  }
+  return warm >= 4;
+}
+
 /** A colour sample restricts the search. Without one, wait for a repeated
  * circular patch in a colour distinct from both teams before changing modes. */
 export class BallPigment {
   private readonly pixels: Uint8Array;
   private readonly candidates: Int32Array;
+  /** Number of coloured pixels on the visible field, listed in `candidates`. */
+  private seeds = 0;
   private readonly faint: number[] = [];
   private bounds?: {left: number; right: number; top: number; bottom: number};
   private readonly printed: Uint8Array;
@@ -53,6 +70,7 @@ export class BallPigment {
     private readonly mask: Uint8Array,
     private readonly reference?: Rgb,
     private readonly teams: readonly Rgb[] = [],
+    private readonly emblem?: Uint8Array,
   ) {
     this.pixels = new Uint8Array(mask.length);
     this.candidates = new Int32Array(mask.length);
@@ -106,7 +124,7 @@ export class BallPigment {
     if (!this.enabled) return null;
     const {width: w, height: h, data} = frame;
     this.faint.length = 0;
-    const seeds = this.classify(frame, motion);
+    const seeds = (this.seeds = this.classify(frame, motion));
     const area = Math.PI * radiusAt(w / 2, h / 2) ** 2;
     // Chroma subsampling can wash the edges of a fast yellow streak into
     // green turf. Supplement only a small moving core, after classifying the
@@ -138,7 +156,12 @@ export class BallPigment {
       }
     }
     if (!this.mode) {
-      if (!best || best.sizeCost > (this.warmPitch ? 0.65 : 0.47)) {
+      if (
+        !best ||
+        best.sizeCost > (this.warmPitch ? 0.65 : 0.47) ||
+        // Fingertips have the hue of a red ball.
+        (!this.warmPitch && onWarmSurface(frame, best, radiusAt(best.x, best.y)))
+      ) {
         this.previous = null;
         this.count = 0;
         return this.warmPitch ? [] : null;
@@ -202,14 +225,7 @@ export class BallPigment {
             Number(this.pixels[i + far] === YELLOW) + Number(this.pixels[i - far] === YELLOW);
         }
         if (pairs < 2 || inside < 6 || outside > 2) continue;
-        const j = i * 4;
-        if (
-          !this.teams.some(
-            (team) =>
-              colorDistance(frame.data[j]!, frame.data[j + 1]!, frame.data[j + 2]!, team) < 44,
-          )
-        )
-          continue;
+        if (!this.isFigure(frame.data, 4 * i)) continue;
         const quality =
           inside + 2 * pairs - 3 * outside - Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y) / r;
         if (quality > score) {
@@ -360,6 +376,86 @@ export class BallPigment {
     return seeds;
   }
 
+  /**
+   * A calibrated ball lying below a shaft shows a cap of its colour on one or both sides. Look for
+   * a disk that only the rod mask and figures interrupt, with nothing of that colour around it. The
+   * mask also covers everything beyond the field, so the field has to be visible on opposite sides.
+   * Call after `find` came up empty. Evidence for the display of a resting ball, never a measurement.
+   */
+  split(
+    {width: w, height: h, data}: FrameData,
+    radiusAt: (x: number, y: number) => number,
+  ): Point | null {
+    const hue = this.explicit;
+    if (!hue || this.excluded.has(hue) || this.mode !== hue) return null;
+    const map = this.pixels;
+    const tried = new Set<number>();
+    let best: Point | null = null;
+    let bestScore = 0;
+    for (let index = 0; index < this.seeds; index++) {
+      const seed = this.candidates[index]!;
+      // The visible cap touches the rod mask.
+      if (this.mask[seed - 1] && this.mask[seed + 1] && this.mask[seed - w] && this.mask[seed + w])
+        continue;
+      const u = seed % w,
+        v = (seed - u) / w;
+      const radius = radiusAt(u, v);
+      const reach = Math.ceil(radius);
+      const margin = reach + Math.ceil(2.6 * radius);
+      if (radius < 2.4 || u < margin || v < margin || u >= w - margin || v >= h - margin) continue;
+      const ring = (s: number) =>
+        directions.map((d) => Math.round(s * d.x * radius) + w * Math.round(s * d.y * radius));
+      const [inner, rim, around, field] = [ring(0.4), ring(0.8), ring(1.45), ring(2.5)];
+      for (let y = v - reach; y <= v + reach; y++)
+        for (let x = u - reach; x <= u + reach; x++) {
+          const i = y * w + x;
+          if (this.mask[i] || tried.has(i)) continue;
+          tried.add(i);
+          let edge = 0,
+            core = 0,
+            open = 0,
+            outside = 0,
+            across = 0,
+            ink = 0;
+          for (let k = 0; k < 16; k++) {
+            for (const ring of [inner, rim]) {
+              const j = i + ring[k]!;
+              if (map[j] === hue) {
+                if (ring === rim) edge++;
+                else core++;
+                if (hue === RED && this.isInk(data, 4 * j)) ink++;
+              } else if (this.mask[j] && !this.isFigure(data, 4 * j)) open++;
+            }
+            if (map[i + around[k]!] === hue) outside++;
+            if (k < 8 && this.mask[i + field[k]!] && this.mask[i - field[k]!]) across++;
+          }
+          if (edge < 4 || edge + core < 7 || open > 1 || outside > 1 || across < 3) continue;
+          if (4 * ink > edge + core) continue;
+          const score = edge + core - 2 * open - 2 * outside;
+          if (score > bestScore) {
+            bestScore = score;
+            best = {x: x + 0.5, y: y + 0.5};
+          }
+        }
+    }
+    return best;
+  }
+
+  private isFigure(data: Uint8ClampedArray, k: number): boolean {
+    return this.teams.some((team) => colorDistance(data[k]!, data[k + 1]!, data[k + 2]!, team) < 44);
+  }
+
+  /** Dark red print is more saturated than the calibrated ball. A shaded ball loses brightness
+   * and saturation together, so a much darker spot of nearly full colour is print as well. */
+  private isInk(data: Uint8ClampedArray, k: number): boolean {
+    const {r, g} = this.reference!;
+    const green = data[k + 1]!;
+    const chroma = data[k]! - green;
+    return (
+      (green < g * 0.76 && chroma > r - g + 15) || (green < g * 0.67 && chroma > (r - g) * 0.85)
+    );
+  }
+
   private bestDisk(
     {width: w, height: h, data}: FrameData,
     seeds: number,
@@ -403,15 +499,6 @@ export class BallPigment {
           if (map[inner] === hue) {
             core++;
             blue += data[4 * inner + 2]!;
-            // Dark red print is more saturated than the calibrated ball.
-            // A shaded ball loses brightness and saturation together.
-            if (
-              hue === RED &&
-              reference &&
-              data[4 * inner + 1]! < reference.g * 0.76 &&
-              data[4 * inner]! - data[4 * inner + 1]! > reference.r - reference.g + 15
-            )
-              ink++;
             if (
               this.warmPitch &&
               data[4 * inner]! > 191 &&
@@ -419,10 +506,14 @@ export class BallPigment {
             )
               warmCore++;
           }
-          if (map[i + Math.round(0.72 * dx) + w * Math.round(0.72 * dy)] === hue) inside++;
+          const middle = i + Math.round(0.72 * dx) + w * Math.round(0.72 * dy);
+          if (map[middle] === hue) inside++;
           const outer = i + Math.round(1.45 * dx) + w * Math.round(1.45 * dy);
           if (map[outer] === hue) outside++;
           const k = 4 * outer;
+          if (hue === RED && reference)
+            for (const at of [inner, middle, outer])
+              if (map[at] === hue && this.isInk(data, 4 * at)) ink++;
           if (this.warmPitch) {
             if (data[k]! < 80) dark++;
             if (
@@ -460,9 +551,11 @@ export class BallPigment {
         if (outside > 5 || core < (near ? 5 : 7) || inside < (this.warmPitch ? 0 : near ? 3 : 5))
           continue;
         // Keep tracking a ball rolling over a logo. Never start a new
-        // track on old paint without a preceding approach.
-        if (hue === RED && (outline > 7 || (!near && (!field || painted >= 7 || ink * 2 >= core))))
-          continue;
+        // track on old paint without a preceding approach. On a narrow strip of an
+        // emblem the blurred edges hide much of the ink. A shaded ball elsewhere
+        // shows as much of it, so be this strict only where one is printed.
+        const printed = painted >= 7 || ink >= (this.emblem?.[i] ? 3 : 7);
+        if (hue === RED && (outline > 7 || (!near && (!field || printed)))) continue;
         // A pink logo often has a pale core and a white border.
         if (
           hue === RED &&

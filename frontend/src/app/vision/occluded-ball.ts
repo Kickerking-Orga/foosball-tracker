@@ -319,14 +319,14 @@ export class OccludedBall {
           )
             continue;
           let edges = pairedEdges(frame, beside, -dy, dx, null);
-          // A tilted view can show one crescent above the metal shaft and
-          // only the ball's shadow below it. A known nearby track is required.
           const following =
             recent?.rod === rod.index && recent.figure === figure && recent.side === side;
-          if (
-            !edges?.paired &&
-            (following || (lastBall && distance(lastBall, point) < 3 * radius))
-          ) {
+          const known = following || (!!lastBall && distance(lastBall, point) < 3 * radius);
+          const further = {x: beside.x + side * 2.2 * dx, y: beside.y + side * 2.2 * dy};
+          if (edges?.paired && !known && brightSides(frame, further, -dy, dx)) continue;
+          // A tilted view can show one crescent above the metal shaft and
+          // only the ball's shadow below it. A known nearby track is required.
+          if (!edges?.paired && known) {
             const floor = projection.ballToImage({x: rod.x, y});
             const normal = (floor.y - pivot.y) * dx - (floor.x - pivot.x) * dy;
             if (
@@ -376,6 +376,23 @@ function shadedRim(
       hits++;
   }
   return hits >= 1;
+}
+
+/** A painted line along a bright shaft looks like two edges of a ball, but goes on beyond it. */
+function brightSides(
+  {width, height, data}: FrameData,
+  center: Point,
+  dx: number,
+  dy: number,
+): boolean {
+  const bright = (u: number) => {
+    const x = Math.floor(center.x + dx * u);
+    const y = Math.floor(center.y + dy * u);
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    const i = 4 * (y * width + x);
+    return Math.min(data[i]!, data[i + 1]!, data[i + 2]!) >= 121;
+  };
+  return [-1, 1].every((side) => [0.4, 0.6, 0.8, 1, 1.2].some((u) => bright(side * u)));
 }
 
 /**

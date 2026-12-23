@@ -12,6 +12,14 @@ export interface TableAppearance {
   trim: string;
 }
 
+export const TABLE_NAMES: Record<TableStyle, string> = {
+  classic: 'Klassisch',
+  leonhart: 'Leonhart',
+  ullrich: 'Ullrich',
+  garlando: 'Garlando',
+  tornado: 'Tornado',
+};
+
 export const TABLE_ACCENTS: Record<TableStyle, string> = {
   classic: '#89929d',
   leonhart: '#a3cf42',
@@ -73,8 +81,14 @@ export function suggestTableStyle(
   const green = ({r, g, b}: Rgb) => g > 55 && g > r + 5 && g > b + 6;
   const field = [0.16, 0.36, 0.64, 0.84].reduce((sum, y) => sum + count(W * y, 0, green), 0);
   if (field < 26) return null;
+  // A calibration that is a few pixels off misses the centre of a narrow rail. Search across it.
   const rails = (match: (color: Rgb) => boolean) =>
-    [-wallThickness / 2, W + wallThickness / 2].every((y) => count(y, wallHeight, match) >= 8);
+    [-1, 1].every((side) =>
+      [0, 0.5, 1, 1.5, 2].some((offset) => {
+        const outside = offset * wallThickness;
+        return count(side < 0 ? -outside : W + outside, wallHeight, match) >= 8;
+      }),
+    );
   const dark = ({r, g, b}: Rgb) =>
     Math.max(r, g, b) < 70 && Math.max(r, g, b) - Math.min(r, g, b) < 30;
   // Overhead lights can make one charcoal rail considerably brighter than the figures.

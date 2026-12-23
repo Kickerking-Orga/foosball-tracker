@@ -1,11 +1,11 @@
 import type {Routes} from '@angular/router';
 
 export const routes: Routes = [
-  {path: '', loadComponent: () => import('./live/live-page').then((m) => m.LivePage)},
+  {path: '', loadComponent: () => import('./live/live-host').then((m) => m.LiveHost)},
   {
     path: 'training',
     data: {training: true},
-    loadComponent: () => import('./live/live-page').then((m) => m.LivePage),
+    loadComponent: () => import('./live/live-host').then((m) => m.LiveHost),
     canDeactivate: [(page: {canLeave: () => boolean}) => page.canLeave()],
   },
   {

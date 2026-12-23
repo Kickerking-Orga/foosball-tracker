@@ -1,12 +1,16 @@
-import {Component, computed, inject, input, model, signal} from '@angular/core';
-import {GARLANDO, TABLE, TORNADO, tableForStyle} from '../vision/active-table';
-import {exampleFrom, LIVE_PROFILE} from './examples';
+import {afterNextRender, Component, ElementRef, inject, input, model, output} from '@angular/core';
+import {LIVE_PROFILE, TableChoice} from './examples';
 import {DEFAULT_APPEARANCE, type TableAppearance} from './table-renderer';
-import {TABLE_STYLES, type TableStyle} from './table-styles';
+import {TABLE_NAMES, TABLE_STYLES, type TableStyle} from './table-styles';
 
 @Component({
   selector: 'app-table-materials',
-  template: ` <details class="card">
+  template: ` <details
+    #details
+    class="card"
+    [open]="choice.panelOpen()"
+    (toggle)="choice.panelOpen.set(details.open)"
+  >
     <summary>
       3D-Tisch gestalten
       @if (suggestion(); as hint) {
@@ -17,30 +21,17 @@ import {TABLE_STYLES, type TableStyle} from './table-styles';
         <span>{{ names[appearance().style] }}</span>
       }
     </summary>
-    <div class="geometry">
-      <label for="table-profile"> Tischprofil für Analyse und Simulator </label>
-      <div>
-        <select id="table-profile" #profile (change)="selected.set(profile.value)">
-          @for (item of profiles; track item.id) {
-            <option [value]="item.id" [selected]="selected() === item.id">
-              {{ item.table.name }} · {{ item.table.rods[0]!.figures.length }}
-              {{ item.table.rods[0]!.figures.length === 1 ? 'Figur' : 'Figuren' }} im Tor
-            </option>
-          }
-        </select>
-        <a [href]="profileLink()" target="_blank" rel="noopener">In neuem Tab öffnen ↗</a>
-      </div>
-      <p>Hier aktiv · {{ active.name }} · {{ active.length }} × {{ active.width }} mm</p>
-    </div>
     <p>
-      Der Stil ändert die Optik. Die Maße und die Anzahl der Figuren folgen dem Tischprofil.
+      Der Tisch bestimmt Farben, Maße und Figuren für Simulator und Analyse. Aktiv sind
+      {{ active.length }} × {{ active.width }} mm und {{ goalFigures }}
+      {{ goalFigures === 1 ? 'Figur' : 'Figuren' }} im Tor.
       @if (suggestion()) {
         Der Vorschlag beruht auf den Bildfarben.
       }
     </p>
-    <div class="styles" role="group" aria-label="Tischstil">
+    <div class="styles" role="group" aria-label="Tisch">
       @for (id of styles; track id) {
-        <button type="button" [attr.aria-pressed]="appearance().style === id" (click)="select(id)">
+        <button type="button" [attr.aria-pressed]="appearance().style === id" (click)="choose(id)">
           <i
             aria-hidden="true"
             [style.background-color]="presets[id].surface"
@@ -79,26 +70,11 @@ import {TABLE_STYLES, type TableStyle} from './table-styles';
       font-size: 0.82rem;
     }
     .materials,
-    .styles,
-    .geometry div {
+    .styles {
       display: flex;
       gap: 0.65rem;
       flex-wrap: wrap;
       padding-top: 1rem;
-    }
-    .geometry {
-      padding: 1rem 0 0.75rem;
-      border-bottom: 1px solid var(--border);
-    }
-    .geometry div {
-      align-items: center;
-      padding-top: 0.5rem;
-      font-size: 0.84rem;
-    }
-    select {
-      flex: 1;
-      min-width: min(100%, 12rem);
-      font-size: inherit;
     }
     .styles button {
       flex: 1 1 6rem;
@@ -144,43 +120,34 @@ import {TABLE_STYLES, type TableStyle} from './table-styles';
 export class TableMaterials {
   readonly appearance = model<TableAppearance>(DEFAULT_APPEARANCE);
   readonly suggestion = input<TableStyle | null>(null);
+  readonly chosen = output<TableStyle>();
   protected readonly active = inject(LIVE_PROFILE);
-  protected readonly profiles = [
-    {id: 'classic', table: TABLE},
-    {id: 'garlando', table: GARLANDO},
-    {id: 'tornado', table: TORNADO},
-  ];
-  protected readonly selected = signal(
-    this.profiles.find((p) => p.table === this.active)?.id ?? 'classic',
-  );
-  protected readonly profileLink = computed(() => {
-    const example = exampleFrom(location.search);
-    const style = this.appearance().style;
-    const choice = this.selected();
-    const params = new URLSearchParams({
-      table: tableForStyle(choice) === tableForStyle(style) ? style : choice,
-    });
-    if (example) params.set('example', example.id);
-    return '?' + params;
-  });
+  protected readonly goalFigures = this.active.rods[0]!.figures.length;
+  protected readonly choice = inject(TableChoice);
   protected readonly presets = TABLE_STYLES;
-  protected readonly names = {
-    classic: 'Klassisch',
-    leonhart: 'Leonhart',
-    ullrich: 'Ullrich',
-    garlando: 'Garlando',
-    tornado: 'Tornado',
-  };
+  protected readonly names = TABLE_NAMES;
   protected readonly styles = Object.keys(TABLE_STYLES) as TableStyle[];
   protected readonly parts = [
     {id: 'wood', label: 'Korpus'},
     {id: 'trim', label: 'Rahmen'},
     {id: 'surface', label: 'Spielfeld'},
   ] as const;
-  protected select(style: TableStyle) {
-    if (style !== this.appearance().style) this.appearance.set(TABLE_STYLES[style]);
-    this.selected.set(this.profiles.find((p) => p.table === tableForStyle(style))!.id);
+
+  constructor() {
+    if (!this.choice.refocus) return;
+    this.choice.refocus = false;
+    const host: HTMLElement = inject(ElementRef).nativeElement;
+    afterNextRender(() => {
+      if (document.activeElement !== document.body) return;
+      host.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    });
   }
+
+  protected choose(style: TableStyle) {
+    this.chosen.emit(style);
+    this.choice.refocus = this.choice.reopen !== null;
+  }
+
   protected change(id: Exclude<keyof TableAppearance, 'style'>, event: Event) {
     this.appearance.update((s) => ({...s, [id]: (event.target as HTMLInputElement).value}));
   }

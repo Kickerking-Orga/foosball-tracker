@@ -52,7 +52,7 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       bankShots: false,
       passes: false,
     });
-    const shaft = new ShaftHold(profile, analyzer.projection, factor);
+    const shaft = new ShaftHold(profile, analyzer.camera, factor);
     const goals = new GoalCollector(factor, profile, shaft);
     const stats = new MatchStats(profile, data.training);
     let lastStats = -Infinity;

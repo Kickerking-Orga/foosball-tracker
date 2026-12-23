@@ -41,6 +41,17 @@ describe('coloured balls', () => {
     expect(detector.detectedColor).toBeUndefined();
   });
 
+  it('does not take a fingertip for an unknown red ball', () => {
+    const detector = new BallPigment(mask, undefined, [gold]);
+    const hand = image(red);
+    for (let y = 26; y <= 38; y++)
+      for (let x = 0; x < 40; x++)
+        if (Math.hypot(x - 40, y - 32) > 4) hand.data.set([172, 137, 116], 4 * (width * y + x));
+    for (let i = 0; i < 6; i++) expect(find(detector, hand)).toBeNull();
+    for (let i = 0; i < 2; i++) find(detector, image(red));
+    expect(find(detector, image(red))).toHaveLength(1);
+  });
+
   it('does not reacquire a patch of red print after the actual ball disappears', () => {
     const detector = new BallPigment(mask, red);
     const frame = image(red, 18);
@@ -90,6 +101,69 @@ describe('coloured balls', () => {
     const across = detector.find(print, () => 4, {x: 40.5, y: 32.5}, new Uint8Array(mask.length));
     expect(across?.[0]?.x).toBeCloseTo(40.5);
     expect(find(detector, image({r: 141, g: 82, b: 66}))?.[0]?.x).toBeCloseTo(40.5);
+  });
+
+  it('does not start a track on a round red emblem beside the calibrated ball colour', () => {
+    // Emblem in the centre circle of the simulated Tornado and its ball, as rendered.
+    const ball = {r: 224, g: 117, b: 84};
+    const emblem = image({r: 184, g: 72, b: 61});
+    expect(find(new BallPigment(mask, ball), emblem)).toEqual([]);
+    // The part left visible beside a shaft has a pale rim.
+    for (let y = 26; y <= 38; y++)
+      for (let x = 34; x <= 38; x++) emblem.data.set([192, 142, 132], 4 * (width * y + x));
+    expect(find(new BallPigment(mask, ball), emblem)).toEqual([]);
+    // The same ball in shade loses saturation as well.
+    expect(find(new BallPigment(mask, ball), image({r: 150, g: 78, b: 56}))).toHaveLength(1);
+  });
+
+  it('does not start a track on a narrow strip of red print', () => {
+    const ball = {r: 224, g: 117, b: 84};
+    // Beside a shaft only a few pixels of the emblem are left, most of them blurred.
+    const strip = image(green);
+    for (let y = 29; y <= 35; y++)
+      for (let x = 38; x <= 40; x++)
+        strip.data.set(x === 39 ? [184, 72, 61] : [205, 112, 84], 4 * (width * y + x));
+    expect(find(new BallPigment(mask, ball, [], mask), strip)).toEqual([]);
+    // A shaded ball below a shaft has as much of that colour, but lies where nothing is printed.
+    expect(find(new BallPigment(mask, ball), strip)).toHaveLength(1);
+  });
+
+  it('shows a calibrated ball that rests below a shaft without treating it as measured', () => {
+    // Shaft of 4 px across the ball; the mask has a margin on either side.
+    const shaft = mask.map((_, i) => (Math.abs(Math.floor(i / width) - 33) <= 3 ? 0 : 1));
+    const covered = (frame: FrameData) => {
+      for (let y = 32; y <= 35; y++)
+        for (let x = 0; x < width; x++) frame.data.set([205, 210, 212], 4 * (width * y + x));
+      return frame;
+    };
+    const read = (frame: FrameData, field = shaft) => {
+      const detector = new BallPigment(field, red, [gold]);
+      return [find(detector, frame), detector.split(frame, () => 4)] as const;
+    };
+    const [measured, resting] = read(covered(image(red)));
+    expect(measured).toEqual([]);
+    expect(resting!.x).toBeCloseTo(40.5, 0);
+    expect(Math.abs(resting!.y - 32.5)).toBeLessThan(2);
+    expect(read(covered(image(green)))[1]).toBeNull();
+    // The leg of a figure may cover some more of the ball, but open field must not.
+    const low = mask.map((_, i) => (Math.abs(Math.floor(i / width) - 35) <= 3 ? 0 : 1));
+    const behind = (leg: Rgb) => {
+      const frame = image(red);
+      for (let y = 33; y <= 37; y++)
+        for (let x = 0; x < width; x++) frame.data.set([205, 210, 212], 4 * (width * y + x));
+      for (let y = 29; y < 60; y++)
+        for (let x = 37; x <= 40; x++) frame.data.set([leg.r, leg.g, leg.b], 4 * (width * y + x));
+      return read(frame, low)[1];
+    };
+    expect(behind(gold)).toEqual({x: 40.5, y: 32.5});
+    expect(behind(green)).toBeNull();
+    // A red foot is longer than the ball, and beyond the wall there is no field.
+    const foot = image(red);
+    for (let y = 22; y <= 40; y++)
+      for (let x = 37; x <= 43; x++) foot.data.set([red.r, red.g, red.b], 4 * (width * y + x));
+    expect(read(covered(foot))[1]).toBeNull();
+    const wall = mask.map((_, i) => (Math.floor(i / width) < 30 ? 1 : 0));
+    expect(read(covered(image(red)), wall)[1]).toBeNull();
   });
 
   it('uses the opposite rims of a split disk only for a recent approach to a known foot', () => {

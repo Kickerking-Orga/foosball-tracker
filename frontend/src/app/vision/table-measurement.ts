@@ -1,4 +1,4 @@
-import type {Rod, RodConfig, TableProfile} from './table';
+import type {Rod, TableProfile} from './table';
 
 /** Samples this close to a stop count for the figure positions there (mm). */
 const AT_STOP = 3;
@@ -72,20 +72,18 @@ export class TableMeasurement {
     });
   }
 
-  /**
-   * The `rods` block for `table-config.ts` in centimetres, measured values where available.
-   * @param configured the rods as written in `table-config.ts` (centimetres)
-   */
-  configSnippet(configured: RodConfig[]): string {
-    const results = this.results();
+  /** The `rods` block for `table-config.ts` in centimetres, measured values where available. */
+  configSnippet(): string {
     // Measured in mm, written in cm to half a millimetre.
     const toCm = (mm: number) => Math.round(mm * 2) / 20;
-    const lines = configured.map((rod, i) => {
-      const result = results[i];
-      const figures = result?.figures?.map(toCm) ?? rod.figures;
-      const stroke =
-        result?.stroke !== null && result?.stroke !== undefined ? toCm(result.stroke) : rod.stroke;
-      return `    { team: '${rod.team}', role: '${rod.role}', x: ${rod.x}, length: ${rod.length}, figures: [${figures.join(', ')}], stroke: ${stroke} },`;
+    const exact = (mm: number) => Math.round(mm * 10) / 100;
+    const lines = this.results().map(({rod, figures, stroke}) => {
+      const atStop = rod.figures
+        .map((y) => (rod.team === 'home' ? y : this.profile.width - y) - rod.travel)
+        .sort((a, b) => a - b);
+      const row = figures?.map(toCm) ?? atStop.map(exact);
+      const way = stroke === null ? exact(2 * rod.travel) : toCm(stroke);
+      return `    { team: '${rod.team}', role: '${rod.role}', x: ${exact(rod.x)}, length: ${exact(rod.length)}, figures: [${row.join(', ')}], stroke: ${way} },`;
     });
     return `  rods: [\n${lines.join('\n')}\n  ],`;
   }

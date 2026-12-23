@@ -258,7 +258,103 @@ describe('live motion', () => {
     const frames = Array.from({length: 24}, (_, i) => picture(i / 60, 0, true));
     for (const p of frames.slice(9, 11)) p.rods[5]!.raisedForward = false;
     const sample = LiveMotion.recorded(table, frames);
-    for (const p of frames) expect(sample(p.time)!.tilts![5]).toBe(-1);
+    for (const p of frames) expect(sample(p.time)!.tilts![5]).toBeCloseTo(-1);
+  });
+
+  it('steadies a resting foot, follows a fast turn and never swings the long way round', () => {
+    const angles = [
+      ...Array.from({length: 20}, (_, i) => (i === 9 ? -0.6 : i % 3 ? 0.33 : 0.28)),
+      ...[0.6, 0.9, 1.2, ...Array.from({length: 12}, () => 1.5)],
+      ...[1.8, -1.9, ...Array.from({length: 20}, () => -1.6)],
+    ];
+    const frames = angles.map((tilt, i) => {
+      const frame = picture(i / 60);
+      frame.rods[2]!.tilt = tilt;
+      return frame;
+    });
+    const live = new LiveMotion(table);
+    const direct = frames.map((frame) => live.update(frame).tilts![2]!);
+    const sample = LiveMotion.recorded(table, frames);
+    const recorded = frames.map((frame) => sample(frame.time)!.tilts![2]!);
+    for (const shown of [direct, recorded]) {
+      const resting = shown.slice(3, 17);
+      expect(Math.max(...resting) - Math.min(...resting)).toBeLessThan(0.06);
+      expect(resting[0]).toBeGreaterThan(0.27);
+      expect(shown.at(-1)).toBeCloseTo(-1.6);
+      expect(Math.min(...shown.map(Math.abs))).toBeGreaterThan(0.25);
+    }
+    expect(recorded[22]).toBeGreaterThan(1.05);
+  });
+
+  it('follows a full spin and a foot pointing straight up, live, recorded and packed', () => {
+    const turn = (degrees: number[]) =>
+      degrees.map((angle, i) => {
+        const frame = picture(i / 60);
+        frame.rods[2]!.tilt = angle / 90;
+        return frame;
+      });
+    const show = (frames: FrameResult[]) => {
+      const live = new LiveMotion(table);
+      const sample = LiveMotion.recorded(table, frames);
+      const track = new PoseTrack();
+      track.append(frames.map((frame) => framePose(frame, frame.time)));
+      return {
+        live: frames.map((frame) => live.update(frame).tilts![2]! * 90),
+        recorded: frames.map((frame) => sample(frame.time)!.tilts![2]! * 90),
+        packed: frames.map((frame) => track.at(frame.time, 1)!.rods[2]![2] * 90),
+      };
+    };
+    const spin = [25, 55, 85, 115, 145, 175, -155, -125, -95, -65, -35, -5];
+    const spun = show(turn([0, 0, 0, 0, 0, ...spin, 0, 0, 0, 0, 0]));
+    expect(Math.max(...spun.live)).toBeGreaterThan(150);
+    expect(Math.min(...spun.live)).toBeLessThan(-140);
+    expect(spun.live.at(-1)).toBeCloseTo(0, -1);
+    expect(spun.recorded[10]).toBeCloseTo(175, -1);
+    expect(spun.packed[10]).toBeCloseTo(175, 0);
+
+    // Straight up the measured sign flips at random.
+    const up: number[] = Array.from({length: 24}, (_, i) => (i % 2 ? 175 : -175));
+    expect(Math.abs(show(turn([0, 0, 0, ...up])).live.at(-1)!)).toBeGreaterThan(170);
+    up[12] = 0;
+    for (const angle of show(turn(up)).recorded) expect(Math.abs(angle)).toBeGreaterThan(165);
+  });
+
+  it.each([30, 60, 90, 120, -60])('turns the whole way round at %i° per frame', (step) => {
+    const wrap = (angle: number) => angle - 360 * Math.round(angle / 360);
+    const spin = Array.from({length: 360 / Math.abs(step)}, (_, i) => (i + 1) * step);
+    const frames = [0, 0, 0, 0, 0, ...spin, 0, 0, 0, 0, 0, 0, 0, 0].map((angle, i) => {
+      const frame = picture(i / 60);
+      frame.rods[2]!.tilt = wrap(angle) / 90;
+      return frame;
+    });
+    const live = new LiveMotion(table);
+    const sample = LiveMotion.recorded(table, frames);
+    for (const pose of [
+      frames.map((frame) => live.update(frame)),
+      frames.map((frame) => sample(frame.time)!),
+    ]) {
+      const angles = pose.map(({tilts}) => tilts![2]! * 90);
+      const turned = angles.slice(1).reduce((sum, a, i) => sum + wrap(a - angles[i]!), 0);
+      expect(Math.abs(turned)).toBeCloseTo(360, -1);
+    }
+  });
+
+  it.each([
+    ['stands still for a frame', [90, 175, -175, -90, 0]],
+    ['is hidden for a frame', [60, 120, null, -120, -60, 0]],
+  ])('completes a recorded turn that %s', (_, spin) => {
+    const wrap = (angle: number) => angle - 360 * Math.round(angle / 360);
+    const frames = [0, 0, 0, 0, 0, ...spin, 0, 0, 0, 0, 0, 0].map((angle, i) => {
+      const frame = picture(i / 60);
+      const row = frame.rods[2]!;
+      if (angle === null) row.seen = row.seen.map(() => false);
+      else row.tilt = angle / 90;
+      return frame;
+    });
+    const sample = LiveMotion.recorded(table, frames);
+    const angles = frames.map((frame) => sample(frame.time)!.tilts![2]! * 90);
+    const turned = angles.slice(1).reduce((sum, a, i) => sum + wrap(a - angles[i]!), 0);
+    expect(Math.abs(turned)).toBeCloseTo(360, -1);
   });
 
   it('shows a brief lift above a stationary estimated pin and keeps the ball in place', () => {

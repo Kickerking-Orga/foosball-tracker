@@ -225,12 +225,18 @@ schätzt Blickrichtung und Neigung aus den Spielfeldecken. Ziehen dreht den Tisc
 zwei Finger ändern den Zoom. Auch bei pausiertem Video lassen sich Blickwinkel und Einzelbild wechseln.
 
 Der 3D-Tisch wird aus dem Tischprofil aufgebaut. Die Stangen laufen durch Lager in den Seitenwänden.
-„3D-Tisch gestalten“ ändert Korpus, Rahmen und Spielfeld für die laufende Sitzung. Der Browser lädt
-Three.js bei Bedarf. Ohne WebGL 2 übernimmt eine einfachere Canvas-Ansicht.
+Unter „3D-Tisch gestalten“ wählst du den Tisch und änderst die Farben von Korpus, Rahmen und
+Spielfeld für die laufende Sitzung. Der Browser lädt Three.js bei Bedarf. Ohne WebGL 2 übernimmt eine einfachere Canvas-Ansicht.
 
-„Klassisch“, „Leonhart“ und „Ullrich“ sind editierbare Stilvarianten mit den Maßen des aktiven
-Tischprofils. Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten
-Perspektive. Bei mehrdeutigen Farben entfällt der Vorschlag. Den Stil wählst du selbst.
+„Klassisch“, „Leonhart“ und „Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`.
+„Garlando“ und „Tornado“ haben eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
+Ein Wechsel zwischen diesen Maßen baut Simulator und Analyse neu auf und öffnet die Quelle an
+derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Während einer Aufnahme
+oder Trainingsserie ist der Wechsel gesperrt.
+
+Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten Perspektive. Bei
+mehrdeutigen Farben entfällt der Vorschlag. Passt das Bild zu einem Tisch mit anderen Maßen,
+erscheint über dem Bild ein Hinweis zum Umstellen. Den Tisch wählst du selbst.
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 
@@ -250,6 +256,8 @@ verdeckten Kontakt an der Fünferreihe prüft sie auch den Schatten im Vergleich
 Auf hellem Rasen kann zusätzlich ein schmaler weißer Rand neben einer farbigen Figur
 die Anzeige stützen, wenn er in zwei aufeinanderfolgenden Bildern zu sehen ist.
 Diese Schätzung allein löst keinen Schuss und kein Tor aus.
+Liegt ein farbiger Ball mit gespeicherter Farbprobe unter einer Stange, reicht der sichtbare Rand
+in drei aufeinanderfolgenden Bildern für die Anzeige. Unter einer Figur bleibt er unsichtbar.
 „Ball verdeckt · geschätzt“ kennzeichnet solche Positionen. Solange der Ball verdeckt weiterrollt,
 bleiben Schuss- und Passvorschläge ausgeblendet. Ohne ausreichende Hinweise verschwindet der Ball.
 Bei schnellen Schüssen sucht die App nach zwei zusammenpassenden Bewegungsspuren, die von der
@@ -267,7 +275,10 @@ der Figur und neigt ihren Fuß zum geschätzten Ball. Ein Schuss, ein Tor, eine 
 Drehung oder eine unterbrochene Bildfolge verhindert diese Ergänzung. Rekonstruktionen zählen
 weder als Ballbesitz noch als Beleg für einen geblockten Pass, einen Schuss oder ein Tor.
 
-Die 3D-Ansicht schätzt Zwischenwinkel aus der Lage von Kopf und Fuß im Kamerabild.
+Die 3D-Ansicht schätzt den Winkel jeder Stange aus dem Umriss ihrer Figuren im Kamerabild
+(`vision/figure-angle.ts`). Zeigt das Bein genau von der Kamera weg, ist nur der Kopf zu sehen. Auch
+diese Haltung erkennt die App. Spiegelbildliche Haltungen zur Blickrichtung sehen fast gleich aus.
+Dann zeigt sie die aufrechtere. Sehr schnelle Drehungen verwischen im Bild und können ungenau sein.
 Beim Frontpin berechnet sie die Neigung aus der Fußform, der Stangenhöhe und dem Ballkontakt.
 Der bestätigte Kontakt bestimmt auch die Schussrichtung, wenn der Ball zwischen zwei Stangen liegt.
 Bei einem farbigen Ball kann die App den Kontakt anhand seines Schattens unter der Figur weiterverfolgen.
@@ -353,8 +364,8 @@ Moment des Abschusses. Ob der Ball die Figur traf, prüfst du im Video.
 
 Auf der Live-Seite „Simulator“ wählen. Der virtuelle Tisch speist einen automatisch kalibrierten
 Videostrom in die Erkennung ein. Ein Blick von oben hilft beim Platzieren vor dem Tor.
-Der Ball prallt an Banden, Pfosten und Figurenfüßen ab. Verschiebst du eine Stange, kann ein Fuß
-den Ball mitnehmen oder wegstoßen.
+Der Ball prallt an Banden, Pfosten und Figurenfüßen ab. Verschiebst oder drehst du eine Stange, kann
+ein Fuß den Ball mitnehmen oder wegstoßen. Nur Tische mit Eckrampen lassen den Ball aus der Ecke rollen.
 
 Im Tab „Simulator“ wählst du unter „Kameraperspektive“ die Sicht von oben, hinter einem Tor
 oder von einer Spielerposition. „Übersicht“ stellt die Startansicht wieder her. Sobald du
@@ -544,7 +555,9 @@ Die Teamfarben stammen aus Proben auf der Stangenachse (Figurenkörper; Stangenm
 Bei neuen Videos, Fotos und Kameras sucht die App die Stangenenden selbst
 (`vision/rod-calibration.ts`). Dazu vergleicht sie helle und dunkle Streifen mit dem erwarteten
 Stangenmuster. Der Mittelkreis und die Spielfeldlinien helfen, die Lage einer verdeckten Kante
-zu schätzen. Aus der Spielfeldebene und der Stangenhöhe ergibt sich die Ebene der Ballmitte.
+zu schätzen. Bei schräger Kamera verdeckt die nahe Bande den Rand des Spielfelds, bei Blick über
+eine Ecke sogar zwei Ränder. Bestätigt die jeweils gegenüberliegende sichtbare Kante die aus den Stangen
+berechnete Kamera, ergänzt die App den verdeckten Rand höchstens so weit, wie die Bande ihn verdecken kann. Aus der Spielfeldebene und der Stangenhöhe ergibt sich die Ebene der Ballmitte.
 
 **Sichtbarkeit und Tore**
 

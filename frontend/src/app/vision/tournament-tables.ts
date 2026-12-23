@@ -43,7 +43,13 @@ export const GARLANDO = createProfile({
   field: garlandoField,
   goal: {width: 210, height: 85},
   ball: {diameter: 34},
-  cabinet: {wallThickness: 30, goalBoxDepth: 120, wallHeight: 125, frontDepth: 215},
+  cabinet: {
+    wallThickness: 30,
+    goalBoxDepth: 120,
+    wallHeight: 125,
+    frontDepth: 215,
+    cornerRamp: 204,
+  },
   rodShape: {diameter: 16, height: 84, handleLength: 114, farEndOverhang: 20},
   figure: {headAbovePivot: 42, pivotToFoot: 72, chestWidth: 34, footWidth: 22, footDepth: 25},
   rods: rods(garlandoField, 75, {
@@ -83,6 +89,7 @@ export const TORNADO = createProfile({
     centerLine: false,
     centerCircleRadius: 0,
     kickOffSpotRadius: 0,
+    emblemRadius: 120,
     penaltyArea: {depth: 267, width: 368},
     goalArea: {depth: 165, width: 190},
     penaltyArc: {center: 204, radius: 108},

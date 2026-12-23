@@ -5,7 +5,7 @@ import type {Pose} from './goal-chapters';
 interface Batch {
   times: Float64Array;
   positions: Float32Array;
-  directions: Int8Array;
+  directions: Int16Array;
   count: number;
 }
 
@@ -43,7 +43,7 @@ export class PoseTrack {
     const count = poses[0]!.rods.length;
     const times = new Float64Array(poses.length);
     const positions = new Float32Array(poses.length * (count + 4));
-    const directions = new Int8Array(poses.length * (count * 2 + 3));
+    const directions = new Int16Array(poses.length * (count * 2 + 3));
     let previous = this.end;
     for (const [i, pose] of poses.entries()) {
       times[i] = pose.time;

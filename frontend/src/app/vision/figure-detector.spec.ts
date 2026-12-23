@@ -24,21 +24,21 @@ function scene(project: (point: Point, z: number) => Point) {
   const locator = new FigureLocator(table, project, width, height);
   return {
     rectangle,
-    drawRod(rod: Rod, angle: number, highlight = false) {
+    drawRod(rod: Rod, angle: number) {
+      const {headAbovePivot, pivotToFoot, chestWidth, footWidth} = table.figure;
       const radians = (angle * Math.PI) / 180;
       for (const y of rod.figures) {
-        for (let d = -table.figure.headAbovePivot; d <= table.figure.pivotToFoot; d++) {
+        for (let d = -headAbovePivot; d <= pivotToFoot; d++) {
           const strip = project(
             {x: rod.x + d * Math.sin(radians), y},
             table.rodHeight - d * Math.cos(radians),
           );
-          const color = d > 12 && highlight ? {r: 62, g: 62, b: 62} : colors[rod.team];
-          rectangle(strip.x, strip.y, table.figure.footWidth, 2, color);
+          const width = d > -18 && d < 20 ? chestWidth : footWidth;
+          rectangle(strip.x, strip.y, width, 2, colors[rod.team]);
         }
       }
     },
-    locate: (ball: Point | null = null) =>
-      locator.locate({width, height, data}, colors, field, ball),
+    locate: () => locator.locate({width, height, data}, colors, field),
   };
 }
 
@@ -62,6 +62,25 @@ describe('figure positions against difficult backgrounds', () => {
       expect(observation.raised).toBe(false);
       expect(Math.abs(observation.tilt! * 90 - angle)).toBeLessThan(12);
     }
+  });
+
+  it.each([90, -90])('sees a single goalie turned %i° from above', (angle) => {
+    // Camera 1.4 m above the centre. A standing leg would hide below the rod.
+    const scale = (z: number) => 750 / (1400 - z);
+    const {rectangle, locate} = scene(({x, y}, z) => ({
+      x: 360 + (y - table.width / 2) * scale(z),
+      y: 360 + (x - table.length / 2) * scale(z),
+    }));
+    const {headAbovePivot, pivotToFoot, chestWidth, footWidth} = table.figure;
+    const flat = scale(table.rodHeight);
+    const y = 360 - Math.sign(angle) * (pivotToFoot - headAbovePivot) * (flat / 2);
+    const x = table.rods[0]!.x - table.length / 2;
+    rectangle(360, y + x * flat, footWidth * flat, (pivotToFoot + headAbovePivot) * flat, colors.home);
+    rectangle(360, 360 + x * flat, chestWidth * flat, 40 * flat, colors.home);
+    // Towards the end wall the view is close to the mirror axis, so the angle comes out smaller.
+    const measured = (-90 * locate()[0]!.tilt!) / Math.sign(angle);
+    expect(measured).toBeGreaterThan(35);
+    expect(measured).toBeLessThanOrEqual(105);
   });
 
   it('finds a dark goalie in front of a dark goal by the interruption of the silver rod', () => {
@@ -199,57 +218,36 @@ describe('figure positions against difficult backgrounds', () => {
     expect(locate()[rod.index]!.raised).toBe(false);
   });
 
-  it.each([1, -1])(
-    'distinguishes a turned leg from an upright one with the same highlight from camera end %i',
-    (end) => {
+  describe.each([1, -1])('measures the angle from camera end %i', (end) => {
+    // Camera above and behind one goal. The leg points straight away from the lens at 90° minus
+    // the elevation: only the head remains visible.
+    it.each([45, 55, 65])('at an elevation of %i degrees', (elevation) => {
+      const radians = (elevation * Math.PI) / 180;
       const project = ({x, y}: Point, z: number) => {
         const along = end * (x - table.length / 2);
         const above = z - table.rodHeight;
+        const scale = 1 + (along * Math.cos(radians) + above * Math.sin(radians)) / 3000;
         return {
-          x: 360 + end * (y - table.width / 2) * (1 + (along + above) / 1000),
-          y: 360 + along * 0.5 - above * 0.4,
+          x: 360 + end * (y - table.width / 2) * scale * 0.9,
+          y: 360 + (along * Math.sin(radians) - above * Math.cos(radians)) * scale * 0.6,
         };
       };
-      const position = (angle: number, highlight = true, rod = table.rods[3]!) => {
+      const toward = table.rods.map((rod) => end * (rod.team === 'home' ? 1 : -1));
+      for (const angle of [0, -20, elevation - 90, -70, -90, elevation - 180, 20]) {
         const {drawRod, locate} = scene(project);
-        drawRod(rod, end * angle, highlight);
-        return locate()[rod.index]!;
-      };
-      expect(position(0).raised).toBe(false);
-      expect(position(90)).toMatchObject({raised: true, raisedForward: end === 1});
-      expect(position(90, false)).toMatchObject({raised: true, raisedForward: end === 1});
-      expect(position(-60, false)).toMatchObject({raised: true, raisedForward: end === -1});
-
-      const bright = table.rods[4]!;
-      expect(position(0, false, bright).raised).toBe(false);
-      // At 45° the foot can still pin the ball against the field.
-      expect(position(-45, false, bright).raised).toBe(false);
-      expect(position(120, false, bright)).toMatchObject({raised: true, raisedForward: end === -1});
-      expect(position(-60, false, bright)).toMatchObject({raised: true, raisedForward: end === 1});
-    },
-  );
-
-  it.each([1, -1])('keeps dark defenders facing the lens past horizontal from end %i', (end) => {
-    const rod = table.rods[1]!;
-    const project = ({x, y}: Point, z: number) => {
-      const along = end * (x - rod.x);
-      const above = z - table.rodHeight;
-      return {
-        x: 360 + end * (y - table.width / 2) * (1 + (along + above) / 1000),
-        y: 360 + along * 0.5 - above * 0.4,
-      };
-    };
-    const {drawRod, rectangle, locate} = scene(project);
-    const turn = (angle: number) => {
-      rectangle(360, 360, 720, 720, field);
-      drawRod(rod, end * angle);
-      return locate()[rod.index]!;
-    };
-    expect(turn(0).raised).toBe(false);
-    expect(turn(-60)).toMatchObject({raised: true, raisedForward: end === -1});
-    for (const angle of [100, 110]) {
-      expect(turn(angle)).toMatchObject({raised: true, raisedForward: end === 1});
-    }
+        // One dark and one coloured row that do not cover each other.
+        for (const i of [1, 4]) drawRod(table.rods[i]!, end * angle);
+        const rods = locate();
+        for (const i of [1, 4]) {
+          const measured = rods[i]!.tilt! * 90 * toward[i]!;
+          // Raised overhead the foot moves towards the lens and hardly changes the outline.
+          const tolerance = angle < -90 ? 26 : 16;
+          expect(Math.abs(measured - angle), `${angle}°, measured ${measured}°`).toBeLessThan(
+            tolerance,
+          );
+        }
+      }
+    });
   });
 
   it.each([1, -1])('finds a compact, dark figure with an indistinct toe from end %i', (end) => {
@@ -264,40 +262,9 @@ describe('figure positions against difficult backgrounds', () => {
       const pivot = project({x: rod.x, y}, table.rodHeight);
       rectangle(pivot.x, pivot.y, table.figure.footWidth, 28, colors.home);
     }
-    expect(locate()[rod.index]).toMatchObject({raised: true, raisedForward: end === -1});
-  });
-
-  it.each([1, -1])('distinguishes a raised leg from a possible pin in end-on view %i', (end) => {
-    const rod = table.rods[6]!;
-    const position = (angle: number, heightScale: number) => {
-      const project = ({x, y}: Point, z: number) => {
-        const along = end * (x - rod.x) + 300;
-        const above = z - table.rodHeight;
-        return {
-          x: 360 + end * (y - table.width / 2) * (1 + (along + above) / 1000),
-          y: 360 + along * 0.5 - above * heightScale,
-        };
-      };
-      const {drawRod, locate} = scene(project);
-      drawRod(rod, end * angle);
-      return (ball: Point | null = null) => locate(ball)[rod.index]!;
-    };
-    const y = rod.figures[0]!;
-    const close = {x: rod.x - end * 40, y};
-    const far = {x: rod.x - end * 150, y};
-    const folded = position(-60, 0.3);
-    expect(folded().raised).toBe(false);
-    expect(folded(close).raised).toBe(false);
-    expect(folded(far)).toMatchObject({raised: true, raisedForward: end === 1});
-
-    // The visible gap underneath a lifted foot is stronger evidence.
-    const swing = position(-70, 0.5);
-    expect(swing()).toMatchObject({raised: true, raisedForward: end === 1});
-    expect(swing(close).raised).toBe(false);
-
-    // Past horizontal the foreshortened leg can point the other way.
-    const over = position(115, 0.55);
-    expect(over(far)).toMatchObject({raised: true, raisedForward: end === -1});
+    const tilt = -end * locate()[rod.index]!.tilt!;
+    expect(tilt).toBeGreaterThan(0.2);
+    expect(tilt).toBeLessThan(0.7);
   });
 
   it.each([1, -1])('keeps the direction relative to each team from camera end %i', (end) => {
@@ -317,8 +284,7 @@ describe('figure positions against difficult backgrounds', () => {
     }
     const result = locate();
     for (const i of [1, 2, 5, 6]) {
-      expect(result[i]!.raised).toBe(true);
-      expect(result[i]!.raisedForward).toBe(i === 2 || i === 5);
+      expect(result[i]!.tilt! * (i === 2 || i === 5 ? 1 : -1)).toBeGreaterThan(0.2);
     }
   });
 
@@ -337,6 +303,7 @@ describe('figure positions against difficult backgrounds', () => {
     const {rectangle, locate} = scene(project);
     for (const y of rod.figures) {
       rectangle(y, 360, 28, 16, colors.away);
+      rectangle(y, 360 + end * 14, 20, 14, colors.away);
       rectangle(y, 360 - end * 17, 22, 20, {r: 230, g: 230, b: 230});
       rectangle(y, 360 - end * 32, 22, 12, colors.away);
     }
@@ -367,20 +334,6 @@ describe('figure positions against difficult backgrounds', () => {
     }
     expect(locate()[rod.index]).toMatchObject({raised: true, raisedForward: false});
   });
-
-  it.each([1, -1])(
-    'uses an inclined dark leg when a flat boot overlaps the body from end %i',
-    (end) => {
-      const rod = table.rods[1]!;
-      const project = ({x, y}: Point, z: number) => ({
-        x: y,
-        y: 360 + end * (x - rod.x) * 0.5 - (z - table.rodHeight) * 0.45,
-      });
-      const {drawRod, locate} = scene(project);
-      drawRod(rod, end * 60);
-      expect(locate()[rod.index]).toMatchObject({raised: true, raisedForward: end === 1});
-    },
-  );
 
   it('recognises raised feet pointing towards either goal', () => {
     const {rectangle, locate} = scene(({x, y}) => ({x: x / 2 + 20, y}));

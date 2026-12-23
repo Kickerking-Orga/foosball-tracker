@@ -29,6 +29,11 @@ const AT_ROD = 60;
 /** tan(6°): flatter shots count as straight. */
 const STRAIGHT_SLOPE = 0.105;
 
+export function shotLine({bank, from, to}: ShotEvent): ShotStyle['line'] {
+  if (bank) return 'bank';
+  return Math.abs(to.y - from.y) <= Math.abs(to.x - from.x) * STRAIGHT_SLOPE ? 'straight' : 'angled';
+}
+
 /**
  * Classifies a shot from the ball path before and during it. A heuristic: the camera sees the
  * ball, not the figure, so a pin is recognised by where the ball sits in front of the rod.
@@ -51,15 +56,10 @@ export function shotStyle(event: ShotEvent, history: BallSample[]): ShotStyle | 
     setup.length > 0
     ? setup.reduce((sum, s) => sum + (s.p.x - rod.x) * forward, 0) / setup.length
     : (event.from.x - rod.x) * forward;
-  const dx = event.to.x - event.from.x;
   return {
     setup: Math.abs(dy) < MIN_SETUP_MOVE ? 'stand' : towardsPlayer ? 'pull' : 'push',
     pinned: ahead >= PIN_ZONE.min && ahead <= PIN_ZONE.max,
-    line: event.bank
-          ? 'bank'
-          : Math.abs(event.to.y - event.from.y) <= Math.abs(dx) * STRAIGHT_SLOPE
-            ? 'straight'
-            : 'angled',
+    line: shotLine(event),
   };
 }
 

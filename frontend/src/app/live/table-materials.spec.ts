@@ -1,32 +1,15 @@
 import {TestBed} from '@angular/core/testing';
 import {describe, expect, it} from 'vitest';
+import {TableChoice} from './examples';
 import {TableMaterials} from './table-materials';
 import {TABLE_STYLES} from './table-styles';
 
 describe('table materials', () => {
-  it('opens geometry changes in a new tab and preserves the chosen recording', () => {
-    const previous = location.href;
-    try {
-      history.replaceState(null, '', '?example=gar');
-      const fixture = TestBed.createComponent(TableMaterials);
-      fixture.detectChanges();
-      const root: HTMLElement = fixture.nativeElement;
-      const select = root.querySelector('select')!;
-      const link = root.querySelector('a')!;
-      expect(select.value).toBe('garlando');
-      expect(link.target).toBe('_blank');
-      expect(link.rel).toContain('noopener');
-      select.value = 'tornado';
-      select.dispatchEvent(new Event('change'));
-      fixture.detectChanges();
-      const params = new URL(link.href).searchParams;
-      expect(params.get('example')).toBe('gar');
-      expect(params.get('table')).toBe('tornado');
-      expect(root.textContent).toContain('Hier aktiv · Garlando');
-      expect(fixture.componentInstance.appearance()).toEqual(TABLE_STYLES.classic);
-    } finally {
-      history.replaceState(null, '', previous);
-    }
+  it('names the dimensions and goal figures of the active table', () => {
+    TestBed.inject(TableChoice).style.set('tornado');
+    const fixture = TestBed.createComponent(TableMaterials);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toMatch(/1219 × 686 mm und 3\s+Figuren im Tor/);
   });
 
   it('applies a suggested style only on selection and resets edited colours within that style', () => {
@@ -35,6 +18,7 @@ describe('table materials', () => {
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const appearance = fixture.componentInstance.appearance;
+    fixture.componentInstance.chosen.subscribe((style) => appearance.set(TABLE_STYLES[style]));
     expect(root.querySelector('summary')?.textContent).toContain('Leonhart');
     expect(appearance()).toEqual(TABLE_STYLES.classic);
     const buttons = Array.from(root.querySelectorAll('button'));
