@@ -23,6 +23,8 @@ interface Sample {
 export class GoalFlight {
   private recent: Sample[] = [];
   private setup: { rod: Rod; time: number } | null = null;
+  /** Last sharp measurement: where the shot started. */
+  private launch: Sample | null = null;
   private trail: Sample[] = [];
 
   private readonly faint?: FaintFlight;
@@ -38,6 +40,7 @@ export class GoalFlight {
     this.faint?.reset();
     this.recent = [];
     this.setup = null;
+    this.launch = null;
     this.trail = [];
   }
 
@@ -61,6 +64,7 @@ export class GoalFlight {
       this.faint?.reset();
       this.trail = [];
       this.setup = null;
+      this.launch = { point: ball, time };
       if (chromatic) {
         this.recent = this.recent.filter((s) => time - s.time <= 0.08 && time > s.time);
         this.recent.push({ point: ball, time });
@@ -195,6 +199,8 @@ export class GoalFlight {
           )
             continue;
         }
+        // The resting ball a moment before counts as the third observation on the line.
+        const seen = path.length > 0 || this.launched(start, to, time, diameter);
         if (rod.role === 'attack') {
           if (dt > 0.06) continue;
           // A foot uncovering the penalty line and the keeper exposing
@@ -202,7 +208,7 @@ export class GoalFlight {
           // without a single intervening observation do not prove a shot.
           if (
             !chromatic &&
-            !path.length &&
+            !seen &&
             Math.abs(to.x - target) < diameter &&
             (from.coverage ?? 1) < 0.5 &&
             (to.coverage ?? 1) < 0.5
@@ -253,6 +259,23 @@ export class GoalFlight {
     }
     for (const point of streaks) this.trail.push({ point, time });
     return null;
+  }
+
+  /** The ball lay on the line of both streaks and left at a matching speed. */
+  private launched(start: Sample, to: Point, time: number, diameter: number): boolean {
+    const { launch } = this;
+    if (!launch || start.time <= launch.time || start.time - launch.time > 0.05) return false;
+    const a = { x: start.point.x - launch.point.x, y: start.point.y - launch.point.y };
+    const b = { x: to.x - start.point.x, y: to.y - start.point.y };
+    const first = Math.hypot(a.x, a.y);
+    const second = Math.hypot(b.x, b.y);
+    const ratio = first / (start.time - launch.time) / (second / (time - start.time));
+    return (
+      Math.min(first, second) > 2 * diameter &&
+      ratio > 0.5 &&
+      ratio < 2 &&
+      a.x * b.x + a.y * b.y > 0.97 * first * second
+    );
   }
 
   /** During a pull shot the coloured ball can show as a sequence of small

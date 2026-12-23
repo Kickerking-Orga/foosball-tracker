@@ -418,6 +418,7 @@ export class FrameAnalyzer {
       measurement: ball,
       state,
       restarted,
+      launch,
     } = this.tracker.observe(
       observations
         .map((candidate) => ({
@@ -466,7 +467,7 @@ export class FrameAnalyzer {
         }),
       time,
       dt,
-      this.profile.ballDiameter,
+      this.profile,
     );
     const streaks = ball
       ? []
@@ -490,8 +491,12 @@ export class FrameAnalyzer {
       exposure ??
       release?.event ??
       null;
+    const started = launch ? this.shots.push(launch.p, launch.t) : null;
+    if (launch) this.history.push(launch);
     const move =
-      restarted && ball ? this.shots.startTrack(ball, time) : this.shots.push(ball, time);
+      restarted && ball
+        ? this.shots.startTrack(ball, time)
+        : (this.shots.push(ball, time) ?? started);
     if (ball && !restarted) {
       this.history.push({p: ball, t: time});
     }

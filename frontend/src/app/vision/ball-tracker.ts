@@ -1,4 +1,5 @@
 import {distance, type Point} from './geometry';
+import type {TableProfile} from './table';
 
 export interface BallObservation extends Point {
   sizeCost: number;
@@ -10,6 +11,8 @@ interface TrackingResult {
   state: BallState | null;
   /** The measurement starts a new track and cannot be joined to the previous one. */
   restarted: boolean;
+  /** First sighting of a shot after a hidden frame, confirmed by this measurement. */
+  launch?: {p: Point; t: number};
 }
 
 export interface BallState {
@@ -43,6 +46,18 @@ const MAX_CONFIRMATION_GAP = 0.12;
 const MAX_DIRECTION_CHANGE_GAP = 0.08;
 const MAX_RELIABLE_COST = Math.log(2);
 const MIN_SCORE_LEAD = 0.35;
+/** A launch may hide the ball for a frame or two; two sightings on one line must follow (s). */
+const LAUNCH_WINDOW = 0.1;
+/** Cosine of the largest bend between both legs of a launch. */
+const LAUNCH_STRAIGHT = 0.96;
+/** The kick lies somewhere in the first leg, which can look slower but hardly faster. */
+const LAUNCH_SPEED_RATIO = 1.4;
+
+/** Where a ball on this track is at `time`. */
+function ahead({position, velocity, time: from}: BallState, time: number): Point {
+  const dt = time - from;
+  return {x: position.x + velocity.x * dt, y: position.y + velocity.y * dt};
+}
 
 /**
  * Alpha-beta filter in table coordinates. Used for smoothing and for predicting where to
@@ -52,6 +67,8 @@ export class BallTracker {
   private state: BallState | null = null;
   private lastStrong = -Infinity;
   private pending: {position: Point; time: number} | null = null;
+  /** Last measurement and the speed between the last two: the filter lags behind a kick. */
+  private seen: {position: Point; velocity: Point; time: number} | null = null;
 
   constructor(private readonly options: BallTrackerOptions = DEFAULT_OPTIONS) {}
 
@@ -59,24 +76,21 @@ export class BallTracker {
     this.state = null;
     this.lastStrong = -Infinity;
     this.pending = null;
+    this.seen = null;
   }
 
   predict(time: number): Point | null {
     if (!this.state || time - this.state.lastSeen > this.options.maxLostTime) {
       return null;
     }
-    const dt = time - this.state.time;
-    return {
-      x: this.state.position.x + this.state.velocity.x * dt,
-      y: this.state.position.y + this.state.velocity.y * dt,
-    };
+    return ahead(this.state, time);
   }
 
   observe(
     observations: readonly BallObservation[],
     time: number,
     frameInterval: number,
-    diameter: number,
+    {ballDiameter: diameter, width}: Pick<TableProfile, 'ballDiameter' | 'width'>,
   ): TrackingResult {
     const prediction = this.predict(time);
     const state = prediction ? this.state : null;
@@ -93,13 +107,21 @@ export class BallTracker {
 
     if (state && prediction) {
       const age = Math.max(0, time - state.lastSeen);
-      const speed = Math.hypot(state.velocity.x, state.velocity.y);
       const reachable = diameter + this.options.maxSpeed * age;
-      const gate = 1.5 * diameter + speed * Math.min(age, frameInterval);
+      const tracks = this.tracks(state, time, diameter / 2, width);
       let match: BallObservation | null = null;
+      let matched = state;
       let matchCost = Infinity;
       for (const observation of observations) {
-        const error = distance(observation, prediction);
+        // The filtered track comes first: only a ball it cannot explain needs another one.
+        const reaches = tracks.map((track) => ({
+          track,
+          error: distance(observation, ahead(track, time)),
+          gate:
+            1.5 * diameter +
+            Math.hypot(track.velocity.x, track.velocity.y) * Math.min(age, frameInterval),
+        }));
+        const {track, error, gate} = reaches.find((r) => r.error <= r.gate) ?? reaches[0]!;
         if (error > gate || distance(observation, state.position) > reachable) {
           continue;
         }
@@ -109,10 +131,12 @@ export class BallTracker {
         const cost = observation.sizeCost + (observation.strong ? 0 : 1) + error / gate;
         if (cost < matchCost) {
           match = observation;
+          matched = track;
           matchCost = cost;
         }
       }
       if (match) {
+        this.state = matched;
         return this.accept(match, time, false);
       }
 
@@ -125,6 +149,8 @@ export class BallTracker {
       ) {
         return this.accept(clear, time, false);
       }
+      const launch = clear && this.launch(state, clear, time, diameter);
+      if (launch) return launch;
     }
 
     const pending = this.pending;
@@ -147,6 +173,68 @@ export class BallTracker {
     return {measurement: null, state, restarted: false};
   }
 
+  /** The filtered track, the raw speed of the last two measurements and both after a bank. */
+  private tracks(state: BallState, time: number, radius: number, width: number): BallState[] {
+    const {seen} = this;
+    const raw =
+      seen && seen.time === state.lastSeen && time > seen.time
+        ? [{position: seen.position, velocity: seen.velocity, time: seen.time, lastSeen: seen.time}]
+        : [];
+    return [state, ...raw].flatMap((track) => {
+      const {y} = ahead(track, time);
+      const wall = y < radius ? radius : y > width - radius ? width - radius : null;
+      if (wall === null) return [track];
+      const {position, velocity} = track;
+      const bounced = {
+        ...track,
+        position: {x: position.x, y: 2 * wall - position.y},
+        velocity: {x: velocity.x, y: -velocity.y},
+      };
+      return [track, bounced];
+    });
+  }
+
+  /**
+   * A shot can pass under the next shaft in the very frame after the kick. A single bright spot
+   * further ahead proves nothing, but a second one on the same line from the last measured
+   * position, at a matching speed, is the ball in flight.
+   */
+  private launch(
+    state: BallState,
+    clear: BallObservation,
+    time: number,
+    diameter: number,
+  ): TrackingResult | null {
+    const {pending, seen} = this;
+    if (!pending || !seen || seen.time !== state.lastSeen) return null;
+    const before = pending.time - seen.time;
+    const after = time - pending.time;
+    if (before <= 0 || after <= 0 || before + after > LAUNCH_WINDOW) return null;
+    const a = {x: pending.position.x - seen.position.x, y: pending.position.y - seen.position.y};
+    const b = {x: clear.x - pending.position.x, y: clear.y - pending.position.y};
+    const [first, second] = [Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)];
+    const speed = second / after;
+    if (
+      Math.min(first, second) < diameter ||
+      speed > this.options.maxSpeed ||
+      first / before > LAUNCH_SPEED_RATIO * speed ||
+      a.x * b.x + a.y * b.y < LAUNCH_STRAIGHT * first * second
+    )
+      return null;
+    const position = {x: clear.x, y: clear.y};
+    const velocity = {x: b.x / after, y: b.y / after};
+    this.pending = null;
+    this.lastStrong = time;
+    this.seen = {position, velocity, time};
+    this.state = {position, velocity, time, lastSeen: time};
+    return {
+      measurement: position,
+      state: this.state,
+      restarted: false,
+      launch: {p: {x: pending.position.x, y: pending.position.y}, t: pending.time},
+    };
+  }
+
   private accept(observation: BallObservation, time: number, restarted: boolean): TrackingResult {
     if (restarted) {
       this.reset();
@@ -157,6 +245,16 @@ export class BallTracker {
     }
     const {x, y} = observation;
     const measurement = {x, y};
+    const {seen} = this;
+    const dt = seen ? time - seen.time : 0;
+    if (!seen || dt > 0)
+      this.seen = {
+        position: measurement,
+        velocity: seen
+          ? {x: (x - seen.position.x) / dt, y: (y - seen.position.y) / dt}
+          : {x: 0, y: 0},
+        time,
+      };
     return {measurement, state: this.update(measurement, time), restarted};
   }
 

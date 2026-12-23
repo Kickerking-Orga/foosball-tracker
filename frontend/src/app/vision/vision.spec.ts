@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {BallDetector, mergeFragments} from './ball-detector';
+import {BallTracker, type BallObservation} from './ball-tracker';
 import {
   orderCorners,
   rodEndPoints,
@@ -431,6 +432,21 @@ describe('shot detector', () => {
     expect(detector.push(null, 0.4)?.kind).toBe('shot');
   });
 
+  it('judges a shot by its line up to the figure that deflects it', () => {
+    const detector = new ShotDetector(table);
+    // Away defence shoots at the goal; a midfield figure sends the ball sideways.
+    const path = [
+      {x: rod(6).x - 30, y: 300},
+      {x: rod(6).x - 180, y: 310},
+      {x: rod(6).x - 330, y: 320},
+      {x: rod(6).x - 370, y: 460},
+    ];
+    const events = path.map((p, i) => detector.push(p, i / 60)).filter((e) => e !== null);
+    expect(events.map((e) => [e.kind, e.rod?.index])).toEqual([['shot', 6]]);
+    // Nobody played the deflected ball.
+    expect(detector.push(null, 0.4)?.kind).toBe('move');
+  });
+
   it('measures the speed the ball was played with, not the slow end of the move', () => {
     const detector = new ShotDetector(table);
     detector.push({x: 300, y: 340}, 0);
@@ -452,6 +468,44 @@ describe('shot detector', () => {
     detector.push({x: 800 + 10000 / 60, y: 340}, 1 / 60);
     const event = detector.push({x: 800 + 10000 / 60, y: 340}, 2 / 60);
     expect(event?.speedKmh).toBeCloseTo(36, 5);
+  });
+});
+
+describe('ball tracker', () => {
+  const spot = (x: number, y: number): BallObservation => ({x, y, sizeCost: 0.05, strong: true});
+  /** A ball resting at 300/340, then one frame per entry; null while it is hidden. */
+  const follow = (path: ({x: number; y: number} | null)[]) => {
+    const tracker = new BallTracker();
+    const observe = (p: {x: number; y: number} | null, i: number) =>
+      tracker.observe(p ? [spot(p.x, p.y)] : [], i / 60, 1 / 60, table);
+    for (let i = 0; i < 6; i++) observe({x: 300, y: 340}, i);
+    return path.map((p, i) => observe(p, 6 + i));
+  };
+
+  it('finds a shot that was hidden under a shaft right after the kick', () => {
+    const results = follow([null, {x: 560, y: 350}, {x: 700, y: 355}]);
+    // The first sighting far ahead proves nothing yet.
+    expect(results[1]!.measurement).toBeNull();
+    expect(results[2]!.measurement).toEqual({x: 700, y: 355});
+    expect(results[2]!.launch).toEqual({p: {x: 560, y: 350}, t: 7 / 60});
+    expect(results[2]!.restarted).toBe(false);
+  });
+
+  it('does not take two flashes off the line or at an impossible pace for a shot', () => {
+    expect(follow([null, {x: 560, y: 350}, {x: 600, y: 560}])[2]!.measurement).toBeNull();
+    expect(follow([null, {x: 860, y: 350}, {x: 910, y: 352}])[2]!.measurement).toBeNull();
+  });
+
+  it('follows a fast ball off the side wall while it is hidden', () => {
+    const path = [
+      {x: 420, y: 440},
+      {x: 540, y: 540},
+      {x: 660, y: 640},
+      null,
+      // The way turns one ball radius from the wall, straight on it would be at 840.
+      {x: 900, y: 2 * (table.width - table.ballDiameter / 2) - 840},
+    ];
+    expect(follow(path).at(-1)!.measurement).toEqual(path.at(-1));
   });
 });
 

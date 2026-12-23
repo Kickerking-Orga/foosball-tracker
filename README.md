@@ -692,9 +692,11 @@ Kamera und Simulator), darunter die einzelnen Linienarten.
 
 **Schusserkennung:** Ein Schuss ist eine schnelle Ballbewegung (ab 9 km/h), die eine Figur gespielt hat und
 deren Richtung aufs Tor zeigt (bei Bandenschüssen gespiegelt an der Bande) oder die an der gegnerischen
-Torlinie endet (daneben). Abpraller zählen nicht: weder ein Ball, der an einer Figur umkehrt, noch einer,
-der nach einer Berührung langsamer wird und ohne neuen Schuss wieder Fahrt aufnimmt. Gemessen wird das
-Tempo ab dem ersten Bild in Bewegung über höchstens 0,12 s, bis Bande oder Figur den Ball bremsen.
+Torlinie endet (daneben). Lenkt eine Figur den Ball ab, zählt die Richtung bis dorthin. Abpraller zählen nicht:
+weder ein Ball, der an einer Figur umkehrt oder zur Seite springt, noch einer, der nach einer Berührung langsamer
+wird und ohne neuen Schuss wieder Fahrt aufnimmt. Verdeckt eine Stange den Ball direkt nach dem Abschuss, genügen
+zwei klare Sichtungen auf einer Linie mit der letzten Position. Gemessen wird das Tempo ab dem ersten Bild in
+Bewegung über höchstens 0,12 s, bis Bande oder Figur den Ball bremsen.
 
 ## Training
 
