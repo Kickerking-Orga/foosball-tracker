@@ -130,7 +130,7 @@ Die Kantensuche `calibrateReading` in `vision/auto-calibration.ts` nutzt auch �
 
 Beide Varianten haben den gleichen Aufbau: Blau wird das Bild schrittweise kleiner und die Bedeutung größer, grün geht es zurück zur genauen Stelle, orange sind die Ausgaben. Sie unterscheiden sich in Bildgröße, Zahl der Kanäle und Zahl der Blöcke. Ein Kanal ist eine Karte, die auf ein bestimmtes Merkmal reagiert, etwa auf helle schräge Linien.
 
-### Klein, für Handys
+### Klein, in der App
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
@@ -162,7 +162,9 @@ flowchart TD
     class H,Z aus
 ```
 
-### Mittel, für Laptops
+### Mittel, nur zum Vergleich
+
+Diese Variante ist trainiert und gemessen, aber [nicht eingebaut](#genauigkeit).
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
@@ -196,7 +198,7 @@ flowchart TD
 
 | | Klein | Mittel |
 |---|---|---|
-| Gedacht für | Handy | Laptop |
+| Verwendung | In der App, auf allen Geräten | Nur Vergleich |
 | Eingangsbild | 320 × 192 | 384 × 224 |
 | Gelernte Werte | 290.751 | 842.287 |
 | Rechenschritte je Bild (Multiplikation und Addition) | 138 Mio. | 317 Mio. |
@@ -263,11 +265,15 @@ Geprüft mit Bildern aus sieben Spielvideos mit Tischen von Leonhart, Garlando, 
 
 | | Bisher, ohne KI | Klein | Mittel |
 |---|---|---|---|
-| 15 ausgesuchte schwierige Bilder | 8 | 15 | folgt |
-| 175 zufällige Spielbilder | 135 | 173 | folgt |
-| 6 Bilder von oben | 6 | 6 | folgt |
-| 38 Bilder ohne sichtbaren Tisch richtig abgelehnt | 38 | 38 | folgt |
-| Mittlere Abweichung der richtigen Lage | 4 Punkte | 5 Punkte | folgt |
+| 15 ausgesuchte schwierige Bilder | 8 | 14 | 15 |
+| 175 zufällige Spielbilder | 135 | 170 | 174 |
+| 6 Bilder von oben | 6 | 6 | 6 |
+| 38 Bilder ohne sichtbaren Tisch richtig abgelehnt | 38 | 38 | 38 |
+| Mittlere Abweichung der Kalibrierungen | 4 Punkte | 6 Punkte | 5 Punkte |
+
+Gemessen mit dem Programmcode der App: Netz, starrer Tisch und bei Bedarf Kantensuche. Verglichen werden die vier Ecken und die vier Enden der Torwartstangen.
+
+**Entscheidung: Das mittlere Modell entfällt.** Es löst fünf von 196 Bildern mehr. Bei drei davon liegt das kleine Modell mit 12,1 bis 12,3 Punkten nur knapp über der Grenze von 12. Dafür braucht das mittlere Modell die doppelte Zeit und den dreifachen Download. In der App läuft deshalb auf allen Geräten das kleine.
 
 Was der starre Tisch bringt, gemessen mit dem kleinen Modell an 295 normalen Bildern:
 
@@ -278,7 +284,7 @@ Was der starre Tisch bringt, gemessen mit dem kleinen Modell an 295 normalen Bil
 
 Drei Beobachtungen:
 
-- **Die Kantensuche wird selten gebraucht.** Mit ihr allein nach dem Netz waren 181 von 190 Bildern richtig, mit dem starren Tisch sind es 188. Sie rückte mehrmals eine gute Lage auf eine falsche Kante und braucht auf demselben Laptop rund 200 ms. Für Bilder von oben bleibt sie nötig: Dort liegt das Netz mehr als 20 Punkte daneben, danach sind es 3.
+- **Die Kantensuche wird selten gebraucht.** Mit ihr allein nach dem Netz waren 181 von 190 Bildern richtig, mit dem starren Tisch sind es 184. Sie rückte mehrmals eine gute Lage auf eine falsche Kante und braucht auf demselben Laptop rund 200 ms. Für Bilder von oben bleibt sie nötig: Dort liegt das Netz mehr als 20 Punkte daneben, danach sind es 3.
 - **Die Handkamera bleibt offen.** Bei einer Aufnahme mit bewegter Weitwinkelkamera findet das Netz den Tisch in 22 von 24 Bildern, das Ergebnis ist aber zu ungenau. Der Ablauf erkennt das an der hohen Abweichung und gibt keine Kalibrierung aus. Eine ruhige Kamera ist Voraussetzung.
 - **Echte Bilder helfen.** Nur mit Simulatorbildern trainiert lag das Netz an echten Tischen bei den Stangen im Mittel 8 Punkte daneben. Mit zusätzlichen Bildern aus anderen echten Videos sind es unter 6.
 
@@ -298,6 +304,7 @@ flowchart LR
 - **Simulator statt Handarbeit.** Der Simulator der App kennt jede Stange exakt. Er zeichnet Tische in vielen Farben, Bauarten, Blickwinkeln und Lichtverhältnissen, auch von oben und in Nahaufnahme. So entstehen fehlerfreie Vorgaben, ohne Bilder von Hand zu markieren.
 - **Störungen.** Beim Training werden Bilder gedreht, gespiegelt, beschnitten, unscharf gemacht, komprimiert und mit Armen und Personen überdeckt.
 - **Vorgabe.** Jede Karte soll genau an der richtigen Stelle hell sein. Liegt der Punkt außerhalb des Bildes, soll stattdessen die Zahl „nicht im Bild“ ansteigen. Dadurch kann das Netz einen Punkt offenlassen, statt zu raten.
+- **Auslieferung.** Die Modelldatei der App hat zum Schluss alle sieben Videos gesehen. Die Zahlen oben stammen von den Fassungen, denen das jeweilige Video fehlte.
 - **Prüfung an fremden Tischen.** Für die Messung wird jeweils mindestens ein ganzes Video zurückgehalten. Das Netz kennt diesen Tisch und diese Halle dann nicht.
 - **Rechte.** Die Hintergründe stammen aus [COCO val2017](https://cocodataset.org/#termsofuse), Fotos mit unterschiedlichen Lizenzen der jeweiligen Urheber. Sie dienen nur dem Training und werden nicht mit der App verteilt.
 
