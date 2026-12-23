@@ -36,6 +36,10 @@ englische Codebezeichner und die vorhandenen Standalone-Komponenten und Signals.
   Prüfe Änderungen an `vision/frame-analyzer.ts` im Live-Worker, im Hauptthread von
   `live/analysis-client.ts` und beim Videoscan in `live/video-scan.worker.ts`.
   Halte `vision/analysis-protocol.ts` mit beiden Seiten der Worker-Kommunikation konsistent.
+  Live-Ansicht und Videoscan folgen Kamerawechseln über `vision/camera-analyzer.ts`, siehe
+  [Tischmodell](docs/tischmodell.md). `FrameResult.view` nennt dann die andere Kamera.
+  Das Netz darf erst nach Zustimmung geladen werden (`live/table-ai.ts`). Ohne Netz müssen
+  alle Abläufe mit der Kantensuche funktionieren.
   Im Live-Modus wird jeweils nur ein Bild verarbeitet. Verwirf veraltete Ergebnisse nach
   einem Wechsel der Kalibrierung.
 - **Tischgeometrie** – `../table-config.ts` verwendet Zentimeter, `vision/active-table.ts`

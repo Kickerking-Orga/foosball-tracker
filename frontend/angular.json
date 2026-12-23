@@ -87,7 +87,7 @@
               "host": "localhost",
               "ssl": false,
               "port": 4201,
-              "proxyConfig": "proxy.examples.mjs"
+              "proxyConfig": "proxy.conf.json"
             }
           },
           "defaultConfiguration": "development",

@@ -49,7 +49,7 @@ export const EXAMPLES: readonly Example[] = [
   {
     id: 'bon',
     title: 'Bonzini · Deutschland / Frankreich',
-    style: DEFAULT_TABLE_STYLE,
+    style: 'bonzini',
     start: 45,
     youtube: 'I62p3YHm1-o',
   },

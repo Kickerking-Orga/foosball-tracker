@@ -16,6 +16,7 @@ import {
 const FROM_BEHIND = {azimuth: 0, elevation: 75, zoom: 1.2};
 const FROM_ABOVE = {azimuth: 0, elevation: 90, zoom: 1};
 const AT_AN_ANGLE = {azimuth: 15, elevation: 60, zoom: 1.1};
+const CLOSE_UP = {azimuth: 0, elevation: 60, zoom: 2.5};
 
 const placeBall = (page, x, y, vx = 0, vy = 0) =>
   inApp(page, 's.ball = { x: arg.x, y: arg.y, vx: arg.vx, vy: arg.vy };', {x, y, vx, vy});
@@ -172,6 +173,34 @@ const scenarios = {
       view,
       calibration,
       expect: {maxCornerError: 0.04, hints: ['Pass auf 3er']},
+    };
+  },
+
+  async kamerawechsel(page) {
+    const calibration = await startSimulator(page, AT_AN_ANGLE);
+    await placeBall(page, (await rodX(page, 1)) + 25, 456);
+    await page.waitForTimeout(500);
+    await startRecording(page);
+    const cameras = [];
+    const from = Date.now();
+    for (const [name, view, seconds] of [
+      ['schräg', AT_AN_ANGLE, 3],
+      ['oben', FROM_ABOVE, 3],
+      ['schräg', AT_AN_ANGLE, 2.5],
+      ['oben', FROM_ABOVE, 2.5],
+      ['nah', CLOSE_UP, 3],
+    ]) {
+      await inApp(page, 's.setView(arg, true);', view);
+      const start = (Date.now() - from) / 1000;
+      await page.waitForTimeout(seconds * 1000);
+      const {corners} = await inApp(page, 'return s.calibration();');
+      cameras.push({name, start, end: (Date.now() - from) / 1000, corners});
+    }
+    return {
+      title: 'Zwei feste Kameras im Wechsel, zuletzt eine Nahaufnahme',
+      view: AT_AN_ANGLE,
+      calibration,
+      expect: {maxCornerError: 0.02, cameras},
     };
   },
 

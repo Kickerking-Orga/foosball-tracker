@@ -219,6 +219,80 @@ const checks = {
     await page.context().close();
   },
 
+  // Uses the real network: new cameras are found in the picture, known ones recognised after a cut.
+  async kamerawechsel(browser, scenario) {
+    const page = await openApp(browser);
+    let downloads = 0;
+    page.on('request', (request) => (downloads += /\/(ort|models)\//.test(request.url())));
+    await loadVideo(page, scenario);
+    await page.getByRole('button', {name: 'Mit KI erkennen'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Tisch-KI herunterladen?'});
+    await dialog.waitFor();
+    check('Tisch-KI lädt nicht ungefragt', downloads === 0, `${downloads} Anfragen`);
+    await dialog.getByRole('button', {name: 'Herunterladen'}).click();
+    await dialog.waitFor({state: 'hidden'});
+    await page.waitForFunction(
+      () => !ng.getComponent(document.querySelector('app-live-page')).autoCalibrating(),
+    );
+    check('Tisch-KI nach Zustimmung geladen', downloads === 2, `${downloads} Anfragen`);
+    const {cameras, maxCornerError} = scenario.expect;
+    await page.evaluate(() => (document.querySelector('video').loop = false));
+    await seek(page, 0, {play: true});
+    const seen = [];
+    for (const camera of cameras) {
+      // Late in the shot. A new camera is confirmed by a second picture half a second later.
+      await page.waitForFunction(
+        (time) => document.querySelector('video').currentTime >= time,
+        camera.end - 0.5,
+        {timeout: 60000},
+      );
+      const {outside, id, corners} = await inApp(
+        page,
+        `const {outsideView, view} = c.loop.latest;
+        const {corners} = view?.calibration ?? c.calibration();
+        return {outside: !!outsideView, id: view?.id ?? 0, corners};`,
+      );
+      // Which goal is the home goal is a guess from above, both teams have the same formation.
+      const worst = Math.max(
+        ...camera.corners.map((t) =>
+          Math.min(...corners.map((p) => Math.hypot(p.x - t.x, p.y - t.y))),
+        ),
+      );
+      seen.push(id);
+      if (camera.name === 'nah') {
+        const hint = await page.locator('.hud-pill').innerText();
+        check('Nahaufnahme pausiert die Auswertung', outside && hint.includes('nicht ganz'), hint);
+      } else
+        check(
+          `Kamera „${camera.name}“ ab ${camera.start.toFixed(1)} s`,
+          !outside && worst <= maxCornerError,
+          outside ? 'kein Tisch' : `größte Abweichung ${(worst * 100).toFixed(1)} %`,
+        );
+    }
+    const [first, second, third, fourth] = seen;
+    check(
+      'Kameras wiedererkannt',
+      first === third && second === fourth && first !== second,
+      seen.slice(0, 4).join(', '),
+    );
+    await page.waitForFunction(
+      () => ng.getComponent(document.querySelector('app-live-page')).index.status() === 'done',
+      null,
+      {timeout: 120000},
+    );
+    const scanned = await inApp(
+      page,
+      'return arg.map((t) => c.index.pose(t)?.outsideView ?? false);',
+      cameras.map((camera) => camera.end - 0.5),
+    );
+    check(
+      'Hintergrundanalyse folgt den Kameras',
+      scanned.every((outside, i) => outside === (cameras[i].name === 'nah')),
+      scanned.map((outside) => (outside ? 'aus' : 'an')).join(', '),
+    );
+    await page.context().close();
+  },
+
   async 'pull-shot'(browser, scenario) {
     const page = await openApp(browser);
     await loadVideo(page, scenario);

@@ -64,8 +64,8 @@ interface ActiveMove {
   /** The release measurement is over: window passed, wall or figure hit. */
   released: boolean;
   last: Sample;
-  /** Sideways movement of the last segment (mm), to notice a bounce off a side wall. */
-  lastDy: number;
+  /** Movement in the last segment (mm), to notice a bounce off a side wall or a figure. */
+  lastStep: Point;
   /** Started by bouncing off a wall or figure, or deflected without a kick: nobody played it. */
   rebound: boolean;
   bank: boolean;
@@ -78,6 +78,8 @@ const WALL_TOUCH = 6;
  * radius): at 40 km/h the ball covers 18 cm between two frames, the touch itself is rarely seen.
  */
 const WALL_BOUNCE = 60;
+/** Cosine of the bend (45°) from which a ball away from the walls must have hit a figure. */
+const DEFLECTED = Math.SQRT1_2;
 /** The speed a ball was played with is measured over the start of its move (s) ... */
 const RELEASE_WINDOW = 0.12;
 /** ... until a frame is this much slower than the fastest one: the ball hit a figure. */
@@ -189,17 +191,28 @@ export class ShotDetector {
     const dirY = move.last.p.y - move.from.p.y;
     // Turned sideways next to a wall while still going the same way along the table: a bank.
     const offWall =
-      move.lastDy * dy < 0 &&
+      move.lastStep.y * dy < 0 &&
       Math.sign(dx) === Math.sign(dirX) &&
       (this.nearWall(previous.p) || this.nearWall(position));
     if (offWall || this.atWall(position)) {
       move.bank = true;
     }
     const reversed = !offWall && dirX * dx + dirY * dy < 0;
-    if (reversed) {
-      // Rebound off a figure (or straight back off a wall): the original move is over.
+    // Between two frames a fast ball can reach the wall and come back unseen.
+    const {x: stepX, y: stepY} = move.lastStep;
+    const maybeWall =
+      stepY * dy < 0 &&
+      this.wallDistance(previous.p) + this.wallDistance(position) < 1.5 * Math.abs(stepY);
+    const deflected =
+      !offWall &&
+      !maybeWall &&
+      stepX * dx + stepY * dy < DEFLECTED * Math.hypot(stepX, stepY) * Math.hypot(dx, dy);
+    if (reversed || deflected) {
+      // Rebound off a figure (or straight back off a wall): the original move is over. Its line
+      // up to there tells where it was going, not where the figure sent the ball. A ball pulled
+      // sideways and then kicked forward gains speed: that is the shot itself.
       const event = this.finish();
-      this.active = this.start(previous, sample, true, speed);
+      this.active = this.start(previous, sample, reversed || speed <= KICK_GAIN * carried, speed);
       return event;
     }
     if (move.bank || speed < RELEASE_DROP * move.peak || time - move.from.t > RELEASE_WINDOW) {
@@ -209,7 +222,7 @@ export class ShotDetector {
       move.release = sample;
       move.peak = Math.max(move.peak, speed);
     }
-    move.lastDy = dy;
+    move.lastStep = {x: dx, y: dy};
     move.last = sample;
     return null;
   }
@@ -222,7 +235,7 @@ export class ShotDetector {
       peak: speed,
       released: false,
       last: sample,
-      lastDy: sample.p.y - from.p.y,
+      lastStep: {x: sample.p.x - from.p.x, y: sample.p.y - from.p.y},
       rebound,
       bank: !rebound && this.atWall(sample.p),
     };

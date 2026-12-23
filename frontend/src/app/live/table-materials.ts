@@ -15,7 +15,7 @@ import {TABLE_NAMES, TABLE_STYLES, type TableStyle} from './table-styles';
       3D-Tisch gestalten
       @if (suggestion(); as hint) {
         <span>
-          {{ hint === appearance().style ? 'Aktiv' : 'Farbvorschlag' }} · {{ names[hint] }}
+          {{ hint === appearance().style ? 'Aktiv' : 'Vorschlag' }} · {{ names[hint] }}
         </span>
       } @else {
         <span>{{ names[appearance().style] }}</span>
@@ -26,7 +26,7 @@ import {TABLE_NAMES, TABLE_STYLES, type TableStyle} from './table-styles';
       {{ active.length }} × {{ active.width }} mm und {{ goalFigures }}
       {{ goalFigures === 1 ? 'Figur' : 'Figuren' }} im Tor.
       @if (suggestion()) {
-        Der Vorschlag beruht auf den Bildfarben.
+        Der Vorschlag beruht auf den Farben des Tischs im Bild.
       }
     </p>
     <div class="styles" role="group" aria-label="Tisch">

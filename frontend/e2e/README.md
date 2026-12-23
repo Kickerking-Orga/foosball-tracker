@@ -55,6 +55,7 @@ die Zeitstempel im Video zur Ballbewegung passen (sonst springt das gemessene Te
 | `paesse-5-3`     | Gast-5er: gerader Pass angekommen, Bandenpass angekommen, gerader Pass verloren                                                                                                            | Spielanalyse: Pass-Optionen und Erfolg                                                                                                                    |
 | `schuesse-3er`   | Gast-3er schießt gerade: nah, fern, nah                                                                                                                                                    | Spielanalyse: Schüsse, Tore, Ziel-Drittel                                                                                                                 |
 | `schraeg`        | Schräge Kamera, Ball liegt an der Heim-2er                                                                                                                                                 | Automatische Ecken-Erkennung (≤ 4 % Abweichung), Linien bei schräger Kamera                                                                               |
+| `kamerawechsel`  | Schräge Kamera und Draufsicht im Wechsel, zuletzt eine Nahaufnahme                                                                                                                         | Tisch-KI lädt erst nach Zustimmung, findet beide Kameras (≤ 2 % Abweichung), Rückkehr aus dem Gedächtnis, Pause bei halbem Tisch, Hintergrundanalyse folgt |
 | `pull-shot`      | Heim-3er: Ball unter dem Fuß gezogen, dann gerade aufs Tor                                                                                                                                 | Schussart „Pin-Pull · gerade“, Tor, Replay                                                                                                                |
 | `schuesse-lang`  | 126 s, 40 Schüsse von allen Stangen beider Teams (vorne öfter), 18–40 km/h, mit Pull/Push, Pin, Bandenschüssen von Torwart und 2er, ab und zu daneben; Verteidiger stehen jedes Mal anders | Schuss-Statistik: Anteil erkannter Schüsse und Tore, keine Abpraller als Schüsse, Ø Tempo; jeder Schuss steht mit Stange, Tempo und Tor in der JSON-Datei |
 
@@ -64,40 +65,6 @@ die Zeitstempel im Video zur Ballbewegung passen (sonst springt das gemessene Te
 notierten Schüssen (in der App: Tab „Messen“ › „Messreihe“, siehe README im Hauptordner). Fehlt die
 Kalibrierung in der Datei, kalibriert die App automatisch; sind dabei Heim und Gast vertauscht, vergleicht
 das Skript mit getauschten Teams.
-
-## Tischerkennung mit KI-Modellen
-
-`table-models.mjs` legt Modellen von Mistral 15 Bilder der [Beispielvideos](../../README.md#lokale-videobeispiele)
-vor, darunter acht, an denen die Erkennung ohne KI scheitert oder danebenliegt. Es nutzt denselben Prompt und dieselbe
-Nachbearbeitung wie die App und braucht `ffmpeg`, aber keinen Dev-Server.
-
-```bash
-MISTRAL_API_KEY=… node e2e/table-models.mjs mistral-5-nano mistral-5-flash   # über die API, kostet Guthaben
-node e2e/table-models.mjs --save /tmp/antworten mistral-5-nano               # Antworten zusätzlich ablegen
-node e2e/table-models.mjs --export /tmp/tische                               # Bilder und Prompt für andere Wege
-node e2e/table-models.mjs --answers antworten.json                           # Antworten bewerten: {"gar-75": {…}, …}
-```
-
-Statt der Variablen geht auch die Datei `~/.config/kicker-tracker/mistral.key`. „roh“ ist die mittlere
-Abweichung der Stangenenden, die das Modell nennt, „mit KI“ die nach dem Ausrichten an den Kanten.
-Als Maßstab dienen die Kalibrierungen aus `examples/calibrations/`. Bis 10 px gilt ein Bild als kalibriert.
-
-Messung vom 23.12.2026 über die API, `reasoning_effort: low`, fünf Anfragen gleichzeitig:
-
-| Modell | Hersteller | kalibriert | Ø Antwort |
-| --- | --- | --- | --- |
-| ohne KI | – | 7/15 | – |
-| Mistral 5 Nano | 15/15 | 13/15 | 12,1 s |
-| Mistral 5 Flash | 14/15 | 12/15 | 15,9 s |
-| GLM 5.4 | 15/15 | 12/15 | 6,5 s |
-| GLM 5.3 Flash | 14/15 | 11/15 | 5,2 s |
-
-Zur Auswahl stehen in der App nur Mistral 5 Nano (Standard) und Mistral 5 Flash. Die GLM-Modelle sind
-zum Vergleich gemessen.
-
-Bei Mistral 5 Flash fehlt ein Bild, weil die Antwort länger als 45 s dauerte. Die Bilder stammen aus
-sieben Aufnahmen. Für andere Tische und Kameras sagt das Ergebnis wenig aus. Die Modelle antworten
-nicht jedes Mal gleich, Unterschiede von ein bis zwei Bildern bedeuten deshalb nichts.
 
 ## Eigene Videos
 

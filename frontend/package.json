@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "scripts": {
     "ng": "ng",
+    "postinstall": "node pack-runtime.mjs",
     "start": "ng serve",
     "start:examples": "ng serve --configuration examples",
     "build": "ng build",
@@ -28,6 +29,7 @@
     "hls.js": "^1.7.5",
     "idb": "^8.0.4",
     "mediabunny": "^1.66.8",
+    "onnxruntime-web": "^1.31.1",
     "rxjs": "~7.8.0",
     "three": "^0.187.0",
     "tslib": "^2.3.0"

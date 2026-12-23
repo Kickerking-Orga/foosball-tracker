@@ -29,9 +29,11 @@ mit ihren Stärken und Schwächen.
   aus jedem Blickwinkel zu analysieren und durchzuspielen.
 - **Tisch einmessen**: Stangen von Anschlag zu Anschlag schieben, die App misst Weg und Figurenpositionen
   und liefert die Zeilen für `table-config.ts`.
-- **Automatische Kalibrierung**: Spielfeldecken und Teamfarben auf Knopfdruck, neue Videos beim Öffnen;
-  Ton-Signal, sobald die gerade Lücke vor dem Ball offen ist. Auf Wunsch liest ein KI-Modell von Mistral
-  Hersteller, Spielfeld, Stangen, Team- und Ballfarbe aus einem Standbild (eigener API-Key nötig).
+- **Automatische Kalibrierung**: Neue Videos richtet die App beim Öffnen an den Kanten des Spielfelds aus. Mit der
+  [Tisch-KI](docs/tischmodell.md), einmalig nach Zustimmung heruntergeladen, gelingt das aus fast jedem Winkel. Wechselt
+  ein Stream zwischen festen Kameras, merkt sich die App dann jede Einstellung und lädt nach dem Schnitt die passende.
+  Ist der Tisch nicht ganz im Bild, pausiert die Auswertung. Teamfarben auf Knopfdruck;
+  Ton-Signal, sobald die gerade Lücke vor dem Ball offen ist.
 - **Datenschutz**: je Spieler „Daten exportieren“ (Auskunft als JSON-Datei) und „Spieler vollständig
   löschen“; beim Anlegen ein Hinweis, Spieler nur mit Einverständnis aufzunehmen.
 - **Offline-first**: Alles funktioniert ohne Backend und ohne Konto. Mit Konto werden die Daten mit dem
@@ -70,7 +72,7 @@ mit ihren Stärken und Schwächen.
 - Spieler, Spiele, Notizen und ältere Scouting-Aufnahmen liegen immer zuerst in IndexedDB auf dem Gerät
   und bekommen dort eine UUID.
 - **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab.
-  Nur „Mit KI erkennen“ schickt ein Standbild an Mistral, siehe [Tisch mit KI erkennen](#tisch-mit-ki-erkennen).
+  Auch die [Tisch-KI](#tisch-mit-ki-erkennen) rechnet auf dem Gerät und verschickt kein Bild.
 - **Mit Konto** werden Änderungen per `PUT …/{id}` übertragen und Änderungen anderer Geräte per
   `GET …?since=…` geholt (Spieler, Aufnahmen, Spiele, Notizen; siehe Sync-API). Bei Konflikten gewinnt die
   zuletzt bearbeitete Version, Löschungen werden als Markierung übertragen.
@@ -148,8 +150,6 @@ die App nicht; sie weist nur beim Anlegen darauf hin.
 | `DELETE`       | `/api/teams/{id}/members/{userId}`                                    | Mitglied entfernen (Besitzer) oder selbst austreten; der Besitzer nur als Letzter (sonst 409), dann wird das Team gelöscht                                |
 | `GET` | `/api/examples` | Beispielvideos mit Größe und Links zu Video und Kalibrierung, 12 Stunden gültig |
 | `GET` | `/api/examples/{datei}` | Beispielvideo oder Kalibrierung über einen dieser Links, auch in Abschnitten (`Range`) |
-| `GET` | `/api/mistral` | `true`, wenn der Server einen Schlüssel für die Tischerkennung hat |
-| `POST` | `/api/mistral/v1/chat/completions` | Tischbild an Mistral weiterreichen, nur Mistral 5 Nano und Flash, mit Limit je Konto (429) |
 
 Die Datenendpunkte erfordern ein Bearer-Token (`POST /api/auth/register`, `/api/auth/login`). IDs vergibt das Gerät;
 mit `deleted: true` dürfen Name, Titel, Bereich und Text leer sein, der Server speichert sie ohnehin leer;
@@ -219,10 +219,7 @@ Mit `cd frontend && pnpm start:examples` startest du die Bibliothek auf
 [localhost:4201](http://localhost:4201/). Sie zeigt Video und 3D-Tisch nebeneinander.
 Die lokale Datei `frontend/examples/README.md` beschreibt die Aufnahmen und die Kalibrierung.
 
-Liegt ein API-Key von Mistral in `~/.config/kicker-tracker/mistral.key` oder in `MISTRAL_API_KEY`,
-funktioniert „Mit KI erkennen“ dort ohne Eingabe. Der Server hängt den Schlüssel selbst an, er gelangt
-weder in den Browser noch ins Repository (`frontend/proxy.examples.mjs`). Der Server ist nur auf
-diesem Rechner erreichbar. `pnpm start` ist im LAN erreichbar und nutzt den Schlüssel deshalb nicht.
+Der Server ist nur auf diesem Rechner erreichbar.
 
 ## Benutzung
 
@@ -251,16 +248,36 @@ Unter „3D-Tisch gestalten“ wählst du den Tisch. Der Browser lädt Three.js 
 übernimmt eine einfachere Canvas-Ansicht.
 
 „Leonhart“ ist der Standard mit grünen Längsseiten und dunkelgrauen Stirnseiten. „Leonhart“ und
-„Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`. „Garlando“ und „Tornado“ haben
-eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
+„Ullrich“ verwenden die Maße aus `frontend/src/table-config.ts`. „Garlando“, „Tornado“ und „Bonzini“
+haben eigene Maße, Tornado mit drei Figuren auf der Torwartstange.
+Jeder Tisch hat seine eigene Figur:
+
+| Tisch | Höhe | Stangenmitte bis Fuß | Merkmale |
+|---|---|---|---|
+| Leonhart | 114 mm | 72 mm | Runder Kopf mit Schirmmütze, drei Beinringe |
+| Ullrich | 112 mm, dargestellt 114 mm | 72 mm | Kantiger Kopf, dünner Hals, Hose |
+| Garlando | 113 mm | 73 mm | Kleiner Kopf, breite Schultern, glatt bis zum Knöchel |
+| Tornado | 107 mm | 72 mm | Breite Hutkrempe, Scheiben an den Schultern, keilförmiger Fuß |
+| Bonzini | 126 mm | 81 mm | Lackierte Aluminiumfigur mit Haaren, Trikot, Hose und Stutzen |
+
+Längen stammen von Händlern ([Leonhart Pro](https://www.kickerkult.de/Leo-Pro-Figur/7055),
+[Ullrich](https://shop.ullrichsport.com/kickertisch-zubehoer/figuren/figur-weiss-mit-gewicht/a-10170/),
+[Tornado](https://www.kickerkult.de/Tornado-Figur/7086.2),
+[Bonzini](https://www.caaa.fr/206-joueur-bonzini-rouge-3760268852069.html)) und von
+[kickerbau.org](http://www.kickerbau.org/theorie-figuren-garlando.html). Breiten und Formen sind aus
+Produktfotos abgelesen. Breite und Stangenlage des Bonzini sind in Turniervideos gemessen. Die Fußtiefe von
+Leonhart, Ullrich und Garlando ist mit rund 26 mm größer als in Wirklichkeit (etwa 16 mm). Die
+Erkennung von Beinwinkeln und geklemmten Bällen ist auf diesen Wert abgestimmt.
+
 Ein Wechsel zwischen diesen Maßen baut Simulator und Analyse neu auf und öffnet die Quelle an
 derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Während einer Aufnahme
 oder Trainingsserie ist der Wechsel gesperrt.
 
-Der Farbvorschlag vergleicht Spielfeld, Banden und Figuren in der kalibrierten Perspektive. Bei
-mehrdeutigen Farben entfällt der Vorschlag. Passt das Bild zu einem Tisch mit anderen Maßen,
-erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nur um,
-wenn du ihn mit KI erkennen lässt.
+Die App erkennt Leonhart, Garlando, Tornado und Bonzini an den Farben des kalibrierten Tischs und
+schlägt den passenden vor. Dafür wertet sie mehrere Bilder über rund zwei Sekunden aus. Ist sie nicht sicher
+oder ist es eine andere Marke, etwa Ullrich, entfällt der Vorschlag ([Genauigkeit](docs/tischmodell.md#hersteller-erkennen)).
+Passt das Bild zu einem Tisch mit anderen Maßen,
+erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nicht um.
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 
@@ -369,8 +386,8 @@ Spielstände fließen nicht in die Torwertung ein.
    Während der Aufnahme den Tab geöffnet und sichtbar lassen. Der fertige Film wird erst beim
    Stoppen lokal abgelegt. Bei zu wenig Speicher lässt sich die Datei herunterladen.
 
-Die Bildanalyse läuft regelbasiert im Browser. Nur die freiwillige [Tischerkennung](#tisch-mit-ki-erkennen)
-fragt einen KI-Dienst. Die Bildanalyse nutzt Farben, Kanten, kalibrierte
+Die Bildanalyse läuft regelbasiert im Browser. Nur den Tisch findet auf Wunsch ein kleines
+[neuronales Netz](#tisch-mit-ki-erkennen), ebenfalls im Browser. Die Bildanalyse nutzt Farben, Kanten, kalibrierte
 Geometrie und zeitliche Verläufe. Für schnelle Schüsse möglichst mit 60 Bildern pro Sekunde und
 guter Beleuchtung aufnehmen. Bei niedriger Bildrate oder hoher Auslastung können Schüsse fehlen
 oder Abpraller als Tore erscheinen. Der Scan einer gespeicherten Aufnahme verarbeitet die
@@ -467,29 +484,22 @@ Bild neu. Erst „Kalibrierung speichern“ ersetzt die vorherige Einstellung. W
 abweicht, unter „Kalibrieren“ die vier Ecken und die vier Stangenenden korrigieren.
 Bei vertauschter Längs- und Querseite hilft „Drehen“.
 
+Wechselt die Übertragung zwischen mehreren festen Kameras, lernt die App mit der Tisch-KI jede in etwa einer Sekunde und erkennt
+sie danach am Bild wieder. Zeigt eine Kamera nur einen Teil des Tisches, steht im Bild „Tisch nicht ganz im Bild“,
+und die Auswertung pausiert. „Kamerawechsel folgen“ unter „Analyse“ › „Einstellungen“ schaltet das ab.
+[So funktioniert das Tischmodell](docs/tischmodell.md).
+
 #### Tisch mit KI erkennen
 
-„Mit KI erkennen“ schickt das aktuelle Bild einmal an ein Modell von Mistral. Es liest den Hersteller
-(Leonhart, Tornado, Garlando, Ullrich, Bonzini), die Ecken des Spielfelds, die Enden der
-Torwartstangen, die Teamfarben und einen farbigen Ball. Die App richtet diese groben Punkte an den Kanten im
-Bild aus, stellt den Tisch um und öffnet die Aufnahme an derselben Stelle. Eine gespeicherte
-Kalibrierung bleibt, bis du die neue speicherst. Für Bonzini fehlen eigene Maße, die App rechnet dann
-mit denen von Leonhart.
+„Mit KI erkennen“ findet die Ecken des Spielfelds, alle acht Stangen und die Teamfarben mit einem kleinen neuronalen
+Netz. Es gehört nicht zum normalen Laden der Seite: Beim ersten Klick fragt die App, ob sie es herunterladen darf
+(einmalig rund 4,4 MB). Danach liegt es im Speicher dieses Browsers, rechnet nur auf dem Gerät und funktioniert auch
+ohne Internet. Ab dann hilft es auch beim automatischen Kalibrieren und folgt Kamerawechseln. Eine neue Fassung holt
+die App selbst nach. Unter „Mehr“ › „Tisch-KI“ lässt es sich wieder entfernen.
 
-Angemeldete Konten nutzen den Schlüssel des Servers, bis zu 30 Bilder je Stunde und Konto und 300 am Tag
-für alle zusammen. Ohne Konto trägst du unter „Mehr“ › „KI einrichten“ einen eigenen
-[API-Key](https://console.mistral.ai/api-keys) ein. Er hat Vorrang vor dem des Servers. Dort wählst du auch
-das Modell. Mit „Neue Aufnahmen ohne Nachfrage erkennen“ fragt die App das Modell bei
-jeder neuen Quelle ohne gespeicherte Kalibrierung. Ohne Schlüssel, ohne Netz oder bei einem Fehler
-bleibt die Erkennung im Browser.
-
-- Das Standbild geht an Mistral, auch wenn Personen darauf zu sehen sind. Mit eigenem Schlüssel schickt es
-  der Browser direkt, sonst reicht es der Server weiter, ohne es zu speichern. Kläre
-  vorher, ob alle Beteiligten einverstanden sind.
-- Ein eigener Schlüssel liegt unverschlüsselt im Speicher dieses Browsers. Er wird nicht synchronisiert. Setze
-  bei Mistral ein Ausgabenlimit und richte ihn auf fremden Geräten nicht ein.
-
-Welche Modelle das gut können, misst der [Modellvergleich](frontend/e2e/README.md#tischerkennung-mit-ki-modellen).
+Eine gespeicherte Kalibrierung bleibt, bis du die neue speicherst. Den Hersteller erkennt die App getrennt davon, auch
+ohne das Netz. Hat der erkannte Tisch andere Maße, bietet sie das Umstellen an. Genauigkeit, Tempo und der Vergleich mit einem
+bezahlten KI-Dienst stehen im [Tischmodell](docs/tischmodell.md#vergleich-mit-einem-bezahlten-ki-dienst).
 
 **Schussart:** Pull/Push aus der seitlichen Bewegung vor dem Schuss (zum Spieler hin = Pull), „Pin“ wenn der
 Ball 1–4,5 cm vor der Stange unter dem Fuß lag, gerade (< 6°), schräg oder Bande. Eine Heuristik aus der
@@ -684,9 +694,11 @@ Kamera und Simulator), darunter die einzelnen Linienarten.
 
 **Schusserkennung:** Ein Schuss ist eine schnelle Ballbewegung (ab 9 km/h), die eine Figur gespielt hat und
 deren Richtung aufs Tor zeigt (bei Bandenschüssen gespiegelt an der Bande) oder die an der gegnerischen
-Torlinie endet (daneben). Abpraller zählen nicht: weder ein Ball, der an einer Figur umkehrt, noch einer,
-der nach einer Berührung langsamer wird und ohne neuen Schuss wieder Fahrt aufnimmt. Gemessen wird das
-Tempo ab dem ersten Bild in Bewegung über höchstens 0,12 s, bis Bande oder Figur den Ball bremsen.
+Torlinie endet (daneben). Lenkt eine Figur den Ball ab, zählt die Richtung bis dorthin. Abpraller zählen nicht:
+weder ein Ball, der an einer Figur umkehrt oder zur Seite springt, noch einer, der nach einer Berührung langsamer
+wird und ohne neuen Schuss wieder Fahrt aufnimmt. Verdeckt eine Stange den Ball direkt nach dem Abschuss, genügen
+zwei klare Sichtungen auf einer Linie mit der letzten Position. Gemessen wird das Tempo ab dem ersten Bild in
+Bewegung über höchstens 0,12 s, bis Bande oder Figur den Ball bremsen.
 
 ## Training
 
@@ -787,8 +799,6 @@ und gegebenenfalls im Browser. Das Plesk-Trafficlimit gilt auch für diesen Weg.
 - Die Zielordner `Spiele`, `Training` und `Clips` liegen unter `NEXTCLOUD_FOLDER`.
   Der Server vergibt Dateipfade anhand der UUID. Bestehende Dateien werden geschützt.
   Szenen aus Einzelbildern werden im Browser in MP4 oder WebM umgewandelt.
-- `MISTRAL_API_KEY` in derselben `.env` schaltet die Tischerkennung für angemeldete Konten frei. Der Schlüssel
-  verlässt den Server nur Richtung Mistral.
 - Nur das technische Konto benötigt Schreibrechte. Das Recht zur Weiterfreigabe bleibt
   deaktiviert. Die Lesegruppe erhält ausschließlich Leserechte. Zugangsdaten ausschließlich
   serverseitig in der privaten `.env` oberhalb von `public/` hinterlegen.

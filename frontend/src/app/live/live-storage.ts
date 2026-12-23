@@ -6,7 +6,8 @@ const VIDEO_CALIBRATIONS_KEY = 'foosball.videoCalibrations';
 const MAX_VIDEO_CALIBRATIONS = 50;
 const SETTINGS_KEY = 'foosball.liveSettings';
 const SHORTCUTS_KEY = 'foosball.shortcuts';
-const READER_KEY = 'foosball.tableReader';
+// ponytail: clears the API key of the former online recognition, remove once every device was updated.
+localStorage.removeItem('foosball.tableReader');
 
 /** Which lines are drawn, and the analysis resolution. */
 export interface LiveSettings {
@@ -23,6 +24,8 @@ export interface LiveSettings {
   lines: boolean;
   /** Draw circles around detected figures and the ball over the video. */
   showDetectionCircles: boolean;
+  /** Recognise other cameras of the same recording and return to known ones after a cut. */
+  followCameras: boolean;
   /** Width of the analysed frame; larger finds the ball more reliably but costs time. */
   processingWidth: number;
 }
@@ -36,23 +39,9 @@ export const DEFAULT_SETTINGS: LiveSettings = {
   trail: true,
   lines: true,
   showDetectionCircles: false,
+  followCameras: true,
   processingWidth: 480,
 };
-
-/** Access to the vision model. The key stays in this browser and is never synchronised. */
-export interface ReaderSettings {
-  key: string;
-  model: string;
-  automatic: boolean;
-}
-
-export function loadReaderSettings(): ReaderSettings | null {
-  return read<ReaderSettings>(READER_KEY);
-}
-
-export function saveReaderSettings(settings: ReaderSettings): void {
-  localStorage.setItem(READER_KEY, JSON.stringify(settings));
-}
 
 /** Only the default camera can take over the old calibration that had no device ID. */
 export function loadCalibration(deviceId?: string, migrateLegacy = false): Calibration | null {

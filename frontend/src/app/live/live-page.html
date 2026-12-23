@@ -386,7 +386,7 @@
             @if (drawPath() && !calibrating() && calibrated() && replayPath(); as shot) {
               <app-goal-path
                 [goal]="shot"
-                [calibration]="activeCalibration()!"
+                [calibration]="shot.view?.calibration ?? activeCalibration()!"
                 [aspect]="aspect()"
                 [factor]="slowMotion()"
               />
@@ -399,6 +399,8 @@
                     <app-icon name="ball" [size]="16" />
                     @if (loop.goalLabel()) {
                       Tor · {{ loop.goalLabel() }}
+                    } @else if (loop.offTable()) {
+                      Tisch nicht ganz im Bild
                     } @else if (loop.estimatedPin()) {
                       Ball verdeckt · geschätzt
                     } @else if (calibrated()) {
@@ -723,13 +725,8 @@
                   <app-icon name="target" [size]="18" />
                   Kalibrieren
                 </button>
-                <button
-                  type="button"
-                  [disabled]="recognizing()"
-                  (click)="reader.ready() ? recognizeTable() : readerSetup.open()"
-                >
-                  <app-icon name="wand" [size]="18" />
-                  {{ recognizing() ? 'KI erkennt …' : 'Mit KI erkennen' }}
+                <button type="button" (click)="ai.installed() ? detectTable() : aiDialog.open()">
+                  <app-icon name="wand" [size]="18" /> Mit KI erkennen
                 </button>
               }
             </div>
@@ -799,17 +796,12 @@
                 (click)="detectTable()"
                 title="Aktuelles Bild neu auswerten. Gespeicherte Kalibrierungen bleiben erhalten."
               >
-                <app-icon name="wand" [size]="18" /> Tisch erkennen
+                <app-icon name="wand" [size]="18" />
+                {{ ai.installed() ? 'Mit KI erkennen' : 'Tisch erkennen' }}
               </button>
-              @if (calibrated()) {
-                <button
-                  type="button"
-                  [disabled]="calibrating() || autoCalibrating() || recognizing()"
-                  (click)="reader.ready() ? recognizeTable() : readerSetup.open()"
-                  title="Ein Modell von Mistral liest Hersteller und Lage des Tisches aus dem aktuellen Bild."
-                >
-                  <app-icon name="wand" [size]="18" />
-                  {{ recognizing() ? 'KI erkennt …' : 'Mit KI erkennen' }}
+              @if (calibrated() && !ai.installed()) {
+                <button type="button" [disabled]="calibrating()" (click)="aiDialog.open()">
+                  <app-icon name="wand" [size]="18" /> Mit KI erkennen
                 </button>
               }
             }
@@ -866,10 +858,12 @@
                   </button>
                 }
                 @if (src.kind !== 'simulator') {
-                  <button type="button" (click)="readerSetup.open()">
+                  <button type="button" (click)="aiDialog.open()">
                     <app-icon name="wand" [size]="18" />
-                    KI einrichten
-                    <span class="muted small">Schlüssel und Modell für die Tischerkennung</span>
+                    Tisch-KI
+                    <span class="muted small">{{
+                      ai.installed() ? 'Auf diesem Gerät, entfernen' : 'Einmalig herunterladen'
+                    }}</span>
                   </button>
                 }
                 @if (canRecord && !clip.recording()) {
@@ -1124,5 +1118,5 @@
     <button class="primary" type="button" (click)="guide.close()">Verstanden</button>
   </dialog>
 
-  <app-reader-setup #readerSetup (completed)="recognizeTable()" />
+  <app-table-ai-dialog #aiDialog (completed)="source() && !simulator() && detectTable()" />
 </main>

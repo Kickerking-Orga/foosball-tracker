@@ -29,6 +29,8 @@ export interface LoopConfig {
   width: number;
   height: number;
   calibration: Calibration | null;
+  /** Recognise other cameras of the same recording. */
+  follow: boolean;
   /** No analysis while calibrating or while the simulator camera moves. */
   analyze: boolean;
   shots: boolean;
@@ -80,6 +82,8 @@ export class AnalysisLoop {
   readonly positionHints = signal<PositionHint[]>([]);
   /** Why no lines are drawn right now, shown instead of the hints. */
   readonly missingLines = signal(NO_PLAY_YET);
+  /** No usable table is on air, e.g. only a part of it or the audience. */
+  readonly offTable = signal(false);
   /** Result of the last analysed frame, for setting the situation up in the simulator. */
   latest: FrameResult | null = null;
   /** Re-evaluate the paused frame after decoding its preceding movement. */
@@ -118,15 +122,19 @@ export class AnalysisLoop {
               bestPositions: config.bestPositions,
               bestPositionCount: config.bestPositionCount,
             },
+            follow: config.follow,
           }
         : null,
     );
     // The analysis itself runs in a worker; drawing needs the same projection here.
-    const projection = analysing ? new TableProjection(profile, calibration, width, height) : null;
-    const colors =
-      calibration?.homeColor && calibration.awayColor
-        ? { home: calibration.homeColor, away: calibration.awayColor }
-        : null;
+    const drawing = (calibration: Calibration, id = 0) => ({
+      id,
+      projection: new TableProjection(profile, calibration, width, height),
+      colors: { home: calibration.homeColor!, away: calibration.awayColor! },
+    });
+    const calibrated = analysing ? drawing(calibration) : null;
+    /** For the camera the last result comes from. */
+    let camera = calibrated;
     const trail: Point[] = [];
     // Frames of an earlier analysis may belong to another camera position.
     this.replay.clearBuffer();
@@ -148,14 +156,15 @@ export class AnalysisLoop {
     let seekGeneration = 0;
     let lastTime = 0;
     let goalUntil = 0;
+    let onTableAt = 0;
     let lastResult: FrameResult | null = null;
     // Only called once the frame was analysed, so projection and colours exist.
     const draw = (result: FrameResult) =>
       drawOverlay(overlayCtx, {
         result,
-        projection: projection!,
+        projection: camera!.projection,
         profile,
-        colors: colors!,
+        colors: camera!.colors,
         trail: config.trail ? trail : [],
         lanes: this.host.lanes(),
         showDetectionCircles: this.host.showDetectionCircles(),
@@ -178,7 +187,7 @@ export class AnalysisLoop {
       // until the analysis restarts with the new size; they must not reach the background model.
       const resized =
         video.videoWidth !== config.videoWidth || video.videoHeight !== config.videoHeight;
-      if (!projection || !colors || resized) {
+      if (!calibrated || resized) {
         overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
         return;
       }
@@ -192,7 +201,18 @@ export class AnalysisLoop {
         void snapshot?.then((bitmap) => bitmap.close());
         return;
       }
-      const result = this.host.review(raw);
+      const reviewed = this.host.review(raw);
+      // Nothing can be drawn without knowing where the table is.
+      const result = raw.outsideView
+        ? { ...raw, event: reviewed.event, goal: reviewed.goal }
+        : reviewed;
+      if ((result.view?.id ?? 0) !== camera!.id && !result.outsideView) {
+        camera = result.view ? drawing(result.view.calibration, result.view.id) : calibrated;
+        trail.length = 0;
+      }
+      // A cut from one camera to another takes a frame or two.
+      if (!result.outsideView) onTableAt = time;
+      this.offTable.set(video.paused ? !!result.outsideView : Math.abs(time - onTableAt) > 0.5);
       this.estimatedPin.set(!!result.estimatedPin || !!result.coveredBall);
       frames++;
       if (now - windowStart >= 1000) {
@@ -228,7 +248,7 @@ export class AnalysisLoop {
       const event = result.event;
       if (event?.kind === 'shot') {
         this.lastShotKmh.set(event.speedKmh);
-        this.replay.shot(event, result, projection, colors);
+        this.replay.shot(event, result, camera!.projection, camera!.colors);
       }
       this.host.analysed(result, time);
 
@@ -356,6 +376,7 @@ export class AnalysisLoop {
       this.latest = null;
       this.ballVisible.set(false);
       this.estimatedPin.set(false);
+      this.offTable.set(false);
       this.goalLabel.set(null);
       this.lastShotKmh.set(null);
       this.redrawOverlay = null;

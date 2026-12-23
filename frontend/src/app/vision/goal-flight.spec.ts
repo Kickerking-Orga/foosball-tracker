@@ -182,6 +182,26 @@ describe('motion-blurred goal approaches', () => {
     expect(event?.trail).toHaveLength(7);
   });
 
+  it('takes the resting ball as evidence when only two dim streaks show the shot', () => {
+    for (const rod of TABLE.rods.filter((r) => r.role === 'attack')) {
+      const direction = rod.team === 'home' ? 1 : -1;
+      const from = rod.x + direction * 20;
+      const goalX = direction === 1 ? TABLE.length : 0;
+      const step = (goalX - direction * 20 - from) / 2;
+      const release = (y: number) => {
+        const flight = new GoalFlight(TABLE);
+        flight.setSetup(rod, 1);
+        flight.observe(shot(from, y), [], 1);
+        flight.setSetup(rod, 1);
+        flight.observe(null, [{ ...shot(from + step), coverage: 0.3 }], 1.017);
+        return flight.observe(null, [{ ...shot(goalX - direction * 20), coverage: 0.3 }], 1.034);
+      };
+      expect(release(340)?.kind).toBe('shot');
+      // Resting beside the line of the streaks: two reflections, no shot.
+      expect(release(420)).toBeNull();
+    }
+  });
+
   it('ignores a lone flash, a slow approach, a missed goal and a ball on the other side', () => {
     for (const [first, last, time] of [
       [205, 45, 4.2],

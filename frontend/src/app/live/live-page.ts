@@ -11,8 +11,7 @@ import { TrainingHistory } from '../training/training-history';
 import { TrainingRun } from '../training/training-run';
 import { type SeriesRequest, TrainingSetup } from '../training/training-setup';
 import { tableForStyle } from '../vision/active-table';
-import { BRAND_NAMES, styleOf } from '../vision/ai-table';
-import { autoCalibrate, calibrateReading } from '../vision/auto-calibration';
+import { autoCalibrate } from '../vision/auto-calibration';
 import { type Calibration, isComplete, swapSides } from '../vision/calibration';
 import { type Rgb, sampleColor } from '../vision/color';
 import { type FrameResult, pitchColor, TableProjection } from '../vision/frame-analyzer';
@@ -20,6 +19,7 @@ import { distance, type Point } from '../vision/geometry';
 import { rodAlignment } from '../vision/rod-calibration';
 import { forStatistics } from '../vision/scouting';
 import { rodLabel, TEAM_LABELS } from '../vision/table';
+import type { Located } from '../vision/table-net';
 import { type RodMeasurement, TableMeasurement } from '../vision/table-measurement';
 import { AnalysisClient } from './analysis-client';
 import { AnalysisLoop, type LoopConfig } from './analysis-loop';
@@ -41,12 +41,10 @@ import { type LiveSettings, loadCalibration, loadSettings, loadShortcuts, loadVi
 import { LiveTable } from './live-table';
 import { MatchVideo } from './match-video';
 import { MeasurePanel } from './measure-panel';
-import { MistralError } from './mistral';
 import { LANE_CODES } from './overlay';
 import { PlayPanel } from './play-panel';
 import { PlaybackSpeed } from './playback-speed';
 import { PlayerSides } from './player-sides';
-import { ReaderSetup } from './reader-setup';
 import { ReplayRecorder } from './replay';
 import { ReplayDialog } from './replay-dialog';
 import { SceneClipper } from './scene-clipper';
@@ -56,9 +54,10 @@ import { inSimulatorColors, situationFrom } from './situation';
 import { type PointerPhase, StageGestures } from './stage-gestures';
 import { mediaUrl, playStream } from './stream-source';
 import { TableMaterials } from './table-materials';
-import { TableReader } from './table-reader';
+import { TableAi, TableAiDialog } from './table-ai';
 import { simulatorColors, TableSimulator } from './table-simulator';
-import { suggestTableStyle, TABLE_NAMES, TABLE_STYLES, type TableStyle } from './table-styles';
+import { rateMake, suggestMake } from './table-make';
+import { TABLE_NAMES, TABLE_STYLES, type TableStyle } from './table-styles';
 import { TruthPanel } from './truth-panel';
 import { VideoIndex } from './video-index';
 
@@ -70,6 +69,14 @@ const PHOTO_REPAINT_MS = 100;
 const PHOTO_MAX_WIDTH = 1920;
 /** A video without calibration is calibrated from its picture: tries, and the wait before each (ms). */
 const AUTO_CALIBRATION = {attempts: 6, delayMs: 300};
+/** Why the table in a picture cannot be used. */
+const NOT_LOCATED = {
+  none: 'Kein Tisch im Bild erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
+  partial:
+    'Der Tisch ist nicht ganz im Bild. Für die Analyse muss das komplette Spielfeld zu sehen sein.',
+  unclear:
+    'Tisch nicht vollständig erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
+};
 /** Recordings of the picture are saved under this name and the time. */
 const CLIP_NAME = 'kicker-clip';
 
@@ -111,7 +118,7 @@ export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
     Calibrator,
     CalibrationPanel,
     ReplayDialog,
-    ReaderSetup,
+    TableAiDialog,
     GamePanel,
     MeasurePanel,
     SimulatorPanel,
@@ -148,14 +155,31 @@ export class LivePage {
       return;
     if (performance.now() < this.nextTableCheck) return;
     this.nextTableCheck = performance.now() + 1500;
-    this.tryCalibration();
+    void this.tryCalibration();
   }
 
-  private tryCalibration(): boolean {
+  /**
+   * Finds the table in the current picture with the local network. Without it (not downloaded, old
+   * browser) the edges of the field decide alone.
+   */
+  private async locateTable(): Promise<Located | null> {
+    const source = this.source();
     const frame = this.grabFrame();
-    const proposal = frame && autoCalibrate(frame, this.profile);
-    if (!proposal) return false;
-    const calibration = this.withPitch(proposal);
+    if (!frame) return null;
+    const located = await this.analysis.locate(frame);
+    if (this.source() !== source) return null;
+    if (located) return located;
+    const calibration = autoCalibrate(frame, this.profile);
+    return calibration
+      ? { state: 'found', calibration: this.withPitch(calibration, frame) }
+      : { state: 'unclear' };
+  }
+
+  private async tryCalibration(): Promise<boolean> {
+    const located = await this.locateTable();
+    // Calibrated by hand in the meantime.
+    if (located?.state !== 'found' || this.calibration() || this.calibrating()) return false;
+    const { calibration } = located;
     if (this.calibrationKey) saveVideoCalibration(this.calibrationKey, calibration);
     this.unsavedCalibration.set(!this.calibrationKey);
     this.calibration.set(calibration);
@@ -207,14 +231,7 @@ export class LivePage {
   protected readonly autoCalibrated = signal(false);
   protected readonly unsavedCalibration = signal(false);
   protected readonly autoCalibrating = signal(false);
-  protected readonly reader = inject(TableReader);
-  /** The vision model is reading the table. */
-  protected readonly recognizing = signal(false);
-  /**
-   * Set while a source opens again for another table. The table has been chosen by then, with
-   * `calibration` if the vision model chose it, so it must not be read once more.
-   */
-  private reopened: {calibration?: Calibration | null} | null = null;
+  protected readonly ai = inject(TableAi);
   /** Video whose calibration is shown and saved; null for the camera. */
   private calibrationKey: string | null = null;
   /** The opened video file, for noting its shots by hand. */
@@ -223,9 +240,17 @@ export class LivePage {
   /** Keep display-only settings from restarting frame analysis and clearing replay history. */
   protected readonly analysisSettings = computed(
     () => {
-      const { shots, bankShots, passes, bestPositions, bestPositionCount, trail, processingWidth } =
-        this.settings();
-      return { shots, bankShots, passes, bestPositions, bestPositionCount, trail, processingWidth };
+      const s = this.settings();
+      return {
+        shots: s.shots,
+        bankShots: s.bankShots,
+        passes: s.passes,
+        bestPositions: s.bestPositions,
+        bestPositionCount: s.bestPositionCount,
+        trail: s.trail,
+        processingWidth: s.processingWidth,
+        followCameras: s.followCameras,
+      };
     },
     {
       equal: (a, b) =>
@@ -235,7 +260,8 @@ export class LivePage {
         a.bestPositions === b.bestPositions &&
         a.bestPositionCount === b.bestPositionCount &&
         a.trail === b.trail &&
-        a.processingWidth === b.processingWidth,
+        a.processingWidth === b.processingWidth &&
+        a.followCameras === b.followCameras,
     },
   );
   protected readonly slowMotion = signal(1);
@@ -463,6 +489,10 @@ export class LivePage {
         source: source.kind === 'stream' ? 'camera' : source.kind,
         ...size,
         calibration: this.activeCalibration(),
+        follow:
+          this.analysisSettings().followCameras &&
+          source.kind !== 'simulator' &&
+          source.kind !== 'photo',
         analyze: !this.calibrating() && !cameraMoving,
         shots,
         bankShots,
@@ -484,12 +514,14 @@ export class LivePage {
     // Scan only when the file, timing or geometry changes, independently of display options.
     const scanWidth = computed(() => this.processingSize()?.width);
     const scanHeight = computed(() => this.processingSize()?.height);
+    const follow = computed(() => this.settings().followCameras);
     effect((onCleanup) => {
       const source = this.source(),
         calibration = this.activeCalibration();
       const width = scanWidth(),
         height = scanHeight(),
-        factor = this.slowMotion();
+        factor = this.slowMotion(),
+        followCameras = follow();
       if (source?.kind !== 'file' || !width || !height || !isComplete(calibration)) return;
       untracked(() =>
         this.index.start({
@@ -497,6 +529,7 @@ export class LivePage {
           training: this.training,
           profile: this.profile,
           calibration,
+          follow: followCameras,
           width,
           height,
           factor,
@@ -537,12 +570,14 @@ export class LivePage {
         cal = this.activeCalibration();
       this.styleSuggestion.set(null);
       if (!source || source.kind === 'simulator' || !isComplete(cal)) return;
+      const ratings: number[][] = [];
       let tries = 0;
       const timer = setInterval(() => {
         const frame = this.grabFrame();
-        if (frame) this.styleSuggestion.set(suggestTableStyle(frame, cal, this.profile));
-        // Titles, cuts and arms can hide the rails in the first picture.
-        if (this.styleSuggestion() || ++tries > 20) clearInterval(timer);
+        const rating = frame && rateMake(frame, cal.corners);
+        if (rating) ratings.push(rating);
+        this.styleSuggestion.set(suggestMake(ratings));
+        if (++tries >= 20) clearInterval(timer);
       }, 250);
       onCleanup(() => clearInterval(timer));
     });
@@ -869,7 +904,7 @@ export class LivePage {
       }
 
       const activeDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId || deviceId;
-      this.calibration.set(this.initialCalibration(loadCalibration(activeDeviceId, !deviceId)));
+      this.calibration.set(loadCalibration(activeDeviceId, !deviceId));
       const video = this.videoRef().nativeElement;
       video.srcObject = stream;
       this.source.set({ kind: 'camera', stream, deviceId: activeDeviceId });
@@ -962,7 +997,7 @@ export class LivePage {
     video.addEventListener(
       'seeked',
       async () => {
-        const stored = this.initialCalibration(loadVideoCalibration(key));
+        const stored = loadVideoCalibration(key);
         if (stored) {
           this.calibration.set(stored);
         } else {
@@ -974,7 +1009,7 @@ export class LivePage {
               .catch(() => null))) as Calibration | null;
           if (signal.aborted) return;
           if (isComplete(preset)) this.calibration.set(this.withPitch(preset));
-          else this.detectTable();
+          else await this.detectTable();
         }
         if (!signal.aborted) this.loop.refreshStill?.();
       },
@@ -1032,7 +1067,7 @@ export class LivePage {
     this.error.set(null);
     this.stopSource();
     const key = videoKey(file);
-    const stored = this.initialCalibration(loadVideoCalibration(key));
+    const stored = loadVideoCalibration(key);
     this.calibrationKey = key;
     this.calibration.set(stored);
     const url = URL.createObjectURL(file);
@@ -1153,7 +1188,7 @@ export class LivePage {
     }
     this.stopSource();
     const key = videoKey(file);
-    const stored = this.initialCalibration(loadVideoCalibration(key));
+    const stored = loadVideoCalibration(key);
     this.calibrationKey = key;
     this.calibration.set(stored);
     const scale = Math.min(1, PHOTO_MAX_WIDTH / image.width);
@@ -1207,23 +1242,9 @@ export class LivePage {
     }
   }
 
-  /** The saved calibration, unless the vision model has just read a new one from this source. */
-  private initialCalibration(stored: Calibration | null): Calibration | null {
-    const read = this.reopened?.calibration;
-    if (read) {
-      this.originalCalibration.set(stored);
-      this.unsavedCalibration.set(true);
-      this.autoCalibrated.set(true);
-    }
-    if (read ?? stored) this.reopened = null;
-    return read ?? stored;
-  }
-
   /** Calibrates a new source from its first frames; the user can still check and correct it. */
   private async calibrateAutomatically(key: string | null): Promise<void> {
     const source = this.source();
-    let read = this.reader.automatic() && !this.reopened;
-    this.reopened = null;
     this.autoCalibrating.set(true);
     try {
       for (let attempt = 0; attempt < AUTO_CALIBRATION.attempts; attempt++) {
@@ -1237,10 +1258,7 @@ export class LivePage {
         ) {
           return;
         }
-        if (read) {
-          read = false;
-          await this.recognizeTable(true);
-        } else if (this.tryCalibration()) return;
+        if (await this.tryCalibration()) return;
       }
     } finally {
       if (this.source() === source) {
@@ -1266,7 +1284,7 @@ export class LivePage {
   }
 
   /** The look changes at once. Other dimensions or figures need a new page, see LiveHost. */
-  protected changeTable(style: TableStyle, calibration?: Calibration | null): void {
+  protected changeTable(style: TableStyle): void {
     if (tableForStyle(style) !== this.profile) {
       if (
         this.practice.session() ||
@@ -1278,7 +1296,7 @@ export class LivePage {
         this.notice.set({text: 'Beende zuerst die Aufnahme. Danach kannst du den Tisch wechseln.'});
         return;
       }
-      this.choice.reopen = this.reopening(calibration);
+      this.choice.reopen = this.reopening();
     } else if (style !== this.materials().style) {
       this.materials.set(TABLE_STYLES[style]);
     }
@@ -1291,23 +1309,20 @@ export class LivePage {
   }
 
   /** Opens the current source again at the same moment, with the same players and view. */
-  private reopening(calibration?: Calibration | null): (page: LivePage) => void {
+  private reopening(): (page: LivePage) => void {
     const lineup = this.game.lineup();
     const format = this.game.format();
     const compare = this.compare();
-    const notice = calibration === undefined ? null : this.notice();
-    const open = this.sourceOpener(calibration);
+    const open = this.sourceOpener();
     return (page) => {
       page.game.lineup.set(lineup);
       page.game.format.set(format);
-      page.reopened = {calibration};
       open(page);
       page.compare.set(compare);
-      if (notice) page.notice.set(notice);
     };
   }
 
-  private sourceOpener(read?: Calibration | null): (page: LivePage) => void {
+  private sourceOpener(): (page: LivePage) => void {
     const source = this.source();
     switch (source?.kind) {
       case 'simulator': {
@@ -1321,7 +1336,7 @@ export class LivePage {
       case 'stream': {
         // Closing this page stops its tracks. A copy keeps the shared tab without a new prompt.
         const shared = source.stream?.clone();
-        const calibration = read ?? this.calibration();
+        const calibration = this.calibration();
         return (page) => {
           void page.startStream(source.url, shared);
           page.calibration.set(calibration);
@@ -1623,27 +1638,23 @@ export class LivePage {
   // ---------- calibration ----------
 
   /** Try the current camera angle without overwriting a saved manual calibration. */
-  private withPitch(
-    calibration: Calibration,
-    frame = this.grabFrame(),
-    profile = this.profile,
-  ): Calibration {
+  private withPitch(calibration: Calibration, frame = this.grabFrame()): Calibration {
     if (calibration.surfaceColor || !frame) return calibration;
-    const projection = new TableProjection(profile, calibration, frame.width, frame.height);
-    return {...calibration, surfaceColor: pitchColor(frame, profile, projection) ?? undefined};
+    const projection = new TableProjection(this.profile, calibration, frame.width, frame.height);
+    return {...calibration, surfaceColor: pitchColor(frame, this.profile, projection) ?? undefined};
   }
 
-  protected detectTable(): void {
-    const frame = this.grabFrame();
-    const calibration = frame && autoCalibrate(frame, this.profile);
-    if (!calibration) {
-      this.error.set(
-        'Tisch nicht vollständig erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
-      );
-      return;
-    }
-    this.error.set(null);
-    this.propose(this.withPitch(calibration));
+  protected async detectTable(): Promise<void> {
+    const source = this.source();
+    this.autoCalibrating.set(true);
+    const located = await this.locateTable();
+    if (this.source() !== source) return;
+    this.autoCalibrating.set(false);
+    if (this.calibrating()) return;
+    if (located?.state === 'found') {
+      this.error.set(null);
+      this.propose(located.calibration);
+    } else this.error.set(NOT_LOCATED[located?.state ?? 'unclear']);
   }
 
   /** Uses a detected calibration. A saved one stays until the user replaces it. */
@@ -1652,56 +1663,6 @@ export class LivePage {
     this.calibration.set(calibration);
     this.unsavedCalibration.set(true);
     this.autoCalibrated.set(true);
-  }
-
-  /** Lets a vision model read the make of the table and its position from the current picture. */
-  protected async recognizeTable(automatic = false): Promise<void> {
-    const source = this.source();
-    const key = this.calibrationKey;
-    const frame = this.grabFrame();
-    if (!frame || this.recognizing()) return;
-    this.recognizing.set(true);
-    this.error.set(null);
-    try {
-      const reading = await this.reader.read(this.videoRef().nativeElement);
-      // Another source, or calibrated by hand in the meantime.
-      if (
-        this.source() !== source ||
-        this.calibrationKey !== key ||
-        this.calibrating() ||
-        (automatic && this.calibration())
-      )
-        return;
-      const style = reading && styleOf(reading.brand);
-      const profile = style ? tableForStyle(style) : this.profile;
-      const found = reading && calibrateReading(frame, profile, reading);
-      const calibration = found && this.withPitch(found, frame, profile);
-      const name = reading && BRAND_NAMES[reading.brand];
-      const text = [
-        name ? `${name} erkannt.` : 'Hersteller nicht erkannt.',
-        reading?.brand === 'bonzini' &&
-          'Eigene Maße dafür fehlen noch, die App rechnet mit denen von Leonhart.',
-        !calibration &&
-          'Das Spielfeld war nicht genau genug zu bestimmen. Nimm ein Bild mit dem ganzen Tisch oder kalibriere von Hand.',
-      ];
-      this.notice.set({text: text.filter(Boolean).join(' ')});
-      // A new recording keeps what was found, like the detection without a model.
-      const save = automatic && calibration && key;
-      if (save) saveVideoCalibration(key, calibration);
-      if (style) this.changeTable(style, save ? null : calibration);
-      // For other dimensions the page is built anew and opens the source with this calibration.
-      if (!calibration || profile !== this.profile) return;
-      this.propose(calibration);
-      if (save) this.unsavedCalibration.set(false);
-    } catch (problem) {
-      if (!(problem instanceof MistralError)) throw problem;
-      if (this.source() !== source) return;
-      // The detection without a model goes on and would clear an error.
-      if (automatic) this.notice.set({text: problem.message});
-      else this.error.set(problem.message);
-    } finally {
-      this.recognizing.set(false);
-    }
   }
 
   protected saveDetectedTable(): void {

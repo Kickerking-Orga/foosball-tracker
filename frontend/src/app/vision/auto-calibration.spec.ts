@@ -1,6 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {autoCalibrate, calibrateReading} from './auto-calibration';
-import type {TableReading} from './ai-table';
+import {autoCalibrate, calibrateReading, type TableReading} from './auto-calibration';
 import {rodEndPoints, tableCorners} from './calibration';
 import {applyHomography, computeHomography, distance, type Point} from './geometry';
 import {LEONHART_PRO_TOURNAMENT as table} from './leonhart';
@@ -143,7 +142,7 @@ describe('broadcast calibration', () => {
   });
 });
 
-describe('calibration from the points of a vision model', () => {
+describe('calibration from the points of the table network', () => {
   /** What a model answers: the right table, but every point a few pixels off. */
   function reading(corners: Point[], rodEnds: Point[], shift = 0): TableReading {
     const off = [
@@ -164,12 +163,10 @@ describe('calibration from the points of a vision model', () => {
       return [tl, tr, br, bl] as [Point, Point, Point, Point];
     };
     return {
-      brand: 'leonhart',
       field: seen(corners),
       rodEnds: seen(rodEnds),
       sideways: false,
       figures: null,
-      ball: null,
     };
   }
 
@@ -181,28 +178,11 @@ describe('calibration from the points of a vision model', () => {
     cal.rodEnds!.forEach((p, i) =>
       expect(distance(p, rodEnds[(i + offset) % 4]!)).toBeLessThan(0.015),
     );
-    expect(cal.ballColor).toBeUndefined();
   });
 
   it('keeps the outline found without the model if the reading is far off', () => {
     const {frame, corners, rodEnds} = scene(1.13, 0, true);
     const cal = calibrateReading(frame, table, reading(corners, rodEnds, 0.12))!;
     expect(cal).toMatchObject({rodEnds: autoCalibrate(frame, table)!.rodEnds});
-  });
-
-  it('takes over the colour of a yellow ball but not of a white one or a figure', () => {
-    const {frame, corners, rodEnds} = scene(1.13, 0, true);
-    const seen = reading(corners, rodEnds);
-    const at = (rgb: number[]) => {
-      const [x, y] = [200, 180];
-      for (let dy = -3; dy <= 3; dy++)
-        for (let dx = -3; dx <= 3; dx++)
-          frame.data.set(rgb, 4 * ((y + dy) * frame.width + x + dx));
-      const ball = {x: (x + 0.5) / frame.width, y: (y + 0.5) / frame.height};
-      return calibrateReading(frame, table, {...seen, ball})!.ballColor;
-    };
-    expect(at([220, 210, 80])).toEqual({r: 220, g: 210, b: 80});
-    expect(at([240, 236, 195])).toBeUndefined();
-    expect(at([183, 42, 38])).toBeUndefined();
   });
 });

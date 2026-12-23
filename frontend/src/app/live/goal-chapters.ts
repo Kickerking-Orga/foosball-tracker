@@ -35,6 +35,8 @@ export interface GoalChapter {
   end: number;
   release: number;
   shot: ShotEvent | null;
+  /** Filmed by another camera than the calibrated one. */
+  view?: FrameResult['view'];
   poses: Pose[];
 }
 
@@ -48,6 +50,8 @@ export interface ScanRequest {
   file: File | string;
   profile: TableProfile;
   calibration: Calibration;
+  /** Recognise other cameras of the same recording. */
+  follow?: boolean;
   width: number;
   height: number;
   factor: number;
@@ -272,6 +276,7 @@ export class GoalCollector {
       end: time + 0.65 * this.factor,
       release,
       shot,
+      view: result.view,
       poses,
     };
   }

@@ -4,6 +4,10 @@ import {createProfile, type RodConfig, type RodRole, type Team} from './table';
  * Approximate tournament layouts in millimetres. Figure spacings and painted lines were
  * estimated from perspective-corrected views. These describe the table, independent of
  * camera direction, image size, team colours or the recording used for calibration.
+ *
+ * Figures: height and distance from rod to foot are dealer data, widths were read from product
+ * photos. The Bonzini hole spacing and field length are dealer data, its field width and rod
+ * positions were measured in tournament recordings.
  */
 const order: [Team, RodRole][] = [
   ['home', 'goalie'],
@@ -51,7 +55,8 @@ export const GARLANDO = createProfile({
     cornerRamp: 204,
   },
   rodShape: {diameter: 16, height: 84, handleLength: 114, farEndOverhang: 20},
-  figure: {headAbovePivot: 42, pivotToFoot: 72, chestWidth: 34, footWidth: 22, footDepth: 25},
+  // A real foot is about 16 mm deep. Leg angles and held balls are tuned to the larger value.
+  figure: {headAbovePivot: 40, pivotToFoot: 73, chestWidth: 36, footWidth: 21, footDepth: 25},
   rods: rods(garlandoField, 75, {
     goalie: {count: 1, spacing: 0, stop: 255, length: 1120},
     defense: {count: 2, spacing: 238, stop: 40, length: 1310},
@@ -77,7 +82,7 @@ export const TORNADO = createProfile({
   ball: {diameter: 35},
   cabinet: {wallThickness: 40, goalBoxDepth: 115, wallHeight: 127, frontDepth: 240},
   rodShape: {diameter: 15.9, height: 84, handleLength: 115, farEndOverhang: 20},
-  figure: {headAbovePivot: 45, pivotToFoot: 73, chestWidth: 33, footWidth: 23, footDepth: 24},
+  figure: {headAbovePivot: 35, pivotToFoot: 72, chestWidth: 32, footWidth: 22, footDepth: 21},
   rods: rods(tornadoField, 76.2, {
     goalie: {count: 3, spacing: 208, stop: 40, length: 1130},
     defense: {count: 2, spacing: 242, stop: 40, length: 1300},
@@ -98,5 +103,34 @@ export const TORNADO = createProfile({
       radius: 10,
       sideDots: [32, 63, 94].map((offset) => ({offset, radius: 5.5})),
     },
+  },
+});
+
+const bonziniField = {length: 1220, width: 710};
+export const BONZINI = createProfile({
+  name: 'Bonzini',
+  field: bonziniField,
+  goal: {width: 200, height: 85},
+  ball: {diameter: 34.5},
+  cabinet: {wallThickness: 40, goalBoxDepth: 145, wallHeight: 150, frontDepth: 230},
+  // Telescopic rods: the far end stays in the cabinet. Drawn as one solid shaft here.
+  rodShape: {diameter: 14, height: 86, handleLength: 120, farEndOverhang: 2},
+  figure: {headAbovePivot: 45, pivotToFoot: 81, chestWidth: 34, footWidth: 20, footDepth: 18},
+  rods: rods(bonziniField, 35, {
+    goalie: {count: 1, spacing: 0, stop: 262, length: 1120},
+    defense: {count: 2, spacing: 285, stop: 37, length: 1290},
+    midfield: {count: 5, spacing: 125, stop: 37, length: 1070},
+    attack: {count: 3, spacing: 200, stop: 37, length: 1170},
+  }),
+  // The cloth of the B90 has no lines.
+  markings: {
+    lineWidth: 0,
+    centerLine: false,
+    centerCircleRadius: 0,
+    kickOffSpotRadius: 0,
+    penaltyArea: {depth: 0, width: 0},
+    goalArea: {depth: 0, width: 0},
+    penaltyArc: {center: 0, radius: 0},
+    spot: {distance: 0, radius: 0},
   },
 });
