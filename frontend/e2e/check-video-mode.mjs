@@ -114,18 +114,24 @@ async function embedded(browser, scenario, link, player) {
     switched.table,
   );
   await page.setViewportSize({width: 1280, height: 500});
+  await page.waitForTimeout(700);
+  const small = await state();
+  check('Player rückt im kleinen Fenster ganz ins Bild', !small.cropped && !!small.size);
   await page.locator('.stage').evaluate((stage) => {
     scrollTo(0, scrollY + stage.getBoundingClientRect().top + stage.clientHeight / 3);
   });
   await page.waitForTimeout(700);
   const part = await state();
-  await page.locator('.stage').evaluate((stage) => stage.scrollIntoView({block: 'end'}));
-  await page.waitForTimeout(700);
+  // The button lies below the player.
+  await page.getByRole('button', {name: 'Tisch erkennen', exact: true}).click();
+  await page.waitForTimeout(1500);
   const whole = await state();
   check(
     'Analyse pausiert, solange der Player nicht ganz zu sehen ist',
     part.cropped && !part.size && !whole.cropped && !!whole.size,
   );
+  const found = !whole.error && !!whole.corners;
+  check('Knopf holt den Player zurück und erkennt den Tisch', found, whole.error ?? '');
   await page.context().close();
 }
 

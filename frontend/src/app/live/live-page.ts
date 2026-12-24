@@ -85,6 +85,8 @@ const NOT_LOCATED = {
   unclear:
     'Tisch nicht vollständig erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
 };
+/** An embedded player has started after this many moving pictures in a row. */
+const PLAYER_RUNS = 6;
 /** Recordings of the picture are saved under this name and the time. */
 const CLIP_NAME = 'kicker-clip';
 
@@ -119,6 +121,7 @@ export type LivePanel = 'analysis' | 'camera' | 'game' | 'table';
   ],
   host: {
     '(window:beforeunload)': 'beforeUnload($event)',
+    '(window:resize)': 'showPlayer()',
     '(document:keydown)': 'onKey($event)',
     '(document:pointerdown)': 'dismissSources($event.target)',
     '(document:focusin)': 'dismissSources($event.target)',
@@ -168,15 +171,48 @@ export class LivePage {
       !source ||
       source.kind === 'photo' ||
       source.kind === 'simulator' ||
-      this.calibration() ||
       this.calibrating() ||
       this.autoCalibrating() ||
       this.paused()
     )
       return;
-    if (performance.now() < this.nextTableCheck) return;
+    this.watchCover();
+    if (this.calibration() || performance.now() < this.nextTableCheck) return;
     this.nextTableCheck = performance.now() + 1500;
     void this.tryCalibration();
+  }
+
+  /** Pictures of the player in a row that moved, about four in a second. */
+  private playerMoves = 0;
+  private playerPicture: ImageData | null = null;
+
+  /**
+   * A player shows a still cover before it starts. It may be dimmed or come from another camera,
+   * so a table read from it is forgotten as soon as the match runs.
+   */
+  private watchCover(): void {
+    if (!this.player() || this.playerMoves >= PLAYER_RUNS) return;
+    const last = this.playerPicture;
+    const frame = (this.playerPicture = this.grabFrame());
+    let changed = 0;
+    if (frame && last)
+      for (let i = 0; i < frame.data.length; i += 4) if (frame.data[i] !== last.data[i]) changed++;
+    // While it loads, only a small symbol turns, or the whole picture changes once.
+    this.playerMoves = frame && changed * 4 > frame.data.length * 0.02 ? this.playerMoves + 1 : 0;
+    if (this.playerMoves === PLAYER_RUNS && this.unsavedCalibration()) this.calibration.set(null);
+  }
+
+  /** Still without a calibration, but a coming picture may show the table, see onTimeUpdate. */
+  protected readonly searching = computed(() => {
+    const kind = this.source()?.kind;
+    if (kind === 'photo' || kind === 'simulator') return false;
+    return !!this.videoSize() && !this.calibration() && !this.paused();
+  });
+
+  /** Only what is visible of a player is captured, so scroll all of it into view. */
+  protected showPlayer(): void {
+    if (this.player() && canCaptureElement())
+      this.videoRef().nativeElement.parentElement!.scrollIntoView({block: 'nearest'});
   }
 
   /**
@@ -336,6 +372,7 @@ export class LivePage {
     if (this.calibrating() || this.autoCalibrating()) return 'Kalibrierung';
     if (this.practice.live() || this.match.recording() || this.clip.recording())
       return 'Aufnahme läuft';
+    if (this.cropped()) return 'Video nicht ganz sichtbar';
     if (source.kind === 'file' && this.paused()) return 'Pausiert';
     return this.sources.find((s) => s.kind === source.kind)!.label;
   });
@@ -884,6 +921,7 @@ export class LivePage {
       video.addEventListener('ended', finish, { once: true, signal: controller.signal });
       if (player) {
         movePlayer(player, video.parentElement!, video);
+        afterNextRender(() => this.showPlayer(), {injector: this.injector});
         if (!shared) {
           if (stream) await restrictTo(stream, player);
           this.notice.set({
@@ -1348,6 +1386,7 @@ export class LivePage {
     const style = this.styleSuggestion();
     const previous = this.choice.style();
     if (!style || style === previous || this.tableSettled) return;
+    if (this.player() && this.playerMoves < PLAYER_RUNS) return;
     if (this.tableLocked() || this.game.active() || this.calibrating()) return;
     this.changeTable(style, previous);
   }
@@ -1425,9 +1464,12 @@ export class LivePage {
           this.source.set({...source, stream: null, player: undefined});
           movePlayer(player, document.body, null);
         }
-        const calibration = this.calibration();
+        // Only what the user confirmed. A guess fits the old table, or the dimmed cover of a player.
+        const calibration = this.unsavedCalibration() ? null : this.calibration();
+        const moves = this.playerMoves;
         return (page) => {
           void page.startStream(source.url, {stream, player});
+          page.playerMoves = moves;
           page.calibration.set(calibration);
         };
       }
@@ -1508,6 +1550,8 @@ export class LivePage {
     this.exampleRequest?.abort();
     this.exampleRequest = undefined;
     this.nextTableCheck = 0;
+    this.playerMoves = 0;
+    this.playerPicture = null;
     if (this.selectedExample()) document.title = 'Kicker Tracker';
     this.selectedExample.set(null);
     if (current?.kind === 'file' && current.file) {
@@ -1751,6 +1795,10 @@ export class LivePage {
   protected async detectTable(): Promise<void> {
     const source = this.source();
     this.autoCalibrating.set(true);
+    // The button lies below the player. Its picture is complete again shortly after scrolling back.
+    this.showPlayer();
+    for (let wait = 0; this.cropped() && wait < 20; wait++)
+      await new Promise((resolve) => setTimeout(resolve, 100));
     const located = await this.locateTable();
     if (this.source() !== source) return;
     this.autoCalibrating.set(false);
@@ -1758,7 +1806,12 @@ export class LivePage {
     if (located?.state === 'found') {
       this.error.set(null);
       this.propose(located.calibration);
-    } else this.error.set(NOT_LOCATED[located?.state ?? 'unclear']);
+      return;
+    }
+    // Nobody has confirmed the last guess, so the next picture with a table may replace it.
+    if (this.liveInput() && this.unsavedCalibration() && !this.originalCalibration())
+      this.calibration.set(null);
+    this.error.set(this.searching() ? null : NOT_LOCATED[located?.state ?? 'unclear']);
   }
 
   /** Uses a detected calibration. A saved one stays until the user replaces it. */

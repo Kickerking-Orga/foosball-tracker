@@ -20,6 +20,10 @@
   gap: 1rem;
   container-type: inline-size;
 }
+/* Only what is visible of a player is analysed. No message may push it out of the window. */
+.viewer:has(.player) > :is(.error, .hint) {
+  order: 1;
+}
 @media (min-width: 930px) {
   .live {
     grid-template-columns: minmax(0, 1fr) clamp(350px, 31vw, 394px);

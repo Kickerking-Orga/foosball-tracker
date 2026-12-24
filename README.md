@@ -375,7 +375,8 @@ Spielstände fließen nicht in die Torwertung ein.
    oder eine direkte Video- oder HLS-Adresse angeben. YouTube und Twitch spielen im eingebetteten
    Player. Der Browser fragt einmal, ob du diesen Tab teilen möchtest, ausgewertet wird nur der Player ([Element Capture](https://developer.chrome.com/docs/web-platform/element-capture)).
    Das geht in Chrome und Edge ab Version 132 am Computer. Danach das Video im Bild starten und ganz sichtbar
-   lassen, sonst pausiert die Analyse. Andere Browser zeigen das Video ebenfalls im Bild, können es aber nicht
+   lassen, sonst pausiert die Analyse. Zeigt die Aufnahme zuerst nur die Spieler, sucht die App weiter, bis der
+   ganze Tisch im Bild ist. Andere Browser zeigen das Video ebenfalls im Bild, können es aber nicht
    auswerten. Bei direkten Adressen auf fremden Domains müssen die Medien und bei HLS alle Segmente den [CORS-Zugriff](https://github.com/video-dev/hls.js#cors)
    erlauben. Für andere Seiten und Videos ohne Einbettung den Player in einem separaten Tab möglichst bildfüllend
    öffnen und „Tab oder Fenster teilen“ verwenden. Die [Browserfreigabe](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)

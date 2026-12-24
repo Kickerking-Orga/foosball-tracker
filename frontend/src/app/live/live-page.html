@@ -742,7 +742,13 @@
               @if (autoCalibrating()) {
                 <span>Kalibriere automatisch …</span>
               } @else {
-                <span>Nicht kalibriert – ohne Kalibrierung gibt es keine Linien.</span>
+                <span>
+                  @if (searching()) {
+                    Tisch noch nicht erkannt. Die App sucht weiter.
+                  } @else {
+                    Nicht kalibriert – ohne Kalibrierung gibt es keine Linien.
+                  }
+                </span>
                 <button type="button" class="primary" (click)="startCalibration()">
                   <app-icon name="target" [size]="18" />
                   Kalibrieren

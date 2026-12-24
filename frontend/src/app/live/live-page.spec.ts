@@ -3,6 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { describe, expect, it, vi } from 'vitest';
 import { ScoutingStore } from '../core/scouting-store';
+import type { Calibration } from '../vision/calibration';
 import type { GoalChapter } from './goal-chapters';
 import { LivePage } from './live-page';
 import { LiveTable } from './live-table';
@@ -328,6 +329,76 @@ describe('live source controls', () => {
     expect(press('ArrowLeft', { altKey: true })).toBe(true);
     page['source'].set(null);
     fixture.destroy();
+  });
+
+  it('forgets the table on the cover of a player, and goes on looking after a picture without one', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), { provide: ScoutingStore, useValue: { videoIds: () => [] } }],
+    });
+    const fixture = TestBed.createComponent(LivePage);
+    const page = fixture.componentInstance;
+    fixture.detectChanges();
+    const video = fixture.nativeElement.querySelector('video') as HTMLVideoElement;
+    vi.spyOn(video, 'pause').mockImplementation(() => {});
+    vi.spyOn(video, 'load').mockImplementation(() => {});
+    vi.spyOn(page['loop'], 'start').mockReturnValue(() => {});
+    let shown = 0;
+    page['grabFrame'] = () =>
+      ({ data: new Uint8ClampedArray(8).fill(shown), width: 2, height: 1 }) as ImageData;
+    const color = { r: 200, g: 20, b: 20 };
+    const cover = {
+      corners: [
+        { x: 0.2, y: 0.2 },
+        { x: 0.8, y: 0.2 },
+        { x: 0.8, y: 0.8 },
+        { x: 0.2, y: 0.8 },
+      ],
+      homeColor: color,
+      awayColor: color,
+    } satisfies Calibration;
+    vi.spyOn(page['analysis'], 'locate').mockImplementation(async () =>
+      shown === 7 ? { state: 'found', calibration: cover } : { state: 'none' },
+    );
+    try {
+      const player = document.createElement('div');
+      page['source'].set({ kind: 'stream', stream: null, player, controller: new AbortController() });
+      page['paused'].set(false);
+      page['videoSize'].set({ width: 16, height: 9 });
+      const known: boolean[] = [];
+      for (shown of [0, 7, 7, 9, 7, 7, 20, 21, 22, 23, 24, 25]) {
+        page['nextTableCheck'] = 0;
+        page['onTimeUpdate']();
+        await new Promise((resolve) => setTimeout(resolve));
+        known.push(!!page['calibration']());
+      }
+      expect(known.indexOf(true)).toBe(1);
+      expect(known.lastIndexOf(true)).toBe(known.length - 2);
+
+      // Another table starts with a new page. A guess stays behind.
+      const next = { startStream: vi.fn(), calibration: { set: vi.fn() } };
+      for (const guess of [true, false]) {
+        page['source'].set({ kind: 'stream', stream: null, controller: new AbortController() });
+        page['calibration'].set(cover);
+        page['unsavedCalibration'].set(guess);
+        page['sourceOpener']()(next as never);
+        expect(next.calibration.set).toHaveBeenLastCalledWith(guess ? null : cover);
+      }
+
+      page['unsavedCalibration'].set(true);
+      await page['detectTable']();
+      expect(page['calibration']()).toBeNull();
+      expect(page['searching']()).toBe(true);
+      expect(page['error']()).toBeNull();
+
+      page['calibration'].set(cover);
+      page['unsavedCalibration'].set(false);
+      await page['detectTable']();
+      expect(page['calibration']()).not.toBeNull();
+      expect(page['error']()).toContain('Kein Tisch im Bild erkannt');
+    } finally {
+      page['source'].set(null);
+      fixture.destroy();
+    }
   });
 
   it('offers recovery after the camera permission was refused', async () => {
