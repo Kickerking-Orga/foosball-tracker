@@ -175,6 +175,7 @@ export interface ShotRecord {
   estimated?: boolean;
   setup: ShotStyle['setup'];
   pinned: boolean;
+  pin?: ShotStyle['pin'];
   line: ShotStyle['line'];
   speedKmh: number;
   scored: boolean;
@@ -560,6 +561,7 @@ export class Scouting {
           estimated: style?.estimated,
           setup: style?.setup ?? 'stand',
           pinned: style?.pinned ?? false,
+          pin: style?.pin,
           line: style?.line ?? 'straight',
           speedKmh: event.speedKmh,
           scored: result.goal === this.team,

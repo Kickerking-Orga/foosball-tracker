@@ -512,8 +512,8 @@ ohne das Netz. Hat der erkannte Tisch andere Maße, bietet sie das Umstellen an.
 bezahlten KI-Dienst stehen im [Tischmodell](docs/tischmodell.md#vergleich-mit-einem-bezahlten-ki-dienst).
 
 **Schussart:** Pull/Push aus der seitlichen Bewegung vor dem Schuss (zum Spieler hin = Pull), „Pin“ wenn der
-Ball 1–4,5 cm vor der Stange unter dem Fuß lag, gerade (< 6°), schräg oder Bande. Eine Heuristik aus der
-Ballbahn – die Kamera sieht den Ball, nicht den Fuß.
+Ball 1–6 cm vor der Stange unter dem Fuß lag, „Backpin“ wenn er mindestens 0,3 s dahinter ruhte, gerade (< 6°),
+schräg oder Bande. Eine Heuristik aus der Ballbahn – die Kamera sieht den Ball, nicht den Fuß.
 
 **Replay und Aufnahme:** Die App hält die letzten 3 s (verkleinert) im Speicher. Nach jedem Schuss ist
 „Replay“ aktiv: Zeitlupe ¼/½/1×, Linien wie im Moment des Abschusses, Vergleich der getroffenen mit der

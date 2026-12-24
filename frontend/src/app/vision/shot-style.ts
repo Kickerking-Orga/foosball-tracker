@@ -8,8 +8,10 @@ export interface ShotStyle {
   estimated?: boolean;
   /** Lateral move with the ball before the shot: towards the player (pull), away (push) or none. */
   setup: 'pull' | 'push' | 'stand';
-  /** Ball held under the foot in front of the rod (pin shot). */
+  /** Ball held under the foot (pin shot). */
   pinned: boolean;
+  /** A pinned ball that was held behind the rod. */
+  pin?: 'behind';
   line: 'straight' | 'angled' | 'bank';
 }
 
@@ -27,6 +29,12 @@ const MIN_SETUP_MOVE = 15;
  * shots of twelve recordings pinned balls lay 12 to 61 mm in front, others mostly below 10 mm.
  */
 const PIN_ZONE = {min: 12, max: 62};
+/**
+ * Behind the rod the ball must rest, because every ball from the back comes past there. Among 143
+ * real shots without a back pin this fits one, where a boot was taken for the ball. There was no
+ * recording of a real back pin to check against.
+ */
+const BACK_PIN = {ahead: -25, seconds: 0.3, spread: 25};
 /** Only positions this close to the rod are still at the figure (mm). */
 const AT_ROD = 62;
 /** tan(6°): flatter shots count as straight. */
@@ -55,26 +63,32 @@ export function shotStyle(event: ShotEvent, history: BallSample[]): ShotStyle | 
   const dy = event.from.y - start.y;
   // Home players stand on the y = 0 side, so pulling moves home balls to smaller y.
   const towardsPlayer = rod.team === 'home' ? dy < 0 : dy > 0;
+  const depths = setup.map((s) => (s.p.x - rod.x) * forward);
   const ahead =
-    setup.length > 0
-    ? setup.reduce((sum, s) => sum + (s.p.x - rod.x) * forward, 0) / setup.length
-    : (event.from.x - rod.x) * forward;
+    depths.length > 0
+      ? depths.reduce((sum, depth) => sum + depth) / depths.length
+      : (event.from.x - rod.x) * forward;
+  const behind =
+    ahead <= BACK_PIN.ahead &&
+    setup.length > 0 &&
+    setup.at(-1)!.t - setup[0]!.t >= BACK_PIN.seconds &&
+    Math.max(...depths) - Math.min(...depths) <= BACK_PIN.spread;
   return {
     setup: Math.abs(dy) < MIN_SETUP_MOVE ? 'stand' : towardsPlayer ? 'pull' : 'push',
-    pinned: ahead >= PIN_ZONE.min && ahead <= PIN_ZONE.max,
+    pinned: behind || (ahead >= PIN_ZONE.min && ahead <= PIN_ZONE.max),
+    ...(behind && {pin: 'behind'}),
     line: shotLine(event),
   };
 }
 
+const PIN_LABELS = {behind: 'Backpin'} as const;
 const SETUP_LABELS = {pull: 'Pull', push: 'Push', stand: 'Stand'} as const;
 const LINE_LABELS = {straight: 'gerade', angled: 'schräg', bank: 'Bande'} as const;
 
-/** E.g. "Pin-Pull · gerade", "Push · schräg", "Stand · Bande". */
+/** E.g. "Pin-Pull · gerade", "Backpin · gerade", "Push · schräg", "Stand · Bande". */
 export function shotStyleLabel(style: ShotStyle): string {
-  const setup = style.pinned
-                ? style.setup === 'stand'
-                  ? 'Pin'
-                  : `Pin-${SETUP_LABELS[style.setup]}`
-                : SETUP_LABELS[style.setup];
+  const pin = style.pin ? PIN_LABELS[style.pin] : 'Pin';
+  const move = SETUP_LABELS[style.setup];
+  const setup = !style.pinned ? move : style.setup === 'stand' ? pin : `${pin}-${move}`;
   return `${style.estimated ? '≈ ' : ''}${setup} · ${LINE_LABELS[style.line]}`;
 }

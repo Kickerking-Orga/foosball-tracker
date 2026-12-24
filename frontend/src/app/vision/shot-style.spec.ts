@@ -24,3 +24,11 @@ it('tells a ball pinned in front of the rod from one that is hit below it', () =
   expect(shot(5, 60)).toBe('Push · gerade');
   expect(shot(-10)).toBe('Stand · gerade');
 });
+
+it('knows a ball pinned behind the rod, but not one that rolls past there', () => {
+  expect(shot(-35)).toBe('Backpin · gerade');
+  expect(shot(-35, -60)).toBe('Backpin-Pull · gerade');
+  const history = [0.4, 0.6, 0.8, 1].map((t, i) => ({t, p: {x: rod.x - 60 + 15 * i, y: 300}}));
+  const event = {rod, time: 1, from: history[3]!.p, to: {x: rod.x + 200, y: 300}} as ShotEvent;
+  expect(shotStyleLabel(shotStyle(event, history)!)).toBe('Stand · gerade');
+});
