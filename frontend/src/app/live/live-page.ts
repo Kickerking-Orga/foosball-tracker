@@ -58,8 +58,8 @@ import {
   playStream,
   restrictTo,
   THIS_TAB,
-  youtubePlayer,
-  youtubeVideo,
+  embeddedPlayer,
+  playerUrl,
 } from './stream-source';
 import { TableMaterials } from './table-materials';
 import { TableAi, TableAiDialog } from './table-ai';
@@ -836,21 +836,17 @@ export class LivePage {
     shared?: {stream?: MediaStream; player?: HTMLElement},
   ): Promise<void> {
     this.error.set(null);
-    const youtube = raw === undefined ? null : youtubeVideo(raw);
-    if (youtube && !canCaptureElement()) {
-      this.error.set(
-        'YouTube-Links gehen nur in Chrome oder Edge am Computer. Öffne das Video sonst in einem eigenen Tab und wähle „Tab oder Fenster teilen“.',
-      );
-      return;
-    }
+    const embedded = raw === undefined ? null : playerUrl(raw);
+    // Other browsers show the player as well, but nobody can read its picture there.
+    const watchOnly = !!embedded && !canCaptureElement();
     let url: URL | undefined;
     try {
-      if (raw !== undefined && !youtube) url = mediaUrl(raw);
+      if (raw !== undefined && !embedded) url = mediaUrl(raw);
     } catch (e) {
       this.error.set((e as Error).message);
       return;
     }
-    if (!url && !shared?.stream && !navigator.mediaDevices?.getDisplayMedia) {
+    if (!url && !watchOnly && !shared?.stream && !navigator.mediaDevices?.getDisplayMedia) {
       this.error.set(
         'Dieser Browser bietet keine Tabfreigabe. Verwende eine direkte Medienadresse.',
       );
@@ -860,9 +856,9 @@ export class LivePage {
     const previous = this.cameraRequest;
     let stream = shared?.stream ?? null;
     try {
-      if (!url && !stream)
+      if (!url && !watchOnly && !stream)
         stream = await navigator.mediaDevices.getDisplayMedia(
-          youtube ? THIS_TAB : {video: true, audio: false},
+          embedded ? THIS_TAB : {video: true, audio: false},
         );
       if (previous !== this.cameraRequest) {
         stream?.getTracks().forEach((t) => t.stop());
@@ -881,7 +877,7 @@ export class LivePage {
         );
       };
       this.calibration.set(null);
-      const player = shared?.player ?? (youtube ? youtubePlayer(youtube) : undefined);
+      const player = shared?.player ?? (embedded ? embeddedPlayer(embedded) : undefined);
       this.source.set({kind: 'stream', controller, stream, url: raw, player});
       this.streamOpen.set(false);
       this.game.newSource('Stream ' + sessionStamp());
@@ -889,9 +885,11 @@ export class LivePage {
       if (player) {
         movePlayer(player, video.parentElement!, video);
         if (!shared) {
-          await restrictTo(stream!, player);
+          if (stream) await restrictTo(stream, player);
           this.notice.set({
-            text: 'Starte das Video im Bild. Lass es ganz sichtbar, sonst pausiert die Analyse.',
+            text: stream
+              ? 'Starte das Video im Bild. Lass es ganz sichtbar, sonst pausiert die Analyse.'
+              : 'Das Video läuft hier, aber ohne Analyse. Auswerten können es nur Chrome und Edge am Computer.',
           });
         }
       }

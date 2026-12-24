@@ -9,18 +9,24 @@ export function mediaUrl(raw: string): URL {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new Error('Nur HTTP- oder HTTPS-Medienadressen ohne Anmeldedaten sind möglich.');
   if (/(^|\.)(youtube\.com|youtu\.be|twitch\.tv|youtube-nocookie\.com)$/i.test(url.hostname))
-    throw new Error('Öffne das Video im eigenen Tab und wähle „Tab oder Fenster teilen“.');
+    throw new Error(
+      'Gib den Link zu einem YouTube-Video, Twitch-Kanal, Twitch-Video oder Clip ein.',
+    );
   return url;
+}
+
+function pageUrl(raw: string): URL | null {
+  try {
+    return new URL(raw.trim().replace(/^(?!https?:)/i, 'https://'));
+  } catch {
+    return null;
+  }
 }
 
 /** Video and start second of a YouTube link, or null for any other address. */
 export function youtubeVideo(raw: string): {id: string; start: number} | null {
-  let url: URL;
-  try {
-    url = new URL(raw.trim().replace(/^(?!https?:)/i, 'https://'));
-  } catch {
-    return null;
-  }
+  const url = pageUrl(raw);
+  if (!url) return null;
   const {hostname, pathname, searchParams} = url;
   const page = /^((www|m)\.)?youtube(-nocookie)?\.com$/.test(hostname);
   if (!page && hostname !== 'youtu.be') return null;
@@ -33,15 +39,43 @@ export function youtubeVideo(raw: string): {id: string; start: number} | null {
   return {id, start: 3600 * Number(h ?? 0) + 60 * Number(m ?? 0) + Number(s ?? 0)};
 }
 
-/** YouTube hands out no video data, only its own player. */
-export function youtubePlayer({id, start}: {id: string; start: number}): HTMLElement {
+/**
+ * Address of Twitch's player for a channel, video or clip, or null for any other address. Twitch
+ * wants to know which site shows it: https://dev.twitch.tv/docs/embed/video-and-clips/
+ */
+export function twitchPlayer(raw: string, site: string): string | null {
+  const url = pageUrl(raw);
+  if (!url) return null;
+  const {hostname, pathname, searchParams} = url;
+  const page = /^((www|m)\.)?twitch\.tv$/.test(hostname);
+  if (!page && hostname !== 'clips.twitch.tv') return null;
+  const clip = (page ? /^\/\w+\/clip\/([\w-]+)\/?$/ : /^\/([\w-]+)\/?$/).exec(pathname)?.[1];
+  if (clip) return `https://clips.twitch.tv/embed?clip=${clip}&parent=${site}`;
+  if (!page) return null;
+  const video = /^\/(?:videos|\w+\/v(?:ideo)?)\/(\d+)\/?$/.exec(pathname)?.[1];
+  const channel = /^\/(\w{3,25})(?:\/home)?\/?$/.exec(pathname)?.[1];
+  if (!video && !channel) return null;
+  const time = /^(\d+h)?(\d+m)?(\d+s)?$/.exec(searchParams.get('t') ?? '')?.[0];
+  const content = video ? `video=v${video}${time ? '&time=' + time : ''}` : 'channel=' + channel;
+  return `https://player.twitch.tv/?${content}&parent=${site}`;
+}
+
+/** Address of the player for a YouTube or Twitch link. Both hand out no video data. */
+export function playerUrl(raw: string): string | null {
+  const youtube = youtubeVideo(raw);
+  return youtube
+    ? `https://www.youtube-nocookie.com/embed/${youtube.id}?start=${youtube.start}&playsinline=1&rel=0`
+    : twitchPlayer(raw, location.hostname);
+}
+
+export function embeddedPlayer(url: string): HTMLElement {
   const box = document.createElement('div');
   box.className = 'player';
   const frame = document.createElement('iframe');
-  frame.title = 'YouTube-Player';
+  frame.title = 'Video-Player';
   frame.allow = 'autoplay; encrypted-media';
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
-  frame.src = `https://www.youtube-nocookie.com/embed/${id}?start=${start}&playsinline=1&rel=0`;
+  frame.src = url;
   box.append(frame);
   return box;
 }

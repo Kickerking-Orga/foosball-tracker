@@ -233,17 +233,17 @@
             ><button type="button" class="link" (click)="toggleStream()">Schließen</button>
           </div>
           <p class="muted small">
-            YouTube-Videos spielen direkt hier. Der Browser fragt dafür einmal, ob du diesen Tab
+            YouTube und Twitch spielen direkt hier. Der Browser fragt dafür einmal, ob du diesen Tab
             teilen möchtest. Ausgewertet wird nur der Player.
           </p>
-          <label for="stream-url" class="small">YouTube-Link, Video- oder HLS-Adresse</label>
+          <label for="stream-url" class="small">YouTube-, Twitch-, Video- oder HLS-Adresse</label>
           <div class="row">
             <input
               id="stream-url"
               type="url"
               [attr.aria-invalid]="error() ? true : null"
               (input)="error.set(null)"
-              placeholder="https://www.youtube.com/watch?v=…"
+              placeholder="https://www.twitch.tv/…"
               #streamUrl
               (keydown.enter)="startStream(streamUrl.value)"
             />
@@ -255,7 +255,7 @@
             >Bei Video- und HLS-Adressen muss der Anbieter die Wiedergabe hier erlauben (CORS).</span
           >
           <p class="muted small">
-            Für Twitch und andere Seiten öffne das Spiel in einem eigenen Tab. Teile nur diesen Tab.
+            Für andere Seiten öffne das Spiel in einem eigenen Tab. Teile nur diesen Tab.
           </p>
           <button type="button" (click)="startStream()">Tab oder Fenster teilen</button>
         </section>
