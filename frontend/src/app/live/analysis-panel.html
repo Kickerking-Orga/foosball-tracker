@@ -128,5 +128,43 @@
         }
       </span>
     </div>
+    <div class="field">
+      Zusatznetze
+      <div class="segmented">
+        @for (mode of modes; track mode.key) {
+          <button
+            type="button"
+            [attr.aria-pressed]="s.helpers.mode === mode.key"
+            [class.active]="s.helpers.mode === mode.key"
+            (click)="setHelpers({ mode: mode.key })"
+          >
+            {{ mode.label }}
+          </button>
+        }
+      </div>
+      <span class="muted small">
+        Kleine Netze auf diesem Gerät ergänzen die Messung. Geschätztes ist halb durchsichtig oder
+        mit ≈ markiert und zählt in keiner Statistik. „Automatisch“ lässt teure Netze weg, wenn das
+        Gerät zu langsam ist.
+        @if (!ai.complete()) {
+          Dafür braucht die App den Download der Tisch-KI, siehe „Mehr“.
+        }
+      </span>
+      @if (s.helpers.mode !== 'off') {
+        <details>
+          <summary>Erweitert</summary>
+          @for (net of nets; track net.key) {
+            <label class="switch">
+              <input
+                type="checkbox"
+                [checked]="!s.helpers.off.includes(net.key)"
+                (change)="switchNet(net.key, checked($event))"
+              />
+              {{ net.label }}
+            </label>
+          }
+        </details>
+      }
+    </div>
   </div>
 </details>

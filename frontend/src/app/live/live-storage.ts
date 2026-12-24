@@ -1,3 +1,4 @@
+import type { HelperChoice } from '../vision/net-runtime';
 import { type Calibration, withTableHandedness } from '../vision/calibration';
 
 const CALIBRATION_KEY = 'foosball.calibration';
@@ -26,6 +27,8 @@ export interface LiveSettings {
   showDetectionCircles: boolean;
   /** Recognise other cameras of the same recording and return to known ones after a cut. */
   followCameras: boolean;
+  /** The small networks next to the table network, see `vision/net-runtime.ts`. */
+  helpers: HelperChoice;
   /** Width of the analysed frame; larger finds the ball more reliably but costs time. */
   processingWidth: number;
 }
@@ -40,6 +43,7 @@ export const DEFAULT_SETTINGS: LiveSettings = {
   lines: true,
   showDetectionCircles: false,
   followCameras: true,
+  helpers: { mode: 'auto', off: [] },
   processingWidth: 480,
 };
 

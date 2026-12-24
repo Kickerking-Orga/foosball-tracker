@@ -18,6 +18,13 @@ import type {TableProfile} from '../vision/table';
 export type CalibrationStep =
   'corners' | 'orientation' | 'rodEnds' | 'homeColor' | 'awayColor' | 'ball';
 
+/** Usual balls. Without a colour the detection starts with white and learns another one by itself. */
+export const BALL_COLORS: readonly {name: string; color?: Rgb}[] = [
+  {name: 'Weiß / automatisch'},
+  {name: 'Gelb', color: {r: 255, g: 220, b: 60}},
+  {name: 'Rot', color: {r: 187, g: 106, b: 85}},
+];
+
 /**
  * State of one step-by-step calibration. Shared by the tap layer on the video and the
  * instruction panel below it, so the panel never covers parts of the picture.
@@ -136,7 +143,7 @@ export class CalibrationSession {
       case 'ball': {
         const color = this.sampleColor(p);
         if (color) {
-          this.finish({...this.draft(), ballColor: color});
+          this.useBall(color);
         }
         break;
       }
@@ -163,8 +170,8 @@ export class CalibrationSession {
     this.step.set('homeColor');
   }
 
-  useWhiteBall(): void {
-    this.finish(this.draft());
+  useBall(ballColor?: Rgb): void {
+    this.finish({...this.draft(), ballColor});
   }
 
   undo(): void {
@@ -219,6 +226,6 @@ function instruction(step: CalibrationStep, tapped: number, penaltyAreas: boolea
     case 'awayColor':
       return 'Tippe auf eine Figur des Gast-Teams.';
     case 'ball':
-      return 'Tippe auf den Ball, um seine Farbe zu lernen – oder nimm die Standard-Erkennung für weiße Bälle.';
+      return 'Tippe auf den Ball, um seine Farbe zu lernen, oder wähle die Farbe aus.';
   }
 }

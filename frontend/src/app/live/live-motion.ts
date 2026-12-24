@@ -25,6 +25,8 @@ const MAX_BALL_SPEED = 20000; // mm/s, same limit as the tracker
 const MAX_OCCLUSION = 0.065;
 /** A ball that disappears rolls on for this long (s). Later a guess is worse than none. */
 const MAX_ROLL = 0.3;
+/** Time constant of the way to a newly supposed place (s). */
+const GUESS_GLIDE = 0.06;
 const ROLL_FRICTION = 900; // mm/s²
 const WALL_RESTITUTION = 0.6;
 
@@ -34,7 +36,7 @@ interface Keyframe {
   pose: Situation;
   goal: boolean;
   flight?: boolean;
-  /** The ball was not seen, see `rollOn`. The next observation replaces its position. */
+  /** The ball was not seen, see `rollOn` and `FrameResult.guess`. The next observation replaces its position. */
   guess?: boolean;
   outsideView?: boolean;
 }
@@ -97,7 +99,7 @@ export class LiveMotion {
     const last = this.frames.at(-1);
     const dt = last ? time - last.time : 0;
     const pose = situationFrom(frame, this.profile, 'live');
-    let guess = false;
+    let guess = !!pose.ball && pose.ball === frame.guess;
     if (!last || dt < 0 || dt > MAX_GAP) {
       this.reset();
       this.rods = pose.offsets.map((position, i) => ({
@@ -186,7 +188,11 @@ export class LiveMotion {
         const limit = Math.max(Math.abs(pace), dt / QUARTER_TURN);
         pose.tilts![i] = nearest(angle + Math.sign(left) * Math.min(Math.abs(left), limit), 0);
       });
-      if (this.live && !pose.ball && !frame.goal) guess = this.rollOn(pose, time);
+      if (guess) {
+        // The supposed place jumps from one figure to the next. Let the ball glide there.
+        const {ball} = last.pose;
+        if (ball) pose.ball = between(ball, pose.ball!, 1 - Math.exp(-dt / GUESS_GLIDE));
+      } else if (this.live && !pose.ball && !frame.goal) guess = this.rollOn(pose, time);
       else if (!frame.event?.trail?.length) this.filterBall(pose, last, time, dt);
     }
     this.frames.push({time, displayAt: time + this.delay, pose, goal: !!frame.goal, guess});

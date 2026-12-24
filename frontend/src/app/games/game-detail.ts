@@ -5,13 +5,15 @@ import {DefenceRhythm} from './defence-rhythm';
 import {Component, computed, inject, input, signal} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {formatDate} from '../core/format';
-import type {GameFormat, GameLineup, ReviewedLink, StoredGame} from '../core/models';
+import type {GameFormat, GameLineup, GameSet, ReviewedLink, StoredGame} from '../core/models';
 import {lineupAt} from '../core/player-data';
 import {SceneService} from '../core/scene-service';
 import {ScoutingStore} from '../core/scouting-store';
+import {correctedScore, scoreOfSets} from '../live/score-keeper';
 import {ScoutingReportView, type ScoutingView} from '../live/scouting-report-view';
 import {gameNotes} from '../players/insights';
 import {Icon} from '../shared/icon';
+import {SetScores} from '../shared/set-scores';
 import {TABLE} from '../vision/active-table';
 import {scoutingReport} from '../vision/scouting';
 import {ROD_NAMES, TEAM_LABELS, type RodRole, type Team} from '../vision/table';
@@ -36,7 +38,7 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
  */
 @Component({
              selector: 'app-game-detail',
-             imports: [RouterLink, Icon, ScoutingReportView, GameVideoPanel, ShotQuiz, AttackChains, DefenceRhythm],
+             imports: [RouterLink, Icon, ScoutingReportView, SetScores, GameVideoPanel, ShotQuiz, AttackChains, DefenceRhythm],
              template: `
                <main class="page stack">
                  <header class="page-header">
@@ -54,28 +56,32 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                      <p class="muted small">
                        {{ date(g.playedAt) }} · {{ g.format === '1v1' ? '1 gegen 1' : '2 gegen 2' }}
                      </p>
-                     <div class="scoreboard" aria-label="Spielstand">
+                     <div class="scoreboard" [attr.aria-label]="g.data.sets?.length ? 'Gewonnene Sätze' : 'Spielstand'">
                        @for (team of teams; track team; let last = $last) {
                          <div class="score-team">
                            <span class="small muted">{{ teamLabels[team] }}</span>
                            <div class="row">
-                             <button
-                               type="button"
-                               class="icon-btn"
-                               [attr.aria-label]="'Tor ' + teamLabels[team] + ' abziehen'"
-                               (click)="score(g, team, -1)"
-                             >
-                               −
-                             </button>
+                             @if (!g.data.sets?.length) {
+                               <button
+                                 type="button"
+                                 class="icon-btn"
+                                 [attr.aria-label]="'Tor ' + teamLabels[team] + ' abziehen'"
+                                 (click)="score(g, team, -1)"
+                               >
+                                 −
+                               </button>
+                             }
                              <span class="score-value">{{ team === 'home' ? g.scoreHome : g.scoreAway }}</span>
-                             <button
-                               type="button"
-                               class="icon-btn"
-                               [attr.aria-label]="'Tor ' + teamLabels[team]"
-                               (click)="score(g, team, 1)"
-                             >
-                               +
-                             </button>
+                             @if (!g.data.sets?.length) {
+                               <button
+                                 type="button"
+                                 class="icon-btn"
+                                 [attr.aria-label]="'Tor ' + teamLabels[team]"
+                                 (click)="score(g, team, 1)"
+                               >
+                                 +
+                               </button>
+                             }
                            </div>
                          </div>
                          @if (!last) {
@@ -83,6 +89,10 @@ const KIND_LABELS = {strength: 'Stärke', weakness: 'Schwäche'} as const;
                          }
                        }
                      </div>
+                     @if (g.data.sets; as sets) {
+                       <app-set-scores [sets]="sets" (changed)="changeSets(g, $event)"/>
+                     }
+                     <button type="button" class="link small" (click)="addSet(g)">Satz hinzufügen</button>
                      <div class="lineup">
                        @for (team of teams; track team) {
                          <div class="lineup-team stack">
@@ -443,8 +453,10 @@ export class GameDetail {
     goals = edit.action === 'remove' && item.shot?.scored ? -1 : 0,
   ): Promise<void> {
     const data = editGameData(game.data, item, edit);
-    const key = item.team === 'home' ? 'scoreHome' : 'scoreAway';
-    const patch = goals ? {[key]: Math.max(0, Math.min(99, game[key] + goals))} : {};
+    const {sets, score: patch} = goals
+      ? correctedScore(game, item.team, item.time, goals)
+      : {score: {}};
+    if (sets) data.sets = sets;
     await this.store.reviseGame(game.id, data, patch);
     await this.store.replaceGameNotes(game.id, gameNotes({...game, ...patch, data}, TABLE));
   }
@@ -475,6 +487,20 @@ export class GameDetail {
   protected score(game: StoredGame, team: Team, delta: number): void {
     const key = team === 'home' ? 'scoreHome' : 'scoreAway';
     void this.store.updateGame(game.id, {[key]: Math.max(0, Math.min(99, game[key] + delta))});
+  }
+
+  protected async changeSets(game: StoredGame, sets: GameSet[]): Promise<void> {
+    await this.store.reviseGame(
+      game.id,
+      {...game.data, sets: sets.length ? sets : undefined},
+      scoreOfSets(sets),
+    );
+  }
+
+  /** The goals counted so far become the first set. */
+  protected addSet(game: StoredGame): Promise<void> {
+    const {sets = [{home: game.scoreHome, away: game.scoreAway, time: 0}]} = game.data;
+    return this.changeSets(game, [...sets, {home: 0, away: 0, time: sets.at(-1)?.time ?? 0}]);
   }
 
   /** In 1 gegen 1 the player stands for attack and defence of the team. */

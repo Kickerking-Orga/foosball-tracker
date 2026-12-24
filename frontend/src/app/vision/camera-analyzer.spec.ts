@@ -85,7 +85,8 @@ function camera(at: Vec3, focal: number, target: Vec3 = [0, 0, 0]) {
     let rgb = [30 + (at.x % 40), 28, 40];
     const p = applyHomography(floor, at);
     if (p.x >= 0 && p.x < L && p.y >= 0 && p.y < W) {
-      const line = Math.abs(p.x - L / 2) < 6 || Math.abs(distance(p, {x: L / 2, y: W / 2}) - 90) < 6;
+      const line =
+        Math.abs(p.x - L / 2) < 6 || Math.abs(distance(p, {x: L / 2, y: W / 2}) - 90) < 6;
       rgb = line ? [220, 220, 220] : [45, 135, 70];
     }
     const q = applyHomography(shafts, at);
@@ -233,6 +234,57 @@ describe('several cameras', () => {
     await show(opposite, 10);
     scored = false;
     expect((await show(opposite, 1)).goals).toBe(1);
+  });
+
+  it('supposes a hidden ball, looks there first and leaves the measurement alone', async () => {
+    const rods = table.rods.map((rod) => ({
+      rod,
+      figures: rod.figures,
+      seen: rod.figures.map(() => true),
+      raised: false,
+    }));
+    let ball: Point | null = {x: 400, y: 300};
+    vi.spyOn(FrameAnalyzer.prototype, 'process').mockImplementation(
+      (_, time) => ({time, rods, ball, tracked: null, goal: null}) as never,
+    );
+    let [share, heat, looks] = [9, -9, 0];
+    const helpers = {
+      hidden: async () => {
+        const score = new Float32Array(56).fill(-9);
+        score[0] = 9;
+        // The second most likely place is a little less likely.
+        score[20] = share;
+        return {score, shift: new Float32Array(112)};
+      },
+      ball: async () => {
+        looks++;
+        return {heat: new Float32Array(576).fill(heat), none: Float32Array.of(0)};
+      },
+    };
+    const analyzer = new CameraAnalyzer(
+      table,
+      base,
+      WIDTH,
+      HEIGHT,
+      DEFAULT_LANE_OPTIONS,
+      () => null,
+      () => helpers,
+    );
+    const at = async (time: number) => analyzer.process(main.frame, time);
+    expect((await at(0)).guess).toBeUndefined();
+    expect(looks).toBe(0);
+    ball = null;
+    // Two places are equally likely and the ball network sees nothing at either.
+    share = 9.1;
+    expect((await at(0.1)).guess?.x).toBeGreaterThan(300);
+    expect(looks).toBe(2);
+    share = -9;
+    const sure = await at(0.2);
+    expect(Math.abs(sure.guess!.x - table.rods[0]!.x)).toBeLessThan(23);
+    expect([sure.ball, sure.tracked]).toEqual([null, null]);
+    // It sees the ball: that place counts from now on.
+    heat = 5;
+    expect((await at(0.3)).guess).toBeDefined();
   });
 
   it('works like before without the network', async () => {

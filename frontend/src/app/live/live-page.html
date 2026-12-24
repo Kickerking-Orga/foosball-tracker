@@ -233,27 +233,31 @@
             ><button type="button" class="link" (click)="toggleStream()">Schließen</button>
           </div>
           <p class="muted small">
-            Öffne YouTube oder Twitch in einem eigenen Tab. Teile nur den Tab mit dem Spiel.
+            YouTube und Twitch spielen direkt hier. Der Browser fragt dafür einmal, ob du diesen Tab
+            teilen möchtest. Ausgewertet wird nur der Player.
           </p>
-          <button #shareTab type="button" class="primary" (click)="startStream()">
-            Tab oder Fenster teilen
-          </button>
-          <label for="stream-url" class="small">Oder direkte Video- oder HLS-Adresse</label>
+          <label for="stream-url" class="small">YouTube-, Twitch-, Video- oder HLS-Adresse</label>
           <div class="row">
             <input
               id="stream-url"
               type="url"
               [attr.aria-invalid]="error() ? true : null"
               (input)="error.set(null)"
-              placeholder="https://…/live.m3u8"
-              #url
-              (keydown.enter)="startStream(url.value)"
+              placeholder="https://www.twitch.tv/…"
+              #streamUrl
+              (keydown.enter)="startStream(streamUrl.value)"
             />
-            <button type="button" (click)="startStream(url.value)">Verbinden</button>
+            <button type="button" class="primary" (click)="startStream(streamUrl.value)">
+              Verbinden
+            </button>
           </div>
           <span class="muted small"
-            >Der Anbieter muss die Wiedergabe hier erlauben (CORS). Der Ton bleibt aus.</span
+            >Bei Video- und HLS-Adressen muss der Anbieter die Wiedergabe hier erlauben (CORS).</span
           >
+          <p class="muted small">
+            Für andere Seiten öffne das Spiel in einem eigenen Tab. Teile nur diesen Tab.
+          </p>
+          <button type="button" (click)="startStream()">Tab oder Fenster teilen</button>
         </section>
       }
       @if (!source()) {
@@ -294,12 +298,26 @@
           }
         </p>
       }
+      @if (source() && ai.ask()) {
+        <p class="hint small" role="status">
+          Neu: Kleine Netze schätzen, wo ein verdeckter Ball liegt.
+          <button type="button" class="link" (click)="aiDialog.open()">Ansehen</button>
+          <button type="button" class="link" (click)="ai.answered()">Nein, danke</button>
+        </p>
+      }
       @if (!practice.session() && otherTable(); as style) {
         <p class="hint small" role="status">
           Das Bild sieht nach einem {{ tableNames[style] }}-Tisch aus. Maße und Figuren sind noch auf
           {{ tableNames[choice.style()] }} eingestellt.
           <button type="button" class="link" (click)="changeTable(style)">
             Auf {{ tableNames[style] }} umstellen
+          </button>
+        </p>
+      } @else if (!practice.live() && switchedFrom(); as style) {
+        <p class="hint small" role="status">
+          {{ tableNames[choice.style()] }}-Tisch erkannt und eingestellt.
+          <button type="button" class="link" (click)="changeTable(style)">
+            Zurück zu {{ tableNames[style] }}
           </button>
         </p>
       }
@@ -371,6 +389,7 @@
           >
             <video
               #video
+              [style.visibility]="cropped() ? 'hidden' : null"
               playsinline
               muted
               (loadedmetadata)="onMetadata($event)"
@@ -392,12 +411,14 @@
               />
             }
 
-            @if (!calibrating() && (loop.goalLabel() || !loop.ballVisible())) {
+            @if (!calibrating() && (cropped() || loop.goalLabel() || !loop.ballVisible())) {
               <div class="hud">
                 <div class="hud-row">
                   <span class="hud-pill">
                     <app-icon name="ball" [size]="16" />
-                    @if (loop.goalLabel()) {
+                    @if (cropped()) {
+                      Video nicht ganz sichtbar · Analyse pausiert
+                    } @else if (loop.goalLabel()) {
                       Tor · {{ loop.goalLabel() }}
                     } @else if (loop.offTable()) {
                       Tisch nicht ganz im Bild
@@ -442,6 +463,7 @@
               "
               [aspect]="aspect()"
               [calibration]="activeCalibration()!"
+              [goals]="game.active() ? game.score() : undefined"
             />
           }
         </div>
@@ -803,6 +825,21 @@
                 <button type="button" [disabled]="calibrating()" (click)="aiDialog.open()">
                   <app-icon name="wand" [size]="18" /> Mit KI erkennen
                 </button>
+              }
+              @if (calibrated()) {
+                <label>
+                  Ball
+                  <select [disabled]="calibrating()" (change)="chooseBall($event)">
+                    @for (ball of ballColors; track ball.name) {
+                      <option [value]="ball.name" [selected]="ball.name === ballName()">
+                        {{ ball.name }}
+                      </option>
+                    }
+                    @if (!ballName()) {
+                      <option value="" disabled selected>Aus dem Bild</option>
+                    }
+                  </select>
+                </label>
               }
             }
             @if (simulator()) {

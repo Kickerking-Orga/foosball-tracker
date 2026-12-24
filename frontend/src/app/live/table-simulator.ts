@@ -4,7 +4,7 @@ import type { Rgb } from '../vision/color';
 import type { FrameResult } from '../vision/frame-analyzer';
 import type { Point } from '../vision/geometry';
 import { contactPoint } from '../vision/pigment-pin';
-import type { Rod, TableProfile } from '../vision/table';
+import type { Rod, TableProfile, Team } from '../vision/table';
 import {
   cabinetBounds,
   Camera,
@@ -281,7 +281,11 @@ export class TableSimulator {
   }
 
   /** Render a supplied pose without advancing the simulation or altering the next frame. */
-  renderSituation(situation: Situation, calibration: Calibration): void {
+  renderSituation(
+    situation: Situation,
+    calibration: Calibration,
+    goals?: Record<Team, number>,
+  ): void {
     const colors = simulatorColors(this.appearance().style);
     this.renderer.draw(
       this.camera,
@@ -291,6 +295,7 @@ export class TableSimulator {
         away: calibration.awayColor ?? colors.away,
       },
       calibration.ballColor,
+      goals,
     );
   }
 

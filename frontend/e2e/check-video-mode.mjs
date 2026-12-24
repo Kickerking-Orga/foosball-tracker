@@ -1,7 +1,18 @@
 // Checks the video mode with the recorded test videos: `pnpm e2e` (dev server must be running).
 // Every check loads a video like a user would and compares the result with the expectation
 // stored next to the video. Exit code 1 if anything fails.
-import {hints, inApp, launch, loadVideo, openApp, readScenario, seek} from './lib.mjs';
+import {join} from 'node:path';
+import {
+  BASE_URL,
+  hints,
+  inApp,
+  launch,
+  loadVideo,
+  openApp,
+  readScenario,
+  seek,
+  VIDEO_DIR,
+} from './lib.mjs';
 
 const results = [];
 const check = (name, ok, detail) => {
@@ -48,6 +59,74 @@ async function scout(page, scenario, aspect) {
   await panel.locator('.segmented:not(.sub-nav) button', {hasText: aspect}).click();
   await page.waitForTimeout(300);
   return panel;
+}
+
+// A test video takes the place of the player, everything around it is real.
+async function embedded(browser, scenario, link, player) {
+  const page = await openApp(browser);
+  await page.context().route(new URL(player).origin + '/**', (route) =>
+    route.request().url() === player
+      ? route.fulfill({
+          contentType: 'text/html',
+          body: `<body style="margin:0;background:#000"><video src="/video" style="width:100%;height:100vh" autoplay muted loop></video>`,
+        })
+      : route.fulfill({contentType: 'video/webm', path: join(VIDEO_DIR, scenario.video)}),
+  );
+  const state = () =>
+    inApp(
+      page,
+      `return {
+        size: c.videoSize(), cropped: c.cropped(), corners: c.calibration()?.corners,
+        time: c.loop.latest?.time, table: c.choice.style(), error: c.error(),
+      };`,
+    );
+  const running = () =>
+    page.waitForFunction(
+      () => ng.getComponent(document.querySelector('app-live-page')).loop.latest?.ball,
+      null,
+      {timeout: 40000},
+    );
+  await page.locator('.segmented button', {hasText: 'Stream'}).click();
+  await page.getByLabel('YouTube-, Twitch-').fill(link);
+  await page.getByRole('button', {name: 'Verbinden'}).click();
+  await running();
+  const {size, corners} = await state();
+  // The player adds black bars to the 4:3 video.
+  const worst = Math.max(
+    ...scenario.calibration.corners.map((t) =>
+      Math.min(...corners.map((p) => Math.hypot(p.x - (t.x * 0.75 + 0.125), p.y - t.y))),
+    ),
+  );
+  check(
+    'Player wird ausgewertet',
+    Math.abs(size.width / size.height - 16 / 9) < 0.02 && worst <= scenario.expect.maxCornerError,
+    `${size.width} × ${size.height}, größte Abweichung ${(worst * 100).toFixed(1)} %`,
+  );
+  const frame = page.frames().find((frame) => frame.url() === player);
+  await frame.evaluate(() => (window.first = true));
+  await inApp(page, "c.changeTable('bonzini');");
+  await page.waitForTimeout(500);
+  await running();
+  const switched = await state();
+  check(
+    'Player läuft beim Tischwechsel weiter',
+    switched.table === 'bonzini' && !switched.error && (await frame.evaluate(() => first)),
+    switched.table,
+  );
+  await page.setViewportSize({width: 1280, height: 500});
+  await page.locator('.stage').evaluate((stage) => {
+    scrollTo(0, scrollY + stage.getBoundingClientRect().top + stage.clientHeight / 3);
+  });
+  await page.waitForTimeout(700);
+  const part = await state();
+  await page.locator('.stage').evaluate((stage) => stage.scrollIntoView({block: 'end'}));
+  await page.waitForTimeout(700);
+  const whole = await state();
+  check(
+    'Analyse pausiert, solange der Player nicht ganz zu sehen ist',
+    part.cropped && !part.size && !whole.cropped && !!whole.size,
+  );
+  await page.context().close();
 }
 
 const checks = {
@@ -219,6 +298,22 @@ const checks = {
     await page.context().close();
   },
 
+  youtube: (browser, scenario) =>
+    embedded(
+      browser,
+      scenario,
+      'https://youtu.be/abcdefghijk?t=5',
+      'https://www.youtube-nocookie.com/embed/abcdefghijk?start=5&playsinline=1&rel=0',
+    ),
+
+  twitch: (browser, scenario) =>
+    embedded(
+      browser,
+      scenario,
+      'https://www.twitch.tv/some_club',
+      'https://player.twitch.tv/?channel=some_club&parent=' + new URL(BASE_URL).hostname,
+    ),
+
   // Uses the real network: new cameras are found in the picture, known ones recognised after a cut.
   async kamerawechsel(browser, scenario) {
     const page = await openApp(browser);
@@ -234,7 +329,8 @@ const checks = {
     await page.waitForFunction(
       () => !ng.getComponent(document.querySelector('app-live-page')).autoCalibrating(),
     );
-    check('Tisch-KI nach Zustimmung geladen', downloads === 2, `${downloads} Anfragen`);
+    // The runtime, the table network and three small ones.
+    check('Tisch-KI nach Zustimmung geladen', downloads === 5, `${downloads} Anfragen`);
     const {cameras, maxCornerError} = scenario.expect;
     await page.evaluate(() => (document.querySelector('video').loop = false));
     await seek(page, 0, {play: true});
@@ -376,8 +472,9 @@ for (const [name, run] of Object.entries(checks)) {
   if (only.length > 0 && !only.includes(name)) {
     continue;
   }
-  console.log(`\n${name}: ${readScenario(name).title}`);
-  await run(browser, readScenario(name));
+  const scenario = readScenario(['youtube', 'twitch'].includes(name) ? 'schraeg' : name);
+  console.log(`\n${name}: ${scenario.title}`);
+  await run(browser, scenario);
 }
 await browser.close();
 const failed = results.filter((ok) => !ok).length;

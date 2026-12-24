@@ -5,7 +5,7 @@ import type { FrameResult } from '../vision/frame-analyzer';
 import type { ShotEvent } from '../vision/shot-detector';
 import { assignSlot, MatchStats, relativeFrame } from './match-stats';
 import { VideoIndex } from './video-index';
-import { mediaUrl } from './stream-source';
+import { mediaUrl, twitchPlayer, youtubeVideo } from './stream-source';
 import { editGameData } from '../games/game-review';
 
 const five = TABLE.rods[4]!;
@@ -171,7 +171,7 @@ describe('live sources and archive', () => {
   });
   it('requires direct media and rejects credentials and platform pages', () => {
     for (const url of [
-      'https://twitch.tv/game',
+      'https://twitch.tv/game/videos',
       'https://youtu.be/abcd',
       'https://www.youtube.com/watch?v=12',
       'https://x:y@video.example.org/stream',
@@ -180,5 +180,50 @@ describe('live sources and archive', () => {
     ])
       expect(() => mediaUrl(url)).toThrow();
     expect(mediaUrl(' https://example.org/a.m3u8?x=3 ').pathname).toBe('/a.m3u8');
+  });
+
+  it('finds the video and its start in every kind of YouTube link', () => {
+    const id = 'I62p3YHm1-o';
+    for (const [link, start] of [
+      [`https://www.youtube.com/watch?v=${id}`, 0],
+      [`https://m.youtube.com/watch?list=x&v=${id}&t=90s`, 90],
+      [` youtu.be/${id}?si=abc&t=1h2m3s `, 3723],
+      [`https://www.youtube.com/live/${id}?start=45`, 45],
+      [`https://youtube.com/shorts/${id}?t=bald`, 0],
+    ] as const)
+      expect(youtubeVideo(link)).toEqual({ id, start });
+    for (const link of [
+      'https://www.youtube.com/@ITSF',
+      'https://www.youtube.com/playlist?list=PL1234567890',
+      `https://youtu.be/${id}"><script>`,
+      `https://youtube.com.example.org/watch?v=${id}`,
+      `https://example.org/watch?v=${id}`,
+      '',
+    ])
+      expect(youtubeVideo(link)).toBeNull();
+  });
+
+  it('finds the channel, video or clip in every kind of Twitch link', () => {
+    const player = 'https://player.twitch.tv/?';
+    const clip = 'https://clips.twitch.tv/embed?clip=Nice-Goal_1&parent=example.org';
+    for (const [link, address] of [
+      ['https://www.twitch.tv/some_club', player + 'channel=some_club&parent=example.org'],
+      [' twitch.tv/some_club/?x=1 ', player + 'channel=some_club&parent=example.org'],
+      ['https://m.twitch.tv/some_club/home', player + 'channel=some_club&parent=example.org'],
+      ['https://m.twitch.tv/videos/123?t=1h2m3s', player + 'video=v123&time=1h2m3s&parent=example.org'],
+      ['https://www.twitch.tv/some_club/video/123?t=a%26b', player + 'video=v123&parent=example.org'],
+      ['https://clips.twitch.tv/Nice-Goal_1', clip],
+      ['https://www.twitch.tv/some_club/clip/Nice-Goal_1?filter=clips', clip],
+    ])
+      expect(twitchPlayer(link!, 'example.org')).toBe(address);
+    for (const link of [
+      'https://www.twitch.tv/',
+      'https://www.twitch.tv/some_club/videos',
+      'https://www.twitch.tv/some_club"><script>',
+      'https://twitch.tv.example.org/some_club',
+      'https://youtu.be/I62p3YHm1-o',
+      '',
+    ])
+      expect(twitchPlayer(link, 'example.org')).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import {Component, input, output} from '@angular/core';
 import {Icon} from '../shared/icon';
 import {toCss} from '../vision/color';
-import type {CalibrationSession} from './calibration-session';
+import {BALL_COLORS, type CalibrationSession} from './calibration-session';
 
 /** Instructions and buttons of the calibration, shown below the video so no corner is covered. */
 @Component({
@@ -57,9 +57,9 @@ import type {CalibrationSession} from './calibration-session';
                        <button type="button" (click)="s.skipRodEnds()">Überspringen</button>
                      }
                      @case ('ball') {
-                       <button type="button" class="primary" (click)="s.useWhiteBall()">
-                         Weißer Ball (Standard)
-                       </button>
+                       @for (ball of ballColors; track ball.name) {
+                         <button type="button" (click)="s.useBall(ball.color)">{{ ball.name }}</button>
+                       }
                      }
                    }
                    @if (s.taps().length > 0) {
@@ -74,4 +74,5 @@ export class CalibrationPanel {
   readonly session = input.required<CalibrationSession>();
   readonly cancelled = output<void>();
   protected readonly toCss = toCss;
+  protected readonly ballColors = BALL_COLORS;
 }

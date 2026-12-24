@@ -53,6 +53,14 @@ const LAUNCH_STRAIGHT = 0.96;
 /** The kick lies somewhere in the first leg, which can look slower but hardly faster. */
 const LAUNCH_SPEED_RATIO = 1.4;
 
+/** A possible start of a track and, if it was clear as well, the sighting before it. */
+interface Sighting {
+  position: Point;
+  time: number;
+  clear: boolean;
+  before?: {position: Point; time: number};
+}
+
 /** Where a ball on this track is at `time`. */
 function ahead({position, velocity, time: from}: BallState, time: number): Point {
   const dt = time - from;
@@ -66,7 +74,7 @@ function ahead({position, velocity, time: from}: BallState, time: number): Point
 export class BallTracker {
   private state: BallState | null = null;
   private lastStrong = -Infinity;
-  private pending: {position: Point; time: number} | null = null;
+  private pending: Sighting | null = null;
   /** Last measurement and the speed between the last two: the filter lags behind a kick. */
   private seen: {position: Point; velocity: Point; time: number} | null = null;
 
@@ -163,9 +171,20 @@ export class BallTracker {
       if (match) {
         return this.accept(match, time, true);
       }
+      const passing = clear && this.passing(pending, clear, time, diameter);
+      if (passing) return passing;
     }
     if (!pending || pending.time !== time) {
-      this.pending = best ? {position: best, time} : null;
+      const before =
+        pending?.clear && time - pending.time <= MAX_CONFIRMATION_GAP ? pending : undefined;
+      this.pending = best
+        ? {
+            position: best,
+            time,
+            clear: !!clear,
+            before: before && {position: before.position, time: before.time},
+          }
+        : null;
     }
     if (!state) {
       this.state = null;
@@ -233,6 +252,39 @@ export class BallTracker {
       restarted: false,
       launch: {p: {x: pending.position.x, y: pending.position.y}, t: pending.time},
     };
+  }
+
+  /**
+   * A fast ball never stays within its own diameter from one picture to the next. Three clear
+   * sightings in a row on one line at a steady speed start a track as well.
+   */
+  private passing(
+    pending: Sighting,
+    clear: BallObservation,
+    time: number,
+    diameter: number,
+  ): TrackingResult | null {
+    const {before} = pending;
+    if (!pending.clear || !before) return null;
+    const [first, second] = [pending.time - before.time, time - pending.time];
+    if (first <= 0 || second <= 0) return null;
+    const {position: from} = pending;
+    const steady = {
+      x: from.x + ((from.x - before.position.x) * second) / first,
+      y: from.y + ((from.y - before.position.y) * second) / first,
+    };
+    const velocity = {x: (clear.x - from.x) / second, y: (clear.y - from.y) / second};
+    if (
+      distance(steady, clear) > diameter ||
+      Math.hypot(velocity.x, velocity.y) > this.options.maxSpeed
+    )
+      return null;
+    const position = {x: clear.x, y: clear.y};
+    this.reset();
+    this.lastStrong = time;
+    this.seen = {position, velocity, time};
+    this.state = {position, velocity, time, lastSeen: time};
+    return {measurement: position, state: this.state, restarted: true};
   }
 
   private accept(observation: BallObservation, time: number, restarted: boolean): TrackingResult {

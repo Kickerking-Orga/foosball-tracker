@@ -1,11 +1,12 @@
 import { SHAFT_WINDOW, type ShaftHold } from './shaft-hold';
-import { bridgeGap } from './ball-gap';
+import { bridgeGap, fillGuesses } from './ball-gap';
 import { restoreDeparture } from './departure';
 import { bridgeHeldBall, PASS_BUFFER } from './held-ball';
 import type { GameData } from '../core/models';
 import type { Calibration } from '../vision/calibration';
 import type { FrameResult } from '../vision/frame-analyzer';
 import { distance, type Point } from '../vision/geometry';
+import type { HelperChoice } from '../vision/net-runtime';
 import type { ShotEvent } from '../vision/shot-detector';
 import { TEAM_LABELS, type TableProfile, type Team } from '../vision/table';
 
@@ -16,13 +17,15 @@ export interface Pose {
   pin: boolean;
   covered?: boolean;
   reconstructed?: boolean;
+  /** Supposed by the networks, see `fillGuesses`. */
+  guess?: Point;
   interrupted?: boolean;
   outsideView?: boolean;
   speed?: number;
   holding?: FrameResult['holding'];
   /** Original observation only. The replay's interpolated positions never add actions. */
   controlRod?: number;
-  action?: Pick<FrameResult, 'event' | 'goal'>;
+  action?: Pick<FrameResult, 'event' | 'goal' | 'counter'>;
   /** First figure along each rod, visibility bits, foot direction. */
   rods: [number, number, number][];
 }
@@ -52,6 +55,8 @@ export interface ScanRequest {
   calibration: Calibration;
   /** Recognise other cameras of the same recording. */
   follow?: boolean;
+  /** Networks that suppose where a hidden ball is. */
+  helpers?: HelperChoice;
   width: number;
   height: number;
   factor: number;
@@ -92,11 +97,15 @@ export function framePose(result: FrameResult, time: number): Pose {
     ball: result.ball ?? (pin || result.coveredBall ? result.tracked : null),
     covered: result.coveredBall,
     reconstructed: result.reconstructed,
+    guess: result.guess,
     outsideView: result.outsideView,
     interrupted: !!(result.outsideView || result.goal || result.event || result.departure),
     speed: result.speed,
     controlRod: result.lanes?.rod.index,
-    action: result.event || result.goal ? {event: result.event, goal: result.goal} : undefined,
+    action:
+      result.event || result.goal || result.counter
+        ? {event: result.event, goal: result.goal, counter: result.counter}
+        : undefined,
     pin,
     holding: result.holding,
     rods: result.rods.map((r) => [
@@ -205,7 +214,7 @@ export class GoalCollector {
     const at = this.approach !== null && time - this.approach < this.factor ? this.approach : time;
     const release = shot ? shot.time * this.factor : at;
     const start = Math.max(0, release - 4 * this.factor);
-    const poses = this.poses.filter((s) => s.time >= start - 0.1);
+    const poses = fillGuesses(this.poses.filter((s) => s.time >= start - 0.1));
     // Motion streaks are reliable only once the entire path has been confirmed.
     // Backfill the measured samples, never a made-up straight path across gaps.
     if (shot?.trail?.length) {

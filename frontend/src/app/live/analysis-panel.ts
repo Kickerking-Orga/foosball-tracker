@@ -1,5 +1,6 @@
 import {Component, inject, input, model, output} from '@angular/core';
 import {Icon, type IconName} from '../shared/icon';
+import type {HelperChoice, HelperName} from '../vision/net-runtime';
 import type {LiveSettings} from './live-storage';
 import {TableAi} from './table-ai';
 
@@ -12,6 +13,17 @@ const LINES: {key: LineKey; label: string; icon: IconName}[] = [
   {key: 'passes', label: 'Pässe', icon: 'pass'},
   {key: 'bestPositions', label: 'Beste Ballposition', icon: 'target'},
   {key: 'trail', label: 'Ballspur', icon: 'trail'},
+];
+
+const MODES: {key: HelperChoice['mode']; label: string}[] = [
+  {key: 'off', label: 'Aus'},
+  {key: 'auto', label: 'Automatisch'},
+  {key: 'all', label: 'Alles'},
+];
+const NETS: {key: HelperName; label: string}[] = [
+  {key: 'hidden', label: 'Verdeckten Ball schätzen'},
+  {key: 'ball', label: 'Unscharfen und halb verdeckten Ball suchen'},
+  {key: 'grip', label: 'Griff ansehen (unterscheidet Jet und Pinshot)'},
 ];
 
 @Component({
@@ -28,9 +40,20 @@ export class AnalysisPanel {
 
   protected readonly ai = inject(TableAi);
   protected readonly lines = LINES;
+  protected readonly modes = MODES;
+  protected readonly nets = NETS;
 
   protected showLine(key: LineKey, on: boolean): void {
     this.changed.emit({[key]: on});
+  }
+
+  protected setHelpers(change: Partial<HelperChoice>): void {
+    this.changed.emit({helpers: {...this.settings().helpers, ...change}});
+  }
+
+  protected switchNet(name: HelperName, on: boolean): void {
+    const off = this.settings().helpers.off.filter((other) => other !== name);
+    this.setHelpers({off: on ? off : [...off, name]});
   }
 
   protected checked(event: Event): boolean {

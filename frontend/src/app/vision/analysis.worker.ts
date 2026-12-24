@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 import type {FromAnalysis, ToAnalysis} from './analysis-protocol';
 import {CameraAnalyzer} from './camera-analyzer';
-import {loadTableNet, tableNet} from './net-runtime';
+import {detailOf} from './detail';
+import {helperNets, loadTableNet, tableNet} from './net-runtime';
 import {locateTable} from './table-net';
 
 /**
@@ -31,6 +32,7 @@ addEventListener('message', async ({data}: MessageEvent<ToAnalysis>) => {
         setup.height,
         setup.options,
         setup.follow ? tableNet : () => null,
+        (pace) => helperNets(setup.helpers, pace),
       )
                : null;
     context = setup
@@ -40,14 +42,16 @@ addEventListener('message', async ({data}: MessageEvent<ToAnalysis>) => {
               : null;
     return;
   }
-  const {bitmap} = data;
+  const {bitmap, original} = data;
   let result = null;
   if (data.generation === generation && analyzer && context) {
     context.drawImage(bitmap, 0, 0);
     const image = context.getImageData(0, 0, bitmap.width, bitmap.height);
-    result = await analyzer.process(image, data.time, data.measure);
+    const detail = original && detailOf(original);
+    result = await analyzer.process(image, data.time, data.measure, detail);
   }
   bitmap.close();
+  original?.close();
   const answer: FromAnalysis = {type: 'result', generation: data.generation, result};
   postMessage(answer);
 });

@@ -16,7 +16,7 @@ mit ihren Stärken und Schwächen.
 - **Spielanalyse** (Tab „Spiel aufnehmen“, live oder per Video): Spieler je Position zuordnen (2 gegen 2: Stürmer und
   Abwehr je Team; 1 gegen 1), beobachten, speichern. Beide Teams werden gleichzeitig erfasst: Schüsse
   aller Stangen (Ziel-Drittel, Schussart, Tempo, Tor), Vorwärtspässe, Torwart-Muster und Lücken.
-  Erkannte Tore zählen für das Ergebnis.
+  Erkannte Tore zählen für das Ergebnis, ebenso [Tore und Sätze vom Zählwerk](docs/spielanalyse.md#tore-und-sätze-vom-zählwerk) am Tisch.
 - **Spiele** (eigene Seite): alle analysierten Spiele mit Ergebnis, Aufstellung (nachträglich änderbar),
   Statistik beider Teams und den darin erkannten Stärken und Schwächen.
 - **Spieler** (eigene Seite): Statistik je Spieler aus allen seinen Spielen – nur aus den Stangen, die er
@@ -65,13 +65,14 @@ mit ihren Stärken und Schwächen.
 | `lanes.ts`, `positions.ts`      | Offene Korridore (eigene und gegnerische Figuren blockieren) und beste Ballposition entlang der Stange                                                                                                                                                                                                                                                          |
 | `scouting.ts`                   | Beobachtung eines Teams: Torwart-Muster, Lücken, Vorwärtspässe, Schüsse aller Stangen. Rohzählungen addierbar und je Spieler auf seine Stangen zuschneidbar                                                                                                                                                                                                       |
 | `shot-detector.ts`              | Schüsse/Pässe aus schnellen Ballbewegungen, Geschwindigkeit = Strecke / Zeit der Bewegung                                                                                                                                                                                                                                                                       |
+| `bead-counter.ts`               | Liest die Zählwerke an den Tischenden: sucht die Perlen im vollen Bild und meldet neue Torzahlen und das Zurückschieben am Satzende |
 | `frame-analyzer.ts`             | Verbindet alles pro Videoframe                                                                                                                                                                                                                                                                                                                                  |
 
 ## Offline-Modus und Synchronisation
 
 - Spieler, Spiele, Notizen und ältere Scouting-Aufnahmen liegen immer zuerst in IndexedDB auf dem Gerät
   und bekommen dort eine UUID.
-- **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab.
+- **Ohne Konto** (Anzeige „Lokal“ oben rechts) bleibt die Spielanalyse lokal. Eine eingegebene Stream-Adresse ruft der Browser direkt vom Medienanbieter ab, YouTube- und Twitch-Links über deren Player von `youtube-nocookie.com` und `twitch.tv`.
   Auch die [Tisch-KI](#tisch-mit-ki-erkennen) rechnet auf dem Gerät und verschickt kein Bild.
 - **Mit Konto** werden Änderungen per `PUT …/{id}` übertragen und Änderungen anderer Geräte per
   `GET …?since=…` geholt (Spieler, Aufnahmen, Spiele, Notizen; siehe Sync-API). Bei Konflikten gewinnt die
@@ -274,10 +275,11 @@ derselben Stelle. Ein laufendes Spiel mit Daten wird vorher gespeichert. Währen
 oder Trainingsserie ist der Wechsel gesperrt.
 
 Die App erkennt Leonhart, Garlando, Tornado und Bonzini an den Farben des kalibrierten Tischs und
-schlägt den passenden vor. Dafür wertet sie mehrere Bilder über rund zwei Sekunden aus. Ist sie nicht sicher
-oder ist es eine andere Marke, etwa Ullrich, entfällt der Vorschlag ([Genauigkeit](docs/tischmodell.md#hersteller-erkennen)).
-Passt das Bild zu einem Tisch mit anderen Maßen,
-erscheint über dem Bild ein Hinweis zum Umstellen. Von selbst stellt die App den Tisch nicht um.
+stellt sich darauf ein. Dafür wertet sie mehrere Bilder über rund zwei Sekunden aus. Über dem Bild steht
+dann der erkannte Tisch mit einem Link zurück zum vorherigen. Je Quelle stellt die App höchstens einmal um,
+eine Wahl von Hand bleibt bestehen. Läuft schon eine Spielanalyse, Aufnahme oder Trainingsserie, erscheint
+nur ein Hinweis zum Umstellen. Ist sich die App nicht sicher oder ist es eine andere Marke, etwa Ullrich,
+bleibt der eingestellte Tisch ([Genauigkeit](docs/tischmodell.md#hersteller-erkennen)).
 Gestaltungsreferenzen sind die [Leonhart-Torvarianten](https://original-leonhart.com/torvariante/)
 und der [Ullrich Tournament](https://shop.ullrichsport.com/tischfussball/ullrich-dtfb-p4p-tournament-kickertisch-tischkicker/a-10005/).
 
@@ -369,12 +371,16 @@ Spielstände fließen nicht in die Torwertung ein.
 
 **Kamera und Streams aufnehmen**
 
-1. „Kamera“ öffnen oder über „Stream“ eine direkte Video- oder HLS-Adresse angeben. Für fremde
-   Domains müssen die Medien und bei HLS alle Segmente den [CORS-Zugriff](https://github.com/video-dev/hls.js#cors)
-   erlauben. Für Twitch und YouTube den Player in einem separaten Tab möglichst bildfüllend
+1. „Kamera“ öffnen oder über „Stream“ einen Link zu YouTube oder Twitch (Kanal, Video oder Clip)
+   oder eine direkte Video- oder HLS-Adresse angeben. YouTube und Twitch spielen im eingebetteten
+   Player. Der Browser fragt einmal, ob du diesen Tab teilen möchtest, ausgewertet wird nur der Player ([Element Capture](https://developer.chrome.com/docs/web-platform/element-capture)).
+   Das geht in Chrome und Edge ab Version 132 am Computer. Danach das Video im Bild starten und ganz sichtbar
+   lassen, sonst pausiert die Analyse. Andere Browser zeigen das Video ebenfalls im Bild, können es aber nicht
+   auswerten. Bei direkten Adressen auf fremden Domains müssen die Medien und bei HLS alle Segmente den [CORS-Zugriff](https://github.com/video-dev/hls.js#cors)
+   erlauben. Für andere Seiten und Videos ohne Einbettung den Player in einem separaten Tab möglichst bildfüllend
    öffnen und „Tab oder Fenster teilen“ verwenden. Die [Browserfreigabe](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)
    muss für jede Sitzung erteilt werden. Manche eingebetteten Browser unterstützen die Auswahl
-   nicht. Eine normale Kanalseite ist keine direkte Medienadresse.
+   nicht.
 2. Tisch und Seiten kontrollieren. „Spieler zuordnen“ blendet Schaltflächen an den Griffseiten ein.
    Dort 1 gegen 1 oder 2 gegen 2 wählen und Spieler aus der Datenbank zuordnen. Im Doppel lassen
    sich Sturm und Abwehr getrennt besetzen.
@@ -493,17 +499,24 @@ und die Auswertung pausiert. „Kamerawechsel folgen“ unter „Analyse“ › 
 
 „Mit KI erkennen“ findet die Ecken des Spielfelds, alle acht Stangen und die Teamfarben mit einem kleinen neuronalen
 Netz. Es gehört nicht zum normalen Laden der Seite: Beim ersten Klick fragt die App, ob sie es herunterladen darf
-(einmalig rund 4,4 MB). Danach liegt es im Speicher dieses Browsers, rechnet nur auf dem Gerät und funktioniert auch
+(einmalig rund 5 MB). Danach liegt es im Speicher dieses Browsers, rechnet nur auf dem Gerät und funktioniert auch
 ohne Internet. Ab dann hilft es auch beim automatischen Kalibrieren und folgt Kamerawechseln. Eine neue Fassung holt
 die App selbst nach. Unter „Mehr“ › „Tisch-KI“ lässt es sich wieder entfernen.
+
+Zum Download gehören auch kleine [Zusatznetze](docs/tischmodell.md#zusatznetze). Sie schätzen, wo der Ball liegt, solange
+ihn eine Figur oder ein Arm verdeckt. Solche Stellen sind halb durchsichtig oder mit „≈“ markiert und zählen in keiner
+Statistik. Ein weiteres sieht am Griff, ob ein geklemmter Schuss ein Pinshot oder ein Jet war. Unter „Analyse“ ›
+„Einstellungen“ lassen sie sich abschalten.
 
 Eine gespeicherte Kalibrierung bleibt, bis du die neue speicherst. Den Hersteller erkennt die App getrennt davon, auch
 ohne das Netz. Hat der erkannte Tisch andere Maße, bietet sie das Umstellen an. Genauigkeit, Tempo und der Vergleich mit einem
 bezahlten KI-Dienst stehen im [Tischmodell](docs/tischmodell.md#vergleich-mit-einem-bezahlten-ki-dienst).
 
 **Schussart:** Pull/Push aus der seitlichen Bewegung vor dem Schuss (zum Spieler hin = Pull), „Pin“ wenn der
-Ball 1–4,5 cm vor der Stange unter dem Fuß lag, gerade (< 6°), schräg oder Bande. Eine Heuristik aus der
-Ballbahn – die Kamera sieht den Ball, nicht den Fuß.
+Ball 1–6 cm vor der Stange unter dem Fuß lag, „Backpin“ wenn er mindestens 0,3 s dahinter ruhte, gerade (< 6°),
+schräg oder Bande. Eine Heuristik aus der Ballbahn – die Kamera sieht den Ball, nicht den Fuß. Mit den
+[Zusatznetzen](docs/tischmodell.md#zusatznetze) steht statt „Pin“ auch „Pinshot“ (offene Hand) oder „Jet“ (Griff am
+Handgelenk), wenn die Hand gut zu sehen war.
 
 **Replay und Aufnahme:** Die App hält die letzten 3 s (verkleinert) im Speicher. Nach jedem Schuss ist
 „Replay“ aktiv: Zeitlupe ¼/½/1×, Linien wie im Moment des Abschusses, Vergleich der getroffenen mit der
@@ -513,7 +526,7 @@ speichert die Datei (MP4, sonst WebM).
 **Spielanalyse (Tab „Spiel aufnehmen“):** Titel eingeben, „2 gegen 2“ oder „1 gegen 1“ wählen und die Spieler den
 Positionen zuordnen (offen lassen geht auch; neue Spieler direkt hier anlegen). Video laden (kalibriert sich
 selbst) oder live filmen, „Beobachten“. Danach schrumpfen Titel und Aufstellung auf eine Zeile („Aufstellung ändern“ öffnet sie wieder), und die Markierungen erscheinen. Erkannte Tore zählen für das
-Ergebnis, ± korrigiert es. „Spiel
+Ergebnis, ± korrigiert es. Verschieben die Spieler am Tisch die Perlen des Zählwerks, zählt die App [Tore und Sätze](docs/spielanalyse.md#tore-und-sätze-vom-zählwerk) mit. „Spiel
 speichern“ legt das Spiel an und notiert bei jedem zugeordneten Spieler, was das Spiel über ihn zeigt; wer
 das nächste Video lädt, speichert das laufende Spiel automatisch. Läuft ein Video von vorn, pausiert die
 Beobachtung, damit nichts doppelt zählt; Schüsse und Tore zählen auch beim Hin- und Herspulen nur einmal. *Positionswechsel* (2 gegen 2): Tauschen Stürmer und Abwehr eines Teams, „Heim tauscht“ bzw.
@@ -654,7 +667,8 @@ mehrere Kameras, lässt sich die aktive Kamera unter der Quellenauswahl wechseln
 jede Kamera ihre. Die App sucht beim Öffnen und bei laufendem Video auch nach einem Vorspann
 nach Spielfeldecken, Stangenenden und Teamfarben. Neben weißen Bällen kann sie gelbe und rote
 Bälle über wiederkehrende runde Farbflächen erkennen. Falls Figuren oder Aufdrucke ähnlich aussehen,
-hilft eine manuelle Farbprobe. Bei einem Kameraschnitt wird die bisherige Ballspur verworfen,
+hilft die Auswahl „Ball“ unter dem Bild (Weiß / automatisch, Gelb oder Rot) oder beim Kalibrieren
+ein Tipp auf den Ball. Bei einem Kameraschnitt wird die bisherige Ballspur verworfen,
 wenn die kalibrierte Spielfläche verschwindet. Die Heim-Seite rät die App. Stimmt
 sie nicht, unter „Kalibrieren“ die Seiten tauschen. Ohne Kalibrierung steht direkt unter dem Video ein
 Hinweis mit „Kalibrieren“; fehlen die Linien, steht dort der Grund (Ball nicht erkannt, Ball rollt).

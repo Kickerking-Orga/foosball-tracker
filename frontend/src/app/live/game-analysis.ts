@@ -5,6 +5,7 @@ import type {
   GameLineup,
   GameMarker,
   GameSegment,
+  GameSet,
   GameVideo,
   StoredGame,
 } from '../core/models';
@@ -21,6 +22,15 @@ import {
 } from '../vision/scouting';
 import type {RodRole, TableProfile, Team} from '../vision/table';
 import type {SceneClipper} from './scene-clipper';
+import {
+  countGoal,
+  endSet,
+  finalScore,
+  NO_SCORE,
+  readCounter,
+  settle,
+  type Score,
+} from './score-keeper';
 import {ShotLog} from './shot-log';
 
 /** A goal recognised again within this time is the same goal, e.g. on a still frame (s). */
@@ -42,7 +52,9 @@ export class GameAnalysis {
   readonly format = signal<GameFormat>('2v2');
   readonly lineup = signal<GameLineup>(NO_LINEUP);
   readonly title = signal('');
-  readonly score = signal<Record<Team, number>>({home: 0, away: 0});
+  /** Goals of the current set, finished sets, and what the counters at the table say. */
+  readonly result = signal<Score>(NO_SCORE);
+  readonly score = computed(() => this.result().goals);
   readonly active = signal(false);
   /** A video started over: observing stopped so nothing counts twice. */
   readonly paused = signal(false);
@@ -63,7 +75,7 @@ export class GameAnalysis {
       this.shots.shots().length > 0 ||
       home.seconds + away.seconds > 0 ||
       home.passAttempts + away.passAttempts > 0 ||
-      this.score().home + this.score().away > 0 ||
+      this.score().home + this.score().away + this.result().sets.length > 0 ||
       this.markers().length > 0
     );
   });
@@ -74,6 +86,7 @@ export class GameAnalysis {
   /** Last counted shot and goal: stepping back and forth through a video shows them again. */
   private shotsUntil = -Infinity;
   private goalsUntil = -Infinity;
+  private countersUntil = -Infinity;
   private goals: { team: Team; time: number }[] = [];
   /** Stream time of the last analysed frame, also while not observing. */
   private lastTime = 0;
@@ -141,6 +154,11 @@ export class GameAnalysis {
       this.goalsUntil = result.time;
       this.clipper?.goal(result.time, Number.isFinite(this.shotsUntil) ? this.shotsUntil : null);
     }
+    const {counter, time} = result;
+    if (counter && time > this.countersUntil) {
+      this.result.update((score) => readCounter(score, counter, time));
+      this.countersUntil = time;
+    }
   }
 
   /** Marks the current moment, e.g. "Ballverlust" of the striker at the ball. */
@@ -172,7 +190,22 @@ export class GameAnalysis {
   }
 
   changeScore(team: Team, delta: number): void {
-    this.score.update((s) => ({...s, [team]: Math.max(0, Math.min(99, s[team] + delta))}));
+    this.result.update((score) => countGoal(score, team, delta));
+  }
+
+  /** The score of the current set moves to the finished ones. */
+  endSet(): void {
+    this.result.update((score) => endSet(score, this.lastTime));
+  }
+
+  /** The counter at the table shows another score: take it over or keep ours. */
+  settle(takeOver: boolean): void {
+    this.result.update((score) => settle(score, takeOver));
+  }
+
+  /** Finished sets corrected by hand. */
+  changeSets(sets: readonly GameSet[]): void {
+    this.result.update((score) => ({...score, sets}));
   }
 
   /** Refreshes the reports shown while observing; cheap enough a few times per second. */
@@ -190,6 +223,7 @@ export class GameAnalysis {
       segments,
       video: this.video ? {...this.video, slowMotion: this.slowMotion} : undefined,
       goals: [...this.goals],
+      sets: finalScore(this.result(), this.lastTime).sets,
       markers: [...this.markers()].reverse(),
       start: this.observedFrom ?? undefined,
     };
@@ -205,7 +239,7 @@ export class GameAnalysis {
     this.teams.home.reset('home');
     this.teams.away.reset('away');
     this.shots.clear();
-    this.score.set({home: 0, away: 0});
+    this.result.set(NO_SCORE);
     this.markers.set([]);
     this.clipper?.clear();
     // The players keep standing as they do now: that is the lineup of the next game.
@@ -218,6 +252,7 @@ export class GameAnalysis {
     this.observedUntil = -Infinity;
     this.shotsUntil = -Infinity;
     this.goalsUntil = -Infinity;
+    this.countersUntil = -Infinity;
     this.active.set(false);
     this.paused.set(false);
     this.refresh();
@@ -228,6 +263,7 @@ export class GameAnalysis {
     this.observedUntil = -Infinity;
     this.shotsUntil = -Infinity;
     this.goalsUntil = -Infinity;
+    this.countersUntil = -Infinity;
     this.paused.set(false);
     this.title.set(title);
     this.video = video;
@@ -273,7 +309,7 @@ export async function saveAnalysedGame(
     format === '1v1'
     ? {...picked, homeDefenseId: picked.homeAttackId, awayDefenseId: picked.awayAttackId}
     : picked;
-  const score = analysis.score();
+  const {score} = finalScore(analysis.result(), 0);
   const notes = gameNotes({...lineup, data}, profile);
   const clips = (await analysis.clipper?.take()) ?? [];
   const game = await store.saveGame(

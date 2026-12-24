@@ -63,6 +63,26 @@ describe('live motion', () => {
     expect(motion.update(picture(0.45)).ball).toBeNull();
   });
 
+  it('lets a hidden ball glide to the place the networks suppose, half transparent', () => {
+    const motion = new LiveMotion(table);
+    motion.update(picture(0, 0, false, 500));
+    const hidden = (time: number, x: number) => ({
+      ...picture(time),
+      tracked: null,
+      guess: {x, y: 240},
+    });
+    const first = motion.update(hidden(0.04, 600));
+    expect(first.estimated).toBe(true);
+    expect(first.ball!.x).toBeGreaterThan(500);
+    expect(first.ball!.x).toBeLessThan(600);
+    for (let t = 0.08; t < 0.6; t += 0.04) motion.update(hidden(t, 600));
+    expect(motion.update(hidden(0.6, 600)).ball!.x).toBeCloseTo(600, 0);
+    // The next measurement counts at once, however far away it is.
+    const seen = motion.update(picture(0.64, 0, false, 900));
+    expect(seen.ball!.x).toBe(900);
+    expect(seen.estimated).toBe(false);
+  });
+
   it('does not let the ball roll on after a goal, and prefers the next real position', () => {
     const motion = new LiveMotion(table);
     for (let i = 0; i < 5; i++) motion.update(picture(i / 50, 0, false, 500 + 20 * i));

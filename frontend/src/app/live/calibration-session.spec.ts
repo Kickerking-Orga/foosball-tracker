@@ -154,8 +154,10 @@ describe('calibration from the two penalty lines', () => {
       s.skipRodEnds();
       s.tap(taps[0]!);
       s.tap(taps[1]!);
-      s.useWhiteBall();
+      panel.detectChanges();
+      buttons().find((button) => button.textContent.trim() === 'Gelb')!.click();
       const result = loadVideoCalibration('clip')!;
+      expect(result.ballColor).toEqual({r: 255, g: 220, b: 60});
       expect(result.corners).toEqual(s.draft().corners);
       expect(result.corners[0]!.x).toBeCloseTo(swapSides(field)[0]!.x);
       expect(result.corners[0]!.x).toBeGreaterThan(1);

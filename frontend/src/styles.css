@@ -773,6 +773,28 @@ input[type='range'] {
   height: 100%;
 }
 
+/* An embedded player lies below its own captured picture and takes the clicks. */
+.player {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+
+.player iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.stage .player ~ video {
+  pointer-events: none;
+}
+
+/* Waits here while the live page is built for another table. */
+body > .player {
+  visibility: hidden;
+}
+
 .stage .overlay {
   pointer-events: none;
 }
@@ -987,6 +1009,17 @@ input[type='range'] {
   justify-content: center;
   margin-top: 0.6rem;
   flex-wrap: wrap;
+}
+
+.stage-toolbar label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.88rem;
+}
+
+.stage-toolbar select {
+  width: auto;
 }
 
 .fps {

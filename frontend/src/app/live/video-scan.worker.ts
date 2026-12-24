@@ -1,12 +1,13 @@
 /// <reference lib="webworker" />
 import {BlobSource, UrlSource, Input, MATROSKA, MP4, QTFF, VideoSampleSink, WEBM} from 'mediabunny';
-import {bridgeGap, gapCut} from './ball-gap';
+import {bridgeGap, fillGuesses, gapCut} from './ball-gap';
 import {restoreDeparture} from './departure';
 import {bridgeHeldBall} from './held-ball';
 import {ShaftHold, SHAFT_WINDOW} from './shaft-hold';
 import {MatchStats} from './match-stats';
 import {CameraAnalyzer} from '../vision/camera-analyzer';
-import {loadTableNet, tableNet} from '../vision/net-runtime';
+import {detailOf} from '../vision/detail';
+import {helperNets, loadHelperNets, loadTableNet, tableNet} from '../vision/net-runtime';
 import {analysisImageQuality} from '../vision/color';
 import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
 import {
@@ -48,6 +49,9 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
     })!;
     context.imageSmoothingQuality = analysisImageQuality(calibration.surfaceColor);
     if (data.follow) await loadTableNet();
+    // Training counts attempts only and shows nothing.
+    const helpers = data.statsOnly ? undefined : data.helpers;
+    if (helpers) await loadHelperNets(helpers);
     const analyzer = new CameraAnalyzer(
       profile,
       calibration,
@@ -61,7 +65,11 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
         passes: false,
       },
       data.follow ? tableNet : () => null,
+      () => (helpers ? helperNets(helpers, 0) : {}),
     );
+    // The score counters need the original resolution, about once per second.
+    const original = new OffscreenCanvas(track.displayWidth, track.displayHeight);
+    const sharp = data.statsOnly ? null : original.getContext('2d');
     const shaft = new ShaftHold(profile, analyzer.camera, factor);
     const goals = new GoalCollector(factor, profile, shaft);
     const stats = new MatchStats(profile, data.training);
@@ -76,8 +84,10 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
     const to = target === undefined ? undefined : target + SHAFT_WINDOW * factor;
     for await (const sample of new VideoSampleSink(track).samples(from, to)) {
       const time = sample.timestamp;
+      const detailed = sharp && analyzer.wantsDetail(time / factor);
       try {
         sample.draw(context, 0, 0, width, height);
+        if (detailed) sample.draw(sharp, 0, 0, original.width, original.height);
       } finally {
         sample.close();
       }
@@ -87,6 +97,8 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       const result = await analyzer.process(
         context.getImageData(0, 0, width, height),
         time / factor,
+        false,
+        detailed ? detailOf(original) : undefined,
       );
       shaft.projection = analyzer.camera;
       if (data.statsOnly) {
@@ -118,18 +130,19 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
         const teams = goal || time - lastStats >= 3 ? stats.snapshot() : undefined;
         if (teams) lastStats = time;
         const cut = goal ? poses.length : Math.min(shaft.cut(poses), gapCut(poses, factor));
-        send({type: 'progress', time, frames, teams, poses: poses.splice(0, cut)});
+        send({type: 'progress', time, frames, teams, poses: fillGuesses(poses.splice(0, cut))});
         if (goal) send({type: 'goal', goal});
       }
     }
     if (target !== undefined)
       return send({
         type: 'preview',
-        poses: poses.filter(
+        poses: fillGuesses(poses).filter(
           (p) => p.time >= target - 0.7 * factor && p.time <= target + 0.55 * factor,
         ),
       });
-    if (poses.length) send({type: 'progress', time: poses.at(-1)!.time, frames, poses});
+    if (poses.length)
+      send({type: 'progress', time: poses.at(-1)!.time, frames, poses: fillGuesses(poses)});
     send(frames ? {type: 'done', frames, teams: stats.snapshot()} : {type: 'unavailable'});
   } catch (error) {
     console.warn('Hintergrundanalyse des Videos nicht verfügbar', error);

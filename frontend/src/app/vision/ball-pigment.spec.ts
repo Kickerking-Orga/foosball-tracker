@@ -181,6 +181,50 @@ describe('coloured balls', () => {
     );
   });
 
+  it('keeps a strong yellow ball apart from cream legs and the wooden rim', () => {
+    const strong = {r: 226, g: 190, b: 62};
+    const cream = {r: 226, g: 205, b: 140};
+    const paint = (frame: FrameData, {r, g, b}: Rgb, covers: (x: number, y: number) => boolean) => {
+      for (let i = 0; i < width * height; i++)
+        if (covers(i % width, Math.floor(i / width))) frame.data.set([r, g, b], 4 * i);
+      return frame;
+    };
+    const leg = (x: number, y: number) => Math.hypot(x - 60, y - 40) <= 4;
+    for (const reference of [undefined, {r: 255, g: 220, b: 60}]) {
+      const detector = new BallPigment(mask, reference, [{r: 170, g: 60, b: 50}]);
+      for (let i = 0; i < 5; i++) find(detector, paint(image(strong, 20), cream, leg));
+      expect(find(detector, paint(image(strong, 20), cream, leg))?.[0]?.x).toBeCloseTo(20.5);
+      // Without the ball in sight the leg is no replacement for it, however long that takes.
+      for (let i = 0; i < 60; i++)
+        expect(find(detector, paint(image(green), cream, leg))).toEqual([]);
+      const rim = paint(image(green), strong, (_, y) => y >= 30 && y <= 32);
+      find(detector, rim);
+      expect(find(detector, rim)).toEqual([]);
+    }
+  });
+
+  it('shows the few pixels of a yellow ball that a shaft leaves over', () => {
+    const shaft = mask.map((_, i) => (Math.abs(Math.floor(i / width) - 32) <= 4 ? 0 : 1));
+    const covered = (x: number, color: Rgb) => {
+      const frame = image(color, x);
+      for (let y = 28; y <= 35; y++)
+        for (let u = 0; u < width; u++) frame.data.set([205, 210, 212], 4 * (width * y + u));
+      frame.data.set([color.r, color.g, color.b], 4 * (width * 35 + x - 1));
+      frame.data.set([color.r, color.g, color.b], 4 * (width * 35 + x));
+      return frame;
+    };
+    const ball = {r: 226, g: 190, b: 62};
+    const detector = new BallPigment(shaft, ball);
+    find(detector, image(ball, 40, 50));
+    const rest = covered(40, ball);
+    expect(find(detector, rest)).toEqual([]);
+    const spot = detector.split(rest, () => 4)!;
+    expect(Math.hypot(spot.x - 40, spot.y - 36)).toBeLessThan(1.5);
+    const wood = covered(40, {r: 190, g: 150, b: 105});
+    find(detector, wood);
+    expect(detector.split(wood, () => 4)).toBeNull();
+  });
+
   it('uses green-tinted edges only to support an existing motion streak', () => {
     const detector = new BallPigment(mask, yellow);
     const blurred = image({r: 134, g: 160, b: 75});

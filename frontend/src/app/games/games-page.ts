@@ -3,6 +3,7 @@ import {RouterLink} from '@angular/router';
 import {formatDate} from '../core/format';
 import type {GameLineup} from '../core/models';
 import {ScoutingStore} from '../core/scouting-store';
+import {setList} from '../live/score-keeper';
 import {Icon} from '../shared/icon';
 
 /** All analysed games, newest first. */
@@ -62,7 +63,12 @@ import {Icon} from '../shared/icon';
               <a class="card player-card" [routerLink]="['/games', row.id]">
                 <span class="row spread">
                   <strong>{{ row.title }}</strong>
-                  <span class="score-chip">{{ row.score }}</span>
+                  <span class="score-chip">
+                    {{ row.score }}
+                    @if (row.sets) {
+                      <span class="muted small">Sätze ({{ row.sets }})</span>
+                    }
+                  </span>
                 </span>
                 <span class="small">{{ row.home }} – {{ row.away }}</span>
                 <span class="muted small">
@@ -87,6 +93,7 @@ export class GamesPage {
       id: game.id,
       title: game.title,
       score: `${game.scoreHome}:${game.scoreAway}`,
+      sets: setList(game.data.sets),
       home: this.names(game, 'home'),
       away: this.names(game, 'away'),
       date: formatDate(game.playedAt.slice(0, 10)),

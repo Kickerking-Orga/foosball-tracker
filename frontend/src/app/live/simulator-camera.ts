@@ -1,7 +1,7 @@
 import {tableCorners, type Calibration} from '../vision/calibration';
 import {applyHomography, computeHomography, type Point} from '../vision/geometry';
 import {floorCorners} from '../vision/rod-calibration';
-import type {Rod, TableProfile} from '../vision/table';
+import {shaftEnds, type Rod, type TableProfile} from '../vision/table';
 
 /**
  * Free camera around the table centre. Azimuth 0° looks from behind the home goal, 90° from the
@@ -78,15 +78,11 @@ export interface Vec3 {
  * configured overhang is the minimum at full travel towards the handle.
  */
 export function shaft(profile: TableProfile, rod: Rod, offset: number): [Vec3, Vec3] {
-  const {width: W, rodHeight: z, cabinet} = profile;
-  const direction = rod.team === 'home' ? -1 : 1;
-  const y =
-    W / 2 -
-    direction * (W / 2 + cabinet.wallThickness + rod.travel + cabinet.farEndOverhang) +
-    offset;
+  const [far, handle] = shaftEnds(profile, rod, offset);
+  const at = {x: rod.x, z: profile.rodHeight};
   return [
-    {x: rod.x, y, z},
-    {x: rod.x, y: y + direction * rod.length, z},
+    {...at, y: far},
+    {...at, y: handle},
   ];
 }
 

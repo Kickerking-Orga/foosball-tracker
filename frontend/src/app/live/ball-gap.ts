@@ -10,6 +10,19 @@ const RUN_SECONDS = 0.15;
 /** Faster than any shot (mm/s): the ball was picked up and put back, or the track was wrong. */
 const MAX_SPEED = 20000;
 
+/**
+ * Pictures that still have no ball get the place the networks suppose. Call it only for poses no
+ * later picture can repair any more, because the repairs look for poses without a ball.
+ */
+export function fillGuesses(poses: Pose[]): Pose[] {
+  for (const pose of poses) {
+    if (pose.ball || !pose.guess || broken(pose)) continue;
+    pose.ball = pose.guess;
+    pose.covered = pose.reconstructed = true;
+  }
+  return poses;
+}
+
 const measured = (pose: Pose) => !!pose.ball && !pose.covered && !pose.pin && !pose.reconstructed;
 const broken = (pose: Pose) => !!pose.outsideView || !!pose.action?.goal;
 

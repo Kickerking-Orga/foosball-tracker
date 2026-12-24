@@ -1,7 +1,12 @@
 import {swapSides, type Calibration} from './calibration';
 import {luminance, type FrameData} from './color';
+import {findBall, type BallNet} from './ball-net';
+import {CounterReader} from './bead-counter';
+import type {Detail} from './detail';
 import {FrameAnalyzer, outsideView, type FrameResult, type TableProjection} from './frame-analyzer';
 import {distance, insideConvexPolygon, type Point} from './geometry';
+import {GripWatch, type GripNet} from './grip-net';
+import {HiddenBall, type HiddenNet} from './hidden-ball';
 import type {LaneOptions} from './lanes';
 import type {TableProfile, Team} from './table';
 import {locateTable, MAX_DISAGREEMENT, shrink, type TableNet} from './table-net';
@@ -31,6 +36,13 @@ const UNVERIFIED_ERROR = 0.04;
 const REPEATED_GOAL = 12;
 /** The camera shown least recently and the oldest picture of a camera are dropped beyond this. */
 const [MAX_VIEWS, MAX_PICTURES] = [12, 6];
+/** The ball network says the ball is there, or the other one that it is most likely there. */
+const [SEEN, LIKELY] = [0.5, 0.5];
+/** The ball network looks at the likeliest places. One look covers the ones closer than this (mm). */
+const [LOOKS, LOOK_RADIUS] = [3, 80];
+const WORTH_A_LOOK = 0.03;
+/** The mean time per picture covers about this many pictures. */
+const PACE_PICTURES = 50;
 /** The surroundings of the table differ between two cameras above it, too. */
 const MARGIN = 1.2;
 
@@ -99,10 +111,18 @@ function apart(a: Calibration, b: Calibration, aspect: number): number {
   );
 }
 
+/** Small networks that fill in what the analysis does not see. Each of them may be missing. */
+export interface Helpers {
+  hidden?: HiddenNet;
+  ball?: BallNet;
+  grip?: GripNet;
+}
+
 interface View {
   readonly id: number;
   readonly calibration: Calibration;
   readonly analyzer: FrameAnalyzer;
+  readonly hidden: HiddenBall;
   /** Where the network found the table. A calibration by hand may differ a little from it. */
   read: Calibration | null;
   /** The table under different light. None while a loaded calibration has not been verified. */
@@ -124,6 +144,9 @@ export class CameraAnalyzer {
   private current: View | null;
   private nextId = 1;
   private lastLook: number | null = null;
+  private pace = 0;
+  private readonly counters: CounterReader | null;
+  private readonly grips: GripWatch;
   private differs = 0;
   private lastGoal: {team: Team; time: number; view: View} | null = null;
   private asked: {picture: Picture; time: number} | null = null;
@@ -138,8 +161,12 @@ export class CameraAnalyzer {
     private readonly options: LaneOptions,
     /** Null as long as it loads. */
     private readonly net: () => TableNet | null,
+    /** Those that may run at this mean time per picture (ms). */
+    private readonly helpers: (pace: number) => Helpers = () => ({}),
   ) {
     this.aspect = width / height;
+    this.counters = profile.counter ? new CounterReader(profile.counter, profile) : null;
+    this.grips = new GripWatch(profile);
     this.current = {...this.view(base, 0), read: null};
     this.views = [this.current];
   }
@@ -149,7 +176,19 @@ export class CameraAnalyzer {
     return (this.current ?? this.views[0]).analyzer.camera;
   }
 
-  async process(frame: FrameData, time: number, measure = false): Promise<FrameResult> {
+  /** Whether the next picture should also come in its original resolution, for the score counters. */
+  wantsDetail(time: number): boolean {
+    return !!this.counters?.due(time);
+  }
+
+  /** @param detail the same picture in its original resolution */
+  async process(
+    frame: FrameData,
+    time: number,
+    measure = false,
+    detail?: Detail,
+  ): Promise<FrameResult> {
+    const started = performance.now();
     const before = this.current;
     const last = this.lastLook;
     if (
@@ -161,13 +200,54 @@ export class CameraAnalyzer {
     )
       await this.look(frame, time);
     // The first frame of another camera must not continue the movement seen by the last one.
-    if (!this.current || (before && before !== this.current)) return outsideView(this.profile, time);
+    if (!this.current || (before && before !== this.current))
+      return outsideView(this.profile, time);
     const {id, calibration, analyzer} = this.current;
     const result = analyzer.process(frame, time, measure);
     if (result.event?.rod && this.repeated(result.event.rod.team, time)) result.event = null;
     if (result.goal && this.repeated(result.goal, time)) result.goal = null;
+    const nets = this.helpers(this.pace);
+    if (nets.grip) await this.grips.observe(nets.grip, frame, analyzer.camera, result);
+    const style = result.event?.style;
+    if (style?.pinned) style.pin ??= this.grips.before(result.event!);
+    result.guess = await this.search(this.current, nets, result, frame);
+    if (detail && this.wantsDetail(time) && !result.outsideView)
+      result.counter = this.counters!.read(detail, frame, analyzer.camera, id, time);
+    this.pace += (performance.now() - started - this.pace) / PACE_PICTURES;
     if (result.goal) this.lastGoal = {team: result.goal, time, view: this.current};
     return id ? {...result, view: {id, calibration}} : result;
+  }
+
+  /** Where the ball probably is while nothing measures it. */
+  private async search(
+    {hidden, analyzer, calibration}: View,
+    nets: Helpers,
+    result: FrameResult,
+    frame: FrameData,
+  ): Promise<Point | undefined> {
+    if (!nets.hidden || !hidden.observe(result)) return;
+    if (result.tracked && (result.estimatedPin || result.coveredBall)) {
+      hidden.confirm(result.tracked);
+      return;
+    }
+    const guesses = await hidden.guess(nets.hidden, nets.ball ? LOOKS : 1);
+    if (nets.ball) {
+      const looked: Point[] = [];
+      let best = {p: {x: 0, y: 0}, share: 0};
+      const color = calibration.ballColor ?? result.detectedColor;
+      for (const {p, share} of guesses) {
+        if (share < WORTH_A_LOOK || looked.some((q) => distance(p, q) < LOOK_RADIUS)) continue;
+        looked.push(p);
+        const {ballDiameter} = this.profile;
+        const found = await findBall(nets.ball, frame, analyzer.camera, p, ballDiameter, color);
+        if (found.share > best.share) best = found;
+      }
+      if (best.share >= SEEN) {
+        hidden.confirm(best.p);
+        return best.p;
+      }
+    }
+    return guesses[0]!.share >= LIKELY ? guesses[0]!.p : undefined;
   }
 
   /** Another camera has just shown a goal of this team, so this is the same one again. */
@@ -180,7 +260,14 @@ export class CameraAnalyzer {
   private view(calibration: Calibration, id = this.nextId++): View {
     const {profile, width, height, options} = this;
     const analyzer = new FrameAnalyzer(profile, calibration, width, height, options);
-    return {id, calibration, analyzer, read: calibration, pictures: []};
+    return {
+      id,
+      calibration,
+      analyzer,
+      hidden: new HiddenBall(profile),
+      read: calibration,
+      pictures: [],
+    };
   }
 
   private show(view: View | null): void {

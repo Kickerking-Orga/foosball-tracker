@@ -496,6 +496,19 @@ describe('ball tracker', () => {
     expect(follow([null, {x: 860, y: 350}, {x: 910, y: 352}])[2]!.measurement).toBeNull();
   });
 
+  it('starts on a ball that is already fast after three clear sightings on one line', () => {
+    const start = (path: {x: number; y: number}[]) => {
+      const tracker = new BallTracker();
+      return path.map((p, i) => tracker.observe([spot(p.x, p.y)], i / 60, 1 / 60, table));
+    };
+    const shot = start([{x: 300, y: 340}, {x: 380, y: 350}, {x: 460, y: 360}]);
+    expect(shot[1]!.measurement).toBeNull();
+    expect(shot[2]!.measurement).toEqual({x: 460, y: 360});
+    expect(shot[2]!.state!.velocity.x).toBeCloseTo(4800);
+    const flashes = start([{x: 300, y: 340}, {x: 380, y: 350}, {x: 460, y: 460}]);
+    expect(flashes[2]!.measurement).toBeNull();
+  });
+
   it('follows a fast ball off the side wall while it is hidden', () => {
     const path = [
       {x: 420, y: 440},
