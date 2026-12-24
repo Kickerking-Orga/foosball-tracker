@@ -85,6 +85,8 @@ const NOT_LOCATED = {
   unclear:
     'Tisch nicht vollständig erkannt. Bitte ein anderes Bild wählen oder von Hand kalibrieren.',
 };
+/** An embedded player has started after this many moving pictures in a row. */
+const PLAYER_RUNS = 6;
 /** Recordings of the picture are saved under this name and the time. */
 const CLIP_NAME = 'kicker-clip';
 
@@ -174,27 +176,30 @@ export class LivePage {
       this.paused()
     )
       return;
-    if (performance.now() < this.nextTableCheck) return;
+    this.watchCover();
+    if (this.calibration() || performance.now() < this.nextTableCheck) return;
     this.nextTableCheck = performance.now() + 1500;
-    if (this.coverGone() && this.unsavedCalibration()) this.calibration.set(null);
-    if (!this.calibration()) void this.tryCalibration();
+    void this.tryCalibration();
   }
 
-  private playerChanges = 0;
+  /** Pictures of the player in a row that moved, about four in a second. */
+  private playerMoves = 0;
   private playerPicture: ImageData | null = null;
 
   /**
-   * True once, when the still cover of a player has given way to the match. The table on a cover
-   * is often seen by another camera.
+   * A player shows a still cover before it starts. It may be dimmed or come from another camera,
+   * so a table read from it is forgotten as soon as the match runs.
    */
-  private coverGone(): boolean {
-    if (!this.player() || this.playerChanges >= 2) return false;
+  private watchCover(): void {
+    if (!this.player() || this.playerMoves >= PLAYER_RUNS) return;
     const last = this.playerPicture;
     const frame = (this.playerPicture = this.grabFrame());
-    const changed = frame && last?.data.some((value, i) => value !== frame.data[i]);
-    // The cover itself appears with one change.
-    this.playerChanges = changed ? this.playerChanges + 1 : 0;
-    return this.playerChanges === 2;
+    let changed = 0;
+    if (frame && last)
+      for (let i = 0; i < frame.data.length; i += 4) if (frame.data[i] !== last.data[i]) changed++;
+    // While it loads, only a small symbol turns, or the whole picture changes once.
+    this.playerMoves = frame && changed * 4 > frame.data.length * 0.02 ? this.playerMoves + 1 : 0;
+    if (this.playerMoves === PLAYER_RUNS && this.unsavedCalibration()) this.calibration.set(null);
   }
 
   /** Still without a calibration, but a coming picture may show the table, see onTimeUpdate. */
@@ -1381,6 +1386,7 @@ export class LivePage {
     const style = this.styleSuggestion();
     const previous = this.choice.style();
     if (!style || style === previous || this.tableSettled) return;
+    if (this.player() && this.playerMoves < PLAYER_RUNS) return;
     if (this.tableLocked() || this.game.active() || this.calibrating()) return;
     this.changeTable(style, previous);
   }
@@ -1458,9 +1464,12 @@ export class LivePage {
           this.source.set({...source, stream: null, player: undefined});
           movePlayer(player, document.body, null);
         }
-        const calibration = this.calibration();
+        // Only what the user confirmed. A guess fits the old table, or the dimmed cover of a player.
+        const calibration = this.unsavedCalibration() ? null : this.calibration();
+        const moves = this.playerMoves;
         return (page) => {
           void page.startStream(source.url, {stream, player});
+          page.playerMoves = moves;
           page.calibration.set(calibration);
         };
       }
@@ -1541,7 +1550,7 @@ export class LivePage {
     this.exampleRequest?.abort();
     this.exampleRequest = undefined;
     this.nextTableCheck = 0;
-    this.playerChanges = 0;
+    this.playerMoves = 0;
     this.playerPicture = null;
     if (this.selectedExample()) document.title = 'Kicker Tracker';
     this.selectedExample.set(null);

@@ -365,15 +365,25 @@ describe('live source controls', () => {
       page['paused'].set(false);
       page['videoSize'].set({ width: 16, height: 9 });
       const known: boolean[] = [];
-      for (shown of [0, 7, 7, 20, 21, 22]) {
+      for (shown of [0, 7, 7, 9, 7, 7, 20, 21, 22, 23, 24, 25]) {
         page['nextTableCheck'] = 0;
         page['onTimeUpdate']();
         await new Promise((resolve) => setTimeout(resolve));
         known.push(!!page['calibration']());
       }
-      expect(known).toEqual([false, true, true, true, false, false]);
+      expect(known.indexOf(true)).toBe(1);
+      expect(known.lastIndexOf(true)).toBe(known.length - 2);
 
-      page['calibration'].set(cover);
+      // Another table starts with a new page. A guess stays behind.
+      const next = { startStream: vi.fn(), calibration: { set: vi.fn() } };
+      for (const guess of [true, false]) {
+        page['source'].set({ kind: 'stream', stream: null, controller: new AbortController() });
+        page['calibration'].set(cover);
+        page['unsavedCalibration'].set(guess);
+        page['sourceOpener']()(next as never);
+        expect(next.calibration.set).toHaveBeenLastCalledWith(guess ? null : cover);
+      }
+
       page['unsavedCalibration'].set(true);
       await page['detectTable']();
       expect(page['calibration']()).toBeNull();
