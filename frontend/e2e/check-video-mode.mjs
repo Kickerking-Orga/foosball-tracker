@@ -312,7 +312,8 @@ const checks = {
     await page.waitForFunction(
       () => !ng.getComponent(document.querySelector('app-live-page')).autoCalibrating(),
     );
-    check('Tisch-KI nach Zustimmung geladen', downloads === 2, `${downloads} Anfragen`);
+    // The runtime, the table network and three small ones.
+    check('Tisch-KI nach Zustimmung geladen', downloads === 5, `${downloads} Anfragen`);
     const {cameras, maxCornerError} = scenario.expect;
     await page.evaluate(() => (document.querySelector('video').loop = false));
     await seek(page, 0, {play: true});

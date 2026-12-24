@@ -352,9 +352,9 @@ Neben dem Tischnetz gibt es kleine Netze, die nur ergänzen, was die Bilderkennu
 
 | Netz | Aufgabe | Datei | Dauer |
 |---|---|---|---|
-| Verdeckter Ball (`vision/hidden-ball.ts`) | Schätzt aus Ballweg und Stangen, bei welcher Figur der Ball liegt, solange ihn niemand sieht | `verdeckt.onnx`, 64 KB | 0,2 ms je Bild ohne Ball |
-| Ballnetz (`vision/ball-net.ts`) | Sieht an den drei wahrscheinlichsten Stellen nach, ob dort ein unscharfer oder halb verdeckter Ball ist | `ball.onnx`, 327 KB | 1 bis 3 ms je Stelle |
-| Griff (`vision/grip-net.ts`) | Sieht, wie die Hand den Griff hält, und unterscheidet so Pinshot und Jet | `griff.onnx`, 173 KB | 1 bis 2,5 ms, fünfmal pro Sekunde |
+| Verdeckter Ball (`vision/hidden-ball.ts`) | Schätzt aus Ballweg und Stangen, bei welcher Figur der Ball liegt, solange ihn niemand sieht | `verdeckt.onnx`, 64 KB | 0,5 ms je Bild ohne Ball |
+| Ballnetz (`vision/ball-net.ts`) | Sieht an den drei wahrscheinlichsten Stellen nach, ob dort ein unscharfer oder halb verdeckter Ball ist | `ball.onnx`, 327 KB | 3 ms je Stelle |
+| Griff (`vision/grip-net.ts`) | Sieht, wie die Hand den Griff hält, und unterscheidet so Pinshot und Jet | `griff.onnx`, 173 KB | 1 bis 2 ms, fünfmal pro Sekunde |
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
@@ -411,6 +411,17 @@ Der Griff, geprüft an 113 Schüssen mit geklemmtem Ball, deren Videos beim Trai
 | Faust, verdeckt oder unklar | 57 | 0 | 0 | 57 |
 
 Alle 20 Namen stimmten. Die Grenze von 50 % ist an denselben Schüssen geprüft, neue Videos können etwas schlechter abschneiden. An älteren Schüssen aus der ganzen Analyse nannte das Netz sechs von 39 beim Namen, ebenfalls ohne Fehler. Zwei von drei Schüssen bleiben also „Pin“. Es fehlen noch Beispiele von mehr Spielern, vor allem für den Jet.
+
+### Rechenzeit
+
+Vier Abschnitte von je 30 s, dieselben Bilder abwechselnd ohne und mit allen drei Netzen, ein Kern eines Ryzen 7 7840HS in Node.js:
+
+| | ohne Netze | mit allen Netzen |
+|---|---|---|
+| Mittel je Bild | 2,3 bis 4,0 ms | 3,1 bis 4,3 ms |
+| 95 % der Bilder unter | 4,1 bis 7,3 ms | 4,7 bis 12,2 ms |
+
+Teuer sind nur Bilder ohne gemessenen Ball, weil dann das Ballnetz sucht. Bei 60 Bildern pro Sekunde stehen 16,7 ms zur Verfügung. Handys sind nicht gemessen, dafür gibt es „Automatisch“.
 
 ### Geprüft und weggelassen
 
