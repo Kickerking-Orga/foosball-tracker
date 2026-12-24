@@ -3,6 +3,7 @@ import { type Calibration, isComplete } from '../vision/calibration';
 import { type FrameResult, TableProjection } from '../vision/frame-analyzer';
 import type { Point } from '../vision/geometry';
 import { DEFAULT_LANE_OPTIONS } from '../vision/lanes';
+import type { HelperChoice } from '../vision/net-runtime';
 import { type TableProfile, TEAM_LABELS } from '../vision/table';
 import type { AnalysisClient } from './analysis-client';
 import { drawOverlay } from './overlay';
@@ -31,6 +32,7 @@ export interface LoopConfig {
   calibration: Calibration | null;
   /** Recognise other cameras of the same recording. */
   follow: boolean;
+  helpers: HelperChoice;
   /** No analysis while calibrating or while the simulator camera moves. */
   analyze: boolean;
   shots: boolean;
@@ -123,6 +125,7 @@ export class AnalysisLoop {
               bestPositionCount: config.bestPositionCount,
             },
             follow: config.follow,
+            helpers: config.helpers,
           }
         : null,
     );

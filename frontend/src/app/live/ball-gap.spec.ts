@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TABLE } from '../vision/active-table';
-import { bridgeGap, gapCut } from './ball-gap';
+import { bridgeGap, fillGuesses, gapCut } from './ball-gap';
 import type { Pose } from './goal-chapters';
 
 /** 60 pictures per second of play, `null` where the ball is hidden. */
@@ -31,6 +31,15 @@ describe('ball hidden in a recording', () => {
     expect(furthest).toBeLessThan(400);
     expect(gapCut(poses, factor)).toBe(poses.length);
     expect(bridgeGap(poses, factor, TABLE)).toBe(0);
+  });
+
+  it('takes the guess of the networks only where nothing else is known', () => {
+    const guess = { x: 500, y: 300 };
+    const poses = film(1, [300, null, null]).map((p) => ({ ...p, guess }));
+    poses[2]!.outsideView = true;
+    fillGuesses(poses);
+    expect(poses.map((p) => p.ball?.x)).toEqual([300, 500, undefined]);
+    expect(poses.map((p) => !!p.reconstructed)).toEqual([false, true, false]);
   });
 
   it('uses a short glimpse of the ball between two gaps', () => {

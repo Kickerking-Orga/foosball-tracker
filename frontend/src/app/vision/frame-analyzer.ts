@@ -95,6 +95,8 @@ export interface FrameResult {
   estimatedPin?: boolean;
   /** Inferred continuation behind a rod, separate from a measured ball or a front pin. */
   coveredBall?: boolean;
+  /** Where the networks suppose a ball nobody can see. For the display only, never a measurement. */
+  guess?: Point;
   /** A score counter shows a new number. */
   counter?: CounterEvent | null;
   /** A display-only reconstruction must never contribute to possession or a block. */

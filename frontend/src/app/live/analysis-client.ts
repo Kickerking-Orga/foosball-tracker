@@ -3,7 +3,7 @@ import {analysisImageQuality} from '../vision/color';
 import {COUNTER_INTERVAL} from '../vision/bead-counter';
 import {CameraAnalyzer} from '../vision/camera-analyzer';
 import type {FrameResult} from '../vision/frame-analyzer';
-import {loadTableNet, tableNet} from '../vision/net-runtime';
+import {helperNets, loadTableNet, tableNet} from '../vision/net-runtime';
 import type {TableProfile} from '../vision/table';
 import {locateTable, type Located} from '../vision/table-net';
 
@@ -78,6 +78,7 @@ export class AnalysisClient {
         setup.height,
         setup.options,
         setup.follow ? tableNet : () => null,
+        (pace) => helperNets(setup.helpers, pace),
       ),
       context: canvas.getContext('2d', {willReadFrequently: true})!,
     };

@@ -271,6 +271,7 @@ export class LivePage {
         trail: s.trail,
         processingWidth: s.processingWidth,
         followCameras: s.followCameras,
+        helpers: s.helpers,
       };
     },
     {
@@ -282,7 +283,8 @@ export class LivePage {
         a.bestPositionCount === b.bestPositionCount &&
         a.trail === b.trail &&
         a.processingWidth === b.processingWidth &&
-        a.followCameras === b.followCameras,
+        a.followCameras === b.followCameras &&
+        a.helpers === b.helpers,
     },
   );
   protected readonly slowMotion = signal(1);
@@ -524,6 +526,7 @@ export class LivePage {
           this.analysisSettings().followCameras &&
           source.kind !== 'simulator' &&
           source.kind !== 'photo',
+        helpers: this.analysisSettings().helpers,
         analyze: !this.calibrating() && !cameraMoving,
         shots,
         bankShots,
@@ -546,13 +549,16 @@ export class LivePage {
     const scanWidth = computed(() => this.processingSize()?.width);
     const scanHeight = computed(() => this.processingSize()?.height);
     const follow = computed(() => this.settings().followCameras);
+    // Scan again once the networks have arrived.
+    const helpers = computed(() => (this.ai.complete() ? this.settings().helpers : undefined));
     effect((onCleanup) => {
       const source = this.source(),
         calibration = this.activeCalibration();
       const width = scanWidth(),
         height = scanHeight(),
         factor = this.slowMotion(),
-        followCameras = follow();
+        followCameras = follow(),
+        chosenHelpers = helpers();
       if (source?.kind !== 'file' || !width || !height || !isComplete(calibration)) return;
       untracked(() =>
         this.index.start({
@@ -561,6 +567,7 @@ export class LivePage {
           profile: this.profile,
           calibration,
           follow: followCameras,
+          helpers: chosenHelpers,
           width,
           height,
           factor,

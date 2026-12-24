@@ -2,7 +2,7 @@
 import type {FromAnalysis, ToAnalysis} from './analysis-protocol';
 import {CameraAnalyzer} from './camera-analyzer';
 import {detailOf} from './detail';
-import {loadTableNet, tableNet} from './net-runtime';
+import {helperNets, loadTableNet, tableNet} from './net-runtime';
 import {locateTable} from './table-net';
 
 /**
@@ -32,6 +32,7 @@ addEventListener('message', async ({data}: MessageEvent<ToAnalysis>) => {
         setup.height,
         setup.options,
         setup.follow ? tableNet : () => null,
+        (pace) => helperNets(setup.helpers, pace),
       )
                : null;
     context = setup

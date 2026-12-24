@@ -298,6 +298,13 @@
           }
         </p>
       }
+      @if (source() && ai.ask()) {
+        <p class="hint small" role="status">
+          Neu: Kleine Netze schätzen, wo ein verdeckter Ball liegt.
+          <button type="button" class="link" (click)="aiDialog.open()">Ansehen</button>
+          <button type="button" class="link" (click)="ai.answered()">Nein, danke</button>
+        </p>
+      }
       @if (!practice.session() && otherTable(); as style) {
         <p class="hint small" role="status">
           Das Bild sieht nach einem {{ tableNames[style] }}-Tisch aus. Maße und Figuren sind noch auf

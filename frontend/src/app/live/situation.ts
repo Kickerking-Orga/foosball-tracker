@@ -52,7 +52,9 @@ export function situationFrom(
   const ball = result.goal
     ? null
     : (result.ball ??
-      (mode === 'photo' || result.estimatedPin || result.coveredBall ? result.tracked : null));
+      (mode === 'photo' || result.estimatedPin || result.coveredBall ? result.tracked : null) ??
+      result.guess ??
+      null);
   const holding = ball ? result.holding : undefined;
   const raised = observed.map((o, i) => i !== holding?.rod && !!o?.raised);
   const raisedForward = observed.map((o, i) => i !== holding?.rod && !!o?.raisedForward);
@@ -72,7 +74,7 @@ export function situationFrom(
       holding?.rod === i ? holding.tilt : row ? observedTilt(row) : 0,
     ),
     ball,
-    estimated: !!ball && !!result.reconstructed,
+    estimated: !!ball && (!!result.reconstructed || ball === result.guess),
     unknown: profile.rods
       .filter((_, i) => !observed[i]?.seen.some(Boolean))
       .map((rod) => rod.index),

@@ -499,9 +499,13 @@ und die Auswertung pausiert. „Kamerawechsel folgen“ unter „Analyse“ › 
 
 „Mit KI erkennen“ findet die Ecken des Spielfelds, alle acht Stangen und die Teamfarben mit einem kleinen neuronalen
 Netz. Es gehört nicht zum normalen Laden der Seite: Beim ersten Klick fragt die App, ob sie es herunterladen darf
-(einmalig rund 4,4 MB). Danach liegt es im Speicher dieses Browsers, rechnet nur auf dem Gerät und funktioniert auch
+(einmalig rund 4,8 MB). Danach liegt es im Speicher dieses Browsers, rechnet nur auf dem Gerät und funktioniert auch
 ohne Internet. Ab dann hilft es auch beim automatischen Kalibrieren und folgt Kamerawechseln. Eine neue Fassung holt
 die App selbst nach. Unter „Mehr“ › „Tisch-KI“ lässt es sich wieder entfernen.
+
+Zum Download gehören auch kleine [Zusatznetze](docs/tischmodell.md#zusatznetze). Sie schätzen, wo der Ball liegt, solange
+ihn eine Figur oder ein Arm verdeckt. Solche Stellen sind halb durchsichtig oder mit „≈“ markiert und zählen in keiner
+Statistik. Unter „Analyse“ › „Einstellungen“ lassen sie sich abschalten.
 
 Eine gespeicherte Kalibrierung bleibt, bis du die neue speicherst. Den Hersteller erkennt die App getrennt davon, auch
 ohne das Netz. Hat der erkannte Tisch andere Maße, bietet sie das Umstellen an. Genauigkeit, Tempo und der Vergleich mit einem

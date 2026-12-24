@@ -202,6 +202,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
       text(ctx, '≈', p, line(13), '#ffd089');
     }
   }
+  if (result.guess) text(ctx, '≈', ballPx(result.guess), line(13), 'rgba(255, 208, 137, 0.6)');
   const numbers =
     lanes && ball && result.positions ? drawBestPositions(ctx, input, ball, line) : [];
   for (const {value, at, color} of separateLabels(ctx, labels, line(13))) {

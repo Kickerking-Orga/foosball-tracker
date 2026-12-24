@@ -1,6 +1,7 @@
 import type {Calibration} from './calibration';
 import type {FrameResult} from './frame-analyzer';
 import type {LaneOptions} from './lanes';
+import type {HelperChoice} from './net-runtime';
 import type {TableProfile} from './table';
 import type {Located} from './table-net';
 
@@ -12,6 +13,8 @@ export interface AnalyzerSetup {
   options: LaneOptions;
   /** Recognise other cameras of the same recording. Otherwise every picture is from this one. */
   follow: boolean;
+  /** Networks that suppose where a hidden ball is. */
+  helpers: HelperChoice;
 }
 
 /** Messages to the analysis worker. `generation` tells results of an older setup apart. */
