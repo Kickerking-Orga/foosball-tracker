@@ -22,10 +22,13 @@ export interface BallSample {
 const SETUP_WINDOW = 0.8;
 /** Smaller lateral moves count as a shot from standing (mm). */
 const MIN_SETUP_MOVE = 15;
-/** Ball centre this far in front of the rod axis: pinned under the tilted foot (mm). */
-const PIN_ZONE = {min: 10, max: 45};
+/**
+ * Ball centre this far in front of the rod axis: pinned under the tilted foot (mm). In 95 labelled
+ * shots of twelve recordings pinned balls lay 12 to 61 mm in front, others mostly below 10 mm.
+ */
+const PIN_ZONE = {min: 12, max: 62};
 /** Only positions this close to the rod are still at the figure (mm). */
-const AT_ROD = 60;
+const AT_ROD = 62;
 /** tan(6°): flatter shots count as straight. */
 const STRAIGHT_SLOPE = 0.105;
 
