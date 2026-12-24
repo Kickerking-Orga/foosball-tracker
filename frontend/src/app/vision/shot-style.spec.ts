@@ -32,3 +32,10 @@ it('knows a ball pinned behind the rod, but not one that rolls past there', () =
   const event = {rod, time: 1, from: history[3]!.p, to: {x: rod.x + 200, y: 300}} as ShotEvent;
   expect(shotStyleLabel(shotStyle(event, history)!)).toBe('Stand · gerade');
 });
+
+it('names a rolled shot after the grip, if that is known', () => {
+  const style = {setup: 'pull', pinned: true, line: 'straight'} as const;
+  expect(shotStyleLabel({...style, pin: 'wrist'})).toBe('Jet-Pull · gerade');
+  expect(shotStyleLabel({...style, setup: 'stand', pin: 'open'})).toBe('Pinshot · gerade');
+  expect(shotStyleLabel({...style, pinned: false, pin: 'open'})).toBe('Pull · gerade');
+});

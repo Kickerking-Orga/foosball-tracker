@@ -356,6 +356,17 @@ export function maxContactReach(profile: TableProfile): number {
   return Math.hypot(pivotToFoot, footDepth / 2) + 0.6 * profile.ballDiameter;
 }
 
+/** Where a rod ends (mm across the table), at the far side and at the end of its handle. */
+export function shaftEnds(profile: TableProfile, rod: Rod, offset: number): [number, number] {
+  const {width, cabinet} = profile;
+  const direction = rod.team === 'home' ? -1 : 1;
+  const far =
+    width / 2 -
+    direction * (width / 2 + cabinet.wallThickness + rod.travel + cabinet.farEndOverhang) +
+    offset;
+  return [far, far + direction * rod.length];
+}
+
 /** Nearest rod whose figures can play a ball at position x, or null if the ball is between rods. */
 export function controllingRod(profile: TableProfile, x: number, reach: number): Rod | null {
   let best: Rod | null = null;

@@ -103,8 +103,8 @@ export class TableAi {
       } @else {
         @if (ai.installed()) {
           <p>
-            Neu sind kleine Netze für den Ball. Sie suchen ihn weiter, wenn er unscharf oder halb
-            verdeckt ist, und schätzen seinen Ort, solange ihn niemand sieht.
+            Neu sind drei kleine Netze. Zwei suchen den Ball weiter, wenn er unscharf oder verdeckt
+            ist. Das dritte sieht am Griff, ob ein Schuss Jet oder Pinshot war.
           </p>
         } @else {
           <p>

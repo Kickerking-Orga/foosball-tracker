@@ -10,8 +10,11 @@ export interface ShotStyle {
   setup: 'pull' | 'push' | 'stand';
   /** Ball held under the foot (pin shot). */
   pinned: boolean;
-  /** A pinned ball that was held behind the rod. */
-  pin?: 'behind';
+  /**
+   * More about a pinned ball: held behind the rod, or in front of it with the open hand or the
+   * handle at the wrist, if the grip network was sure.
+   */
+  pin?: 'behind' | 'open' | 'wrist';
   line: 'straight' | 'angled' | 'bank';
 }
 
@@ -36,7 +39,7 @@ const PIN_ZONE = {min: 12, max: 62};
  */
 const BACK_PIN = {ahead: -25, seconds: 0.3, spread: 25};
 /** Only positions this close to the rod are still at the figure (mm). */
-const AT_ROD = 62;
+export const AT_ROD = 62;
 /** tan(6°): flatter shots count as straight. */
 const STRAIGHT_SLOPE = 0.105;
 
@@ -81,11 +84,11 @@ export function shotStyle(event: ShotEvent, history: BallSample[]): ShotStyle | 
   };
 }
 
-const PIN_LABELS = {behind: 'Backpin'} as const;
+const PIN_LABELS = {behind: 'Backpin', open: 'Pinshot', wrist: 'Jet'} as const;
 const SETUP_LABELS = {pull: 'Pull', push: 'Push', stand: 'Stand'} as const;
 const LINE_LABELS = {straight: 'gerade', angled: 'schräg', bank: 'Bande'} as const;
 
-/** E.g. "Pin-Pull · gerade", "Backpin · gerade", "Push · schräg", "Stand · Bande". */
+/** E.g. "Pin-Pull · gerade", "Jet · schräg", "Backpin · gerade", "Push · schräg", "Stand · Bande". */
 export function shotStyleLabel(style: ShotStyle): string {
   const pin = style.pin ? PIN_LABELS[style.pin] : 'Pin';
   const move = SETUP_LABELS[style.setup];

@@ -5,6 +5,7 @@ import {CounterReader} from './bead-counter';
 import type {Detail} from './detail';
 import {FrameAnalyzer, outsideView, type FrameResult, type TableProjection} from './frame-analyzer';
 import {distance, insideConvexPolygon, type Point} from './geometry';
+import {GripWatch, type GripNet} from './grip-net';
 import {HiddenBall, type HiddenNet} from './hidden-ball';
 import type {LaneOptions} from './lanes';
 import type {TableProfile, Team} from './table';
@@ -114,6 +115,7 @@ function apart(a: Calibration, b: Calibration, aspect: number): number {
 export interface Helpers {
   hidden?: HiddenNet;
   ball?: BallNet;
+  grip?: GripNet;
 }
 
 interface View {
@@ -144,6 +146,7 @@ export class CameraAnalyzer {
   private lastLook: number | null = null;
   private pace = 0;
   private readonly counters: CounterReader | null;
+  private readonly grips: GripWatch;
   private differs = 0;
   private lastGoal: {team: Team; time: number; view: View} | null = null;
   private asked: {picture: Picture; time: number} | null = null;
@@ -163,6 +166,7 @@ export class CameraAnalyzer {
   ) {
     this.aspect = width / height;
     this.counters = profile.counter ? new CounterReader(profile.counter, profile) : null;
+    this.grips = new GripWatch(profile);
     this.current = {...this.view(base, 0), read: null};
     this.views = [this.current];
   }
@@ -203,6 +207,9 @@ export class CameraAnalyzer {
     if (result.event?.rod && this.repeated(result.event.rod.team, time)) result.event = null;
     if (result.goal && this.repeated(result.goal, time)) result.goal = null;
     const nets = this.helpers(this.pace);
+    if (nets.grip) await this.grips.observe(nets.grip, frame, analyzer.camera, result);
+    const style = result.event?.style;
+    if (style?.pinned) style.pin ??= this.grips.before(result.event!);
     result.guess = await this.search(this.current, nets, result, frame);
     if (detail && this.wantsDetail(time) && !result.outsideView)
       result.counter = this.counters!.read(detail, frame, analyzer.camera, id, time);

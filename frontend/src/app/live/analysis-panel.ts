@@ -23,6 +23,7 @@ const MODES: {key: HelperChoice['mode']; label: string}[] = [
 const NETS: {key: HelperName; label: string}[] = [
   {key: 'hidden', label: 'Verdeckten Ball schätzen'},
   {key: 'ball', label: 'Unscharfen und halb verdeckten Ball suchen'},
+  {key: 'grip', label: 'Griff ansehen (unterscheidet Jet und Pinshot)'},
 ];
 
 @Component({

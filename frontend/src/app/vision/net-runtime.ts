@@ -1,5 +1,6 @@
 import {PATCH} from './ball-net';
 import type {Helpers} from './camera-analyzer';
+import {GRIP_SIZE} from './grip-net';
 import {FEATURES, PLACES} from './hidden-ball';
 import {NET_SIZE, type TableNet} from './table-net';
 
@@ -14,11 +15,12 @@ const TABLE = [MODEL, RUNTIME];
 const HELPERS = {
   hidden: '/models/verdeckt.onnx?v=1',
   ball: '/models/ball.onnx?v=1',
+  grip: '/models/griff.onnx?v=1',
 };
 export type HelperName = keyof typeof HELPERS;
 /** Sizes of the downloads. */
 export const NET_BYTES = 4_400_000;
-export const HELPER_BYTES = 391_000;
+export const HELPER_BYTES = 564_000;
 /** A slow connection must not hold up the first calibration, the network can join later (ms). */
 const MAX_WAIT = 8000;
 /** Wait before another try after a failure, the live picture asks several times a second (ms). */
@@ -171,7 +173,9 @@ async function load(): Promise<void> {
 
 async function loadHelpers(): Promise<void> {
   if (!(await helpersInstalled())) return;
-  const [hidden, ball] = await Promise.all([HELPERS.hidden, HELPERS.ball].map(open));
+  const [hidden, ball, grip] = await Promise.all(
+    [HELPERS.hidden, HELPERS.ball, HELPERS.grip].map(open),
+  );
   helpers.hidden = async (features, used) => {
     const out = await hidden!({
       features: [features, [1, PLACES, FEATURES]],
@@ -183,10 +187,14 @@ async function loadHelpers(): Promise<void> {
     const out = await ball!({patch: [patch, [1, 4, PATCH, PATCH]]});
     return {heat: out('heat'), none: out('none')};
   };
+  helpers.grip = async (section) => {
+    const out = await grip!({section: [section, [1, 3, GRIP_SIZE.height, GRIP_SIZE.width]]});
+    return out('grip');
+  };
 }
 
-/** Above this time per picture (ms) `auto` leaves a network out. */
-const TOO_SLOW: Partial<Record<HelperName, number>> = {ball: 33};
+/** Above this time per picture (ms) `auto` leaves a network out, the costliest one first. */
+const TOO_SLOW: Partial<Record<HelperName, number>> = {ball: 33, grip: 28};
 
 export function allowed(name: HelperName, {mode, off}: HelperChoice, pace: number): boolean {
   if (mode === 'off' || off.includes(name)) return false;

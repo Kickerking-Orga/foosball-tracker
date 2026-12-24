@@ -49,9 +49,9 @@ it('loads nothing until the user agrees, then keeps all files', async () => {
   await installNet(progress);
   expect(await netInstalled()).toBe(true);
   expect(await helpersInstalled()).toBe(true);
-  expect(load).toHaveBeenCalledTimes(4);
+  expect(load).toHaveBeenCalledTimes(5);
   expect(progress).toHaveBeenCalled();
-  expect([...stores.values()].map((store) => store.size)).toEqual([4]);
+  expect([...stores.values()].map((store) => store.size)).toEqual([5]);
 
   await removeNet();
   expect(await netInstalled()).toBe(false);
@@ -89,6 +89,7 @@ it('fetches only the small networks for whoever has the table network, and only 
   expect(load.mock.calls.map(([url]) => url)).toEqual([
     '/models/verdeckt.onnx?v=1',
     '/models/ball.onnx?v=1',
+    '/models/griff.onnx?v=1',
   ]);
   expect(await helpersInstalled()).toBe(true);
   expect([...old.keys()]).not.toContain('/models/tischmodell.onnx?v=1');

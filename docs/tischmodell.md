@@ -253,7 +253,7 @@ Das kleine Modell braucht heute rund 70 % der Zeit des mittleren. Ein Kern reich
 
 **Voraussetzungen.** Nötig sind WebAssembly mit SIMD und ein Web Worker. WebGPU ist freiwillig. Mehrere Kerne stehen erst zur Verfügung, wenn der Server die Kopfzeilen `Cross-Origin-Opener-Policy: same-origin` und `Cross-Origin-Embedder-Policy: require-corp` sendet. Das tut er derzeit nicht. Die App rechnet deshalb mit einem Kern.
 
-**Download.** Zum Modell kommt einmalig die Laufzeit [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html), zusammen rund 4,4 MB, und die [Zusatznetze](#zusatznetze) mit rund 0,4 MB. Die App lädt nichts davon von selbst. Erst wer „Mit KI erkennen“ antippt und im Dialog zustimmt, startet den Download. Die Dateien liegen danach im Cache des Browsers und funktionieren offline. Unter „Mehr“ › „Tisch-KI“ lassen sie sich wieder entfernen. `pack-runtime.mjs` packt die Laufzeit vor dem Bau mit gzip, damit es nicht vom Server abhängt, ob 3,8 oder 15 MB übertragen werden. Nach einem Austausch des Modells muss die Versionsnummer in `MODEL` (`net-runtime.ts`) steigen, dann holen Geräte mit Zustimmung die neue Datei.
+**Download.** Zum Modell kommt einmalig die Laufzeit [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html), zusammen rund 4,4 MB, und die [Zusatznetze](#zusatznetze) mit rund 0,6 MB. Die App lädt nichts davon von selbst. Erst wer „Mit KI erkennen“ antippt und im Dialog zustimmt, startet den Download. Die Dateien liegen danach im Cache des Browsers und funktionieren offline. Unter „Mehr“ › „Tisch-KI“ lassen sie sich wieder entfernen. `pack-runtime.mjs` packt die Laufzeit vor dem Bau mit gzip, damit es nicht vom Server abhängt, ob 3,8 oder 15 MB übertragen werden. Nach einem Austausch des Modells muss die Versionsnummer in `MODEL` (`net-runtime.ts`) steigen, dann holen Geräte mit Zustimmung die neue Datei.
 
 **Handys.** Dort ist noch nichts gemessen. Ein aktuelles Spitzengerät dürfte auf einem Kern ähnlich schnell sein wie der Laptop, ein Mittelklassegerät zwei- bis dreimal langsamer. Für das kleine Modell wären das grob 25 bis 80 ms je Kamerawechsel.
 
@@ -354,6 +354,7 @@ Neben dem Tischnetz gibt es kleine Netze, die nur ergänzen, was die Bilderkennu
 |---|---|---|---|
 | Verdeckter Ball (`vision/hidden-ball.ts`) | Schätzt aus Ballweg und Stangen, bei welcher Figur der Ball liegt, solange ihn niemand sieht | `verdeckt.onnx`, 64 KB | 0,2 ms je Bild ohne Ball |
 | Ballnetz (`vision/ball-net.ts`) | Sieht an den drei wahrscheinlichsten Stellen nach, ob dort ein unscharfer oder halb verdeckter Ball ist | `ball.onnx`, 327 KB | 1 bis 3 ms je Stelle |
+| Griff (`vision/grip-net.ts`) | Sieht, wie die Hand den Griff hält, und unterscheidet so Pinshot und Jet | `griff.onnx`, 173 KB | 1 bis 2,5 ms, fünfmal pro Sekunde |
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
@@ -374,7 +375,9 @@ flowchart TD
 
 **Ballnetz.** Es bekommt einen Ausschnitt von 96 × 96 Punkten, in dem der Ball immer 14 Punkte breit ist, und als vierte Ebene die Nähe zur eingestellten Ballfarbe. Es antwortet mit einer Karte von 24 × 24 Stellen und dem Wert „kein Ball“. Beides zusammen ergibt 100 %, das Netz kann also ablehnen.
 
-**Training.** Der verdeckte Ball lernt aus echten Spielen: Gemessene Bälle werden für 0,15 bis 12 s versteckt, der wahre Ort ist dann bekannt. Dazu kommen echte Lücken, bei denen der Ball später wieder auftaucht. Das Ballnetz lernt zu einem Drittel aus Simulatorbildern mit verdeckten und verwischten Bällen und zu zwei Dritteln aus Ausschnitten echter Aufnahmen, darunter gelbe Bälle und Bonzini-Tische. Die Aufnahmen bleiben auf dem Rechner.
+**Griff.** Liegt der Ball an einer Sturmstange, sieht das Netz fünfmal pro Sekunde das Ende ihres Griffs an: 96 × 64 Punkte, die Stange immer waagerecht mit dem Tisch rechts. Es unterscheidet Faust, offene Hand, Griff am Handgelenk, keine Hand und verdeckt. Vor einem Schuss mit geklemmtem Ball zählt der Mittelwert der letzten 1,3 s. Sind offene Hand oder Handgelenk wahrscheinlicher als alles andere zusammen, heißt der Schuss „Pinshot“ oder „Jet“, sonst bleibt es bei „Pin“. Gesichter oder Personen erkennt das Netz nicht.
+
+**Training.** Der verdeckte Ball lernt aus echten Spielen: Gemessene Bälle werden für 0,15 bis 12 s versteckt, der wahre Ort ist dann bekannt. Dazu kommen echte Lücken, bei denen der Ball später wieder auftaucht. Das Ballnetz lernt zu einem Drittel aus Simulatorbildern mit verdeckten und verwischten Bällen und zu zwei Dritteln aus Ausschnitten echter Aufnahmen, darunter gelbe Bälle und Bonzini-Tische. Der Griff lernt nur aus echten Ausschnitten, die von Hand beschriftet sind. Die Aufnahmen bleiben auf dem Rechner.
 
 ### Was die Zusatznetze bringen
 
@@ -399,11 +402,31 @@ Beide Netze zusammen in der ganzen Analyse, 13 Abschnitte von je 40 s:
 
 Bei langen Lücken liegt jede vierte Schätzung also deutlich daneben. Deshalb bleibt sie erkennbar und zählt nirgends. Die ausgelieferten Dateien haben alle Aufnahmen gesehen, die Zahlen stammen von den Fassungen, denen das jeweilige Video fehlte.
 
+Der Griff, geprüft an 113 Schüssen mit geklemmtem Ball, deren Videos beim Training des jeweiligen Netzes fehlten. Die Griffe sind von Hand abgelesen:
+
+| Wirklicher Griff | Schüsse | „Pinshot“ | „Jet“ | bleibt „Pin“ |
+|---|---|---|---|---|
+| Offene Hand (Pinshot) | 31 | 9 | 0 | 22 |
+| Handgelenk (Jet) | 25 | 0 | 11 | 14 |
+| Faust, verdeckt oder unklar | 57 | 0 | 0 | 57 |
+
+Alle 20 Namen stimmten. Die Grenze von 50 % ist an denselben Schüssen geprüft, neue Videos können etwas schlechter abschneiden. An älteren Schüssen aus der ganzen Analyse nannte das Netz sechs von 39 beim Namen, ebenfalls ohne Fehler. Zwei von drei Schüssen bleiben also „Pin“. Es fehlen noch Beispiele von mehr Spielern, vor allem für den Jet.
+
+### Geprüft und weggelassen
+
+Ein Netz kommt nur in die App, wenn es auf Videos besser ist, die beim Training fehlten.
+
+| Idee | Ergebnis |
+|---|---|
+| Figuren-Netz für Lage und Neigung | Die Lage trifft die Bilderkennung im Simulator schon auf 3 mm. Bei der Neigung war das Netz im Simulator viel besser (hochgeklappte Stangen zu 92 % statt 44 % erkannt), auf echten Bildern aber nicht: Von 112 Stangen, bei denen sich beide deutlich widersprachen, lag das Netz bei 57 richtig und die Bilderkennung bei 55. Ein zweites Training mit echten Bildern änderte daran nichts. |
+| Szenen-Wächter für Spiel, Pause, Wiederholung und Publikum | Unter 227 zufälligen Bildern aus 38 Videos, in denen die App einen Tisch meldet, war kein Publikum und kein Logo, nur fünf Überblendungen. Eine Wiederholung sieht im Einzelbild aus wie das Spiel. |
+| Ereignis-Netz für die Schussart | Die Regeln aus der Ballbahn erkennen 72 von 73 geklemmten Schüssen und halten 5 von 22 anderen zu Unrecht für geklemmt. Zieher, Schieber und Bande folgen aus der Bewegung. Offen war nur, wie die Hand den Griff hält. Das beantwortet das Griffnetz. |
+
 ### Einstellungen und Download
 
-Unter „Analyse“ › „Einstellungen“ › „Zusatznetze“ gibt es „Aus“, „Automatisch“ und „Alles“, unter „Erweitert“ einzelne Schalter. „Automatisch“ ist voreingestellt und lässt das Ballnetz weg, sobald ein Bild im Mittel länger als 33 ms dauert (`TOO_SLOW` in `net-runtime.ts`).
+Unter „Analyse“ › „Einstellungen“ › „Zusatznetze“ gibt es „Aus“, „Automatisch“ und „Alles“, unter „Erweitert“ einzelne Schalter. „Automatisch“ ist voreingestellt und lässt zuerst das Griffnetz weg, wenn ein Bild im Mittel länger als 28 ms dauert, ab 33 ms auch das Ballnetz (`TOO_SLOW` in `net-runtime.ts`).
 
-Die Dateien kommen mit der Tisch-KI, also erst nach Klick und Zustimmung. Wer die Tisch-KI schon früher geladen hat, wird einmal gefragt, ob er die Zusatznetze (rund 0,4 MB) nachladen möchte. Nichts davon geschieht von selbst.
+Die Dateien kommen mit der Tisch-KI, also erst nach Klick und Zustimmung. Wer die Tisch-KI schon früher geladen hat, wird einmal gefragt, ob er die Zusatznetze (rund 0,6 MB) nachladen möchte. Nichts davon geschieht von selbst.
 
 ## Training
 
