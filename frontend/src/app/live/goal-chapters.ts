@@ -22,7 +22,7 @@ export interface Pose {
   holding?: FrameResult['holding'];
   /** Original observation only. The replay's interpolated positions never add actions. */
   controlRod?: number;
-  action?: Pick<FrameResult, 'event' | 'goal'>;
+  action?: Pick<FrameResult, 'event' | 'goal' | 'counter'>;
   /** First figure along each rod, visibility bits, foot direction. */
   rods: [number, number, number][];
 }
@@ -96,7 +96,10 @@ export function framePose(result: FrameResult, time: number): Pose {
     interrupted: !!(result.outsideView || result.goal || result.event || result.departure),
     speed: result.speed,
     controlRod: result.lanes?.rod.index,
-    action: result.event || result.goal ? {event: result.event, goal: result.goal} : undefined,
+    action:
+      result.event || result.goal || result.counter
+        ? {event: result.event, goal: result.goal, counter: result.counter}
+        : undefined,
     pin,
     holding: result.holding,
     rods: result.rods.map((r) => [

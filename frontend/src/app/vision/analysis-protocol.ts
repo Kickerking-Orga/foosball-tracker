@@ -17,7 +17,15 @@ export interface AnalyzerSetup {
 /** Messages to the analysis worker. `generation` tells results of an older setup apart. */
 export type ToAnalysis =
   | { type: 'setup'; generation: number; profile: TableProfile; setup: AnalyzerSetup | null }
-  | { type: 'frame'; generation: number; bitmap: ImageBitmap; time: number; measure: boolean }
+  | {
+      type: 'frame';
+      generation: number;
+      bitmap: ImageBitmap;
+      /** Now and then the same picture in its original resolution, for the score counters. */
+      original?: ImageBitmap;
+      time: number;
+      measure: boolean;
+    }
   | { type: 'locate'; profile: TableProfile; frame: ImageData };
 
 export type FromAnalysis =

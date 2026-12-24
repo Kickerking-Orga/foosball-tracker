@@ -35,6 +35,7 @@ import {
 import {floorCorners} from './rod-calibration';
 import {findBestPositions, type PositionAnalysis} from './positions';
 import {DEFAULT_SHOT_OPTIONS, ShotDetector, type ShotEvent} from './shot-detector';
+import type {CounterEvent} from './bead-counter';
 import {shotLine, shotStyle, type BallSample} from './shot-style';
 import {attackDirection, goalMouth, markingPath, type TableProfile, type Team} from './table';
 
@@ -94,6 +95,8 @@ export interface FrameResult {
   estimatedPin?: boolean;
   /** Inferred continuation behind a rod, separate from a measured ball or a front pin. */
   coveredBall?: boolean;
+  /** A score counter shows a new number. */
+  counter?: CounterEvent | null;
   /** A display-only reconstruction must never contribute to possession or a block. */
   reconstructed?: boolean;
   /** First motion streak of a newly confirmed departure, for the display buffer only. */

@@ -13,6 +13,7 @@ import {Icon} from '../shared/icon';
 import {LIVE_PROFILE} from './examples';
 import type {Calibration} from '../vision/calibration';
 import type {FrameResult} from '../vision/frame-analyzer';
+import type {Team} from '../vision/table';
 import {DEFAULT_APPEARANCE} from './table-renderer';
 import {LIVE_MOTION_MAX_DELAY, LiveMotion} from './live-motion';
 import type {VideoIndex} from './video-index';
@@ -130,6 +131,8 @@ export class LiveTable {
   readonly index = input<VideoIndex | null>(null);
   readonly goal = input<GoalChapter | null>(null);
   readonly factor = input(1);
+  /** Goals of the current set, shown by the beads. */
+  readonly goals = input<Record<Team, number>>();
   private readonly playback = computed(() => {
     const goal = this.goal();
     return goal ? replayMotion(goal, this.profile, this.factor()) : null;
@@ -159,7 +162,7 @@ export class LiveTable {
     });
     effect(() => {
       this.table.view();
-      if (this.last) this.table.renderSituation(this.last, this.renderColors());
+      if (this.last) this.table.renderSituation(this.last, this.renderColors(), this.goals());
     });
     inject(DestroyRef).onDestroy(() => {
       this.reset();
@@ -236,7 +239,7 @@ export class LiveTable {
   }
   private draw(pose: Situation): void {
     this.last = pose;
-    this.table.renderSituation(pose, this.renderColors());
+    this.table.renderSituation(pose, this.renderColors(), this.goals());
   }
 
   protected viewName(): string {

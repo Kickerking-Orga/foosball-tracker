@@ -4,6 +4,7 @@ import type {TableProfile} from '../vision/table';
 import {MatchStats, relativeFrame} from './match-stats';
 import {indexedMotion, restoreRods} from './goal-review';
 import {PoseTrack} from './pose-track';
+import type {TimedCounter} from './score-keeper';
 import {signal} from '@angular/core';
 import type {FrameResult} from '../vision/frame-analyzer';
 import {
@@ -39,6 +40,8 @@ export class VideoIndex {
   private request: ScanRequest | null = null;
   private context: Pose[] = [];
   private readonly track = new PoseTrack();
+  /** What the score counters at the table showed (stream time, s). */
+  readonly counters: TimedCounter[] = [];
   private motion: {
     block: number;
     through: number;
@@ -87,6 +90,7 @@ export class VideoIndex {
         straightOpen: false,
         goal: p.action?.goal ?? null,
         event: p.action?.event ?? null,
+        counter: p.action?.counter,
       };
     });
   }
@@ -217,6 +221,9 @@ export class VideoIndex {
               // A block built at the head of the scan may have lacked future frames.
               if (this.motion && this.track.end < this.motion.through) this.motion = null;
               this.track.append(message.poses);
+              for (const {action, time} of message.poses)
+                if (action?.counter)
+                  this.counters.push({...action.counter, time: time / data.factor});
             }
             if (message.teams) {
               this.teams.set(message.teams);
@@ -264,6 +271,7 @@ export class VideoIndex {
       if (result.time - this.progress() > 0.2) this.progress.set(result.time);
     }
     this.stats?.add(result);
+    if (result.counter) this.counters.push({...result.counter, time: result.time});
     const goal = this.collector?.push(result);
     if (goal) this.insert(goal, false);
     if (this.origin === null && (goal || result.event || result.time - this.lastSnapshot >= 2)) {
@@ -341,6 +349,7 @@ export class VideoIndex {
     this.stats = null;
     this.status.set('idle');
     this.goals.set([]);
+    this.counters.length = 0;
     this.omitted.set([]);
     this.progress.set(0);
     this.frames.set(0);

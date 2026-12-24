@@ -1,5 +1,7 @@
 import {swapSides, type Calibration} from './calibration';
 import {luminance, type FrameData} from './color';
+import {CounterReader} from './bead-counter';
+import type {Detail} from './detail';
 import {FrameAnalyzer, outsideView, type FrameResult, type TableProjection} from './frame-analyzer';
 import {distance, insideConvexPolygon, type Point} from './geometry';
 import type {LaneOptions} from './lanes';
@@ -124,6 +126,7 @@ export class CameraAnalyzer {
   private current: View | null;
   private nextId = 1;
   private lastLook: number | null = null;
+  private readonly counters: CounterReader | null;
   private differs = 0;
   private lastGoal: {team: Team; time: number; view: View} | null = null;
   private asked: {picture: Picture; time: number} | null = null;
@@ -140,6 +143,7 @@ export class CameraAnalyzer {
     private readonly net: () => TableNet | null,
   ) {
     this.aspect = width / height;
+    this.counters = profile.counter ? new CounterReader(profile.counter, profile) : null;
     this.current = {...this.view(base, 0), read: null};
     this.views = [this.current];
   }
@@ -149,7 +153,18 @@ export class CameraAnalyzer {
     return (this.current ?? this.views[0]).analyzer.camera;
   }
 
-  async process(frame: FrameData, time: number, measure = false): Promise<FrameResult> {
+  /** Whether the next picture should also come in its original resolution, for the score counters. */
+  wantsDetail(time: number): boolean {
+    return !!this.counters?.due(time);
+  }
+
+  /** @param detail the same picture in its original resolution */
+  async process(
+    frame: FrameData,
+    time: number,
+    measure = false,
+    detail?: Detail,
+  ): Promise<FrameResult> {
     const before = this.current;
     const last = this.lastLook;
     if (
@@ -161,11 +176,14 @@ export class CameraAnalyzer {
     )
       await this.look(frame, time);
     // The first frame of another camera must not continue the movement seen by the last one.
-    if (!this.current || (before && before !== this.current)) return outsideView(this.profile, time);
+    if (!this.current || (before && before !== this.current))
+      return outsideView(this.profile, time);
     const {id, calibration, analyzer} = this.current;
     const result = analyzer.process(frame, time, measure);
     if (result.event?.rod && this.repeated(result.event.rod.team, time)) result.event = null;
     if (result.goal && this.repeated(result.goal, time)) result.goal = null;
+    if (detail && this.wantsDetail(time) && !result.outsideView)
+      result.counter = this.counters!.read(detail, frame, analyzer.camera, id, time);
     if (result.goal) this.lastGoal = {team: result.goal, time, view: this.current};
     return id ? {...result, view: {id, calibration}} : result;
   }

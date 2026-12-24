@@ -16,6 +16,35 @@ Bei durchgehender Wiedergabe einer voranalysierten Datei werden für die Spielbe
 
 Liegt ein weißer Ball schon zu Beginn teilweise verdeckt zwischen Stange und Feldlinie, kann ein wiederholt sichtbarer heller Rand auf die Angriffszone hinweisen. Bei einem farbigen Ball mit gespeicherter Farbprobe gilt das jederzeit für den Rand neben einer Stange. Dafür sind drei aufeinanderfolgende Beobachtungen nötig. Die App darf damit die Abwehrbewegung beschreiben. Aus der Schätzung allein darf sie keine Ballkontrolle, keinen Pass und keinen Schuss ableiten.
 
+## Tore und Sätze vom Zählwerk
+
+Nach einem Tor schiebt der Spieler am Tischende eine Perle weiter. Diese Zählwerke liest die App etwa einmal pro Sekunde in der vollen Auflösung des Videos mit. So zählen auch Tore, die im Bild niemand sah, und ein neuer Satz beginnt von selbst.
+
+- **Ein Tor zählt einmal.** Hat die Bildauswertung das Tor schon gezählt, bestätigt die Perle es nur. Zeigt das Zählwerk genau ein Tor mehr als der Spielstand, kommt es dazu. Ein nur am Zählwerk gelesenes Tor hat keine Szene und keinen Schuss, es fehlt daher in der Schuss-Statistik.
+- **Satzende** heißt, dass alle Perlen einer Seite zurückgeschoben wurden. Schiebt auch das andere Team kurz danach zurück, bleibt es bei einem Satzende. Eine feste Torzahl pro Satz gibt es nicht. Von Hand geht es mit **Satz beenden**.
+- **Bei Widerspruch fragt die App.** „Das Zählwerk zeigt 4 Tore für Heim“ lässt sich übernehmen oder ablehnen. Danach rechnet die App mit dem gemerkten Unterschied weiter. Korrekturen von Hand gehen vor.
+- **Mit Sätzen zählt der Spielstand die gewonnenen Sätze**, die Tore stehen je Satz darunter („5:3, 2:5“). In der Spielansicht kannst du sie ändern. Haben die Teams zwischen den Sätzen die Tischseite gewechselt, tauscht **Seiten gewechselt** die Tore der beendeten Sätze. Spiele ohne Sätze und ältere Spiele bleiben beim Torstand.
+
+Ein Wert gilt erst, wenn ihn mehrere Lesungen nacheinander zeigen. Verdeckt eine Hand das Zählwerk oder hängt eine Perle auf halbem Weg, wartet die App. Sie vertraut einem Zählwerk erst, sobald sie eine volle Seite gesehen hat, also am Satzanfang oder nach dem ersten Satzende. Bis dahin und bei unlesbarem Zählwerk zählen die im Bild erkannten Tore wie bisher.
+
+Position und Perlenmaße stehen als `counter` im Profil des Tischs (`tournament-tables.ts`, `active-table.ts`), gelesen wird in `vision/bead-counter.ts`, gezählt in `live/score-keeper.ts`. Ein Netz ist dafür nicht nötig. Maße und Schwellen entstanden an 18 Turniervideos. Danach wurde einmal an fünf weiteren Spielen geprüft, die beim Bau niemand angesehen hatte, je etwa 17 Minuten lang:
+
+| Tisch | Spiele | Torwechsel gelesen | Satzenden erkannt | falsche Zahl |
+|---|---|---|---|---|
+| Leonhart | 2 | 33 von 34 | 3 von 3 | 0 |
+| Garlando | 1 | 14 von 14 | 1 von 1 | 0 |
+| Bonzini | 2 | 29 von 37 | 4 von 4 | 0 |
+
+Verglichen wurde mit dem eingeblendeten Spielstand. Wo er fehlte oder erst später umsprang, zählte der Blick auf die Perlen im Bild. Die acht verpassten Wechsel am Bonzini gehören zu einem hinteren Zählwerk, das die App in diesem Spiel nicht lesen konnte und deshalb nicht verwendete.
+
+Grenzen:
+
+- Am Tornado sind Perlen und Pfosten beide schwarz. In den Testvideos blieb das Zählwerk unlesbar, dort zählen nur die im Bild erkannten Tore. Für Ullrich, Fireball und ältere Bonzini mit beiden Teams auf einer Stange gilt dasselbe.
+- Zeigt die Übertragung nach dem Satz alte Szenen, sind darin auch alte Perlenstände zu sehen. Sobald die Perlen wieder auf null stehen, setzt die App die Tore innerhalb von 90 Sekunden nach dem Satzende zurück.
+- Das letzte Tor eines Satzes schieben viele Spieler nicht mehr. Hat es auch die Bildauswertung nicht erkannt, fehlt es im Satzergebnis und lässt sich dort nachtragen.
+
+Eine Lesung beider Zählwerke dauert 10 bis 25 ms, einmal pro Sekunde.
+
 ## Angriffsfolgen lesen
 
 Ein Aufbau beginnt mit einem bestätigten Pass. Die Ansicht gruppiert nach erster Route und Aufstellung. Sie zählt pro Aufbau die erreichten Stufen, auch bei mehreren Versuchen derselben Reihe. So kannst du unterscheiden, ob bereits die Übergabe aus der Abwehr scheitert oder nach der Annahme auf der Drei der Abschluss fehlt.

@@ -6,6 +6,7 @@ import {bridgeHeldBall} from './held-ball';
 import {ShaftHold, SHAFT_WINDOW} from './shaft-hold';
 import {MatchStats} from './match-stats';
 import {CameraAnalyzer} from '../vision/camera-analyzer';
+import {detailOf} from '../vision/detail';
 import {loadTableNet, tableNet} from '../vision/net-runtime';
 import {analysisImageQuality} from '../vision/color';
 import {DEFAULT_LANE_OPTIONS} from '../vision/lanes';
@@ -62,6 +63,9 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       },
       data.follow ? tableNet : () => null,
     );
+    // The score counters need the original resolution, about once per second.
+    const original = new OffscreenCanvas(track.displayWidth, track.displayHeight);
+    const sharp = data.statsOnly ? null : original.getContext('2d');
     const shaft = new ShaftHold(profile, analyzer.camera, factor);
     const goals = new GoalCollector(factor, profile, shaft);
     const stats = new MatchStats(profile, data.training);
@@ -76,8 +80,10 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
     const to = target === undefined ? undefined : target + SHAFT_WINDOW * factor;
     for await (const sample of new VideoSampleSink(track).samples(from, to)) {
       const time = sample.timestamp;
+      const detailed = sharp && analyzer.wantsDetail(time / factor);
       try {
         sample.draw(context, 0, 0, width, height);
+        if (detailed) sample.draw(sharp, 0, 0, original.width, original.height);
       } finally {
         sample.close();
       }
@@ -87,6 +93,8 @@ addEventListener('message', async ({data}: MessageEvent<ScanRequest | Control>) 
       const result = await analyzer.process(
         context.getImageData(0, 0, width, height),
         time / factor,
+        false,
+        detailed ? detailOf(original) : undefined,
       );
       shaft.projection = analyzer.camera;
       if (data.statsOnly) {

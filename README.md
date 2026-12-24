@@ -16,7 +16,7 @@ mit ihren Stärken und Schwächen.
 - **Spielanalyse** (Tab „Spiel aufnehmen“, live oder per Video): Spieler je Position zuordnen (2 gegen 2: Stürmer und
   Abwehr je Team; 1 gegen 1), beobachten, speichern. Beide Teams werden gleichzeitig erfasst: Schüsse
   aller Stangen (Ziel-Drittel, Schussart, Tempo, Tor), Vorwärtspässe, Torwart-Muster und Lücken.
-  Erkannte Tore zählen für das Ergebnis.
+  Erkannte Tore zählen für das Ergebnis, ebenso [Tore und Sätze vom Zählwerk](docs/spielanalyse.md#tore-und-sätze-vom-zählwerk) am Tisch.
 - **Spiele** (eigene Seite): alle analysierten Spiele mit Ergebnis, Aufstellung (nachträglich änderbar),
   Statistik beider Teams und den darin erkannten Stärken und Schwächen.
 - **Spieler** (eigene Seite): Statistik je Spieler aus allen seinen Spielen – nur aus den Stangen, die er
@@ -65,6 +65,7 @@ mit ihren Stärken und Schwächen.
 | `lanes.ts`, `positions.ts`      | Offene Korridore (eigene und gegnerische Figuren blockieren) und beste Ballposition entlang der Stange                                                                                                                                                                                                                                                          |
 | `scouting.ts`                   | Beobachtung eines Teams: Torwart-Muster, Lücken, Vorwärtspässe, Schüsse aller Stangen. Rohzählungen addierbar und je Spieler auf seine Stangen zuschneidbar                                                                                                                                                                                                       |
 | `shot-detector.ts`              | Schüsse/Pässe aus schnellen Ballbewegungen, Geschwindigkeit = Strecke / Zeit der Bewegung                                                                                                                                                                                                                                                                       |
+| `bead-counter.ts`               | Liest die Zählwerke an den Tischenden: sucht die Perlen im vollen Bild und meldet neue Torzahlen und das Zurückschieben am Satzende |
 | `frame-analyzer.ts`             | Verbindet alles pro Videoframe                                                                                                                                                                                                                                                                                                                                  |
 
 ## Offline-Modus und Synchronisation
@@ -518,7 +519,7 @@ speichert die Datei (MP4, sonst WebM).
 **Spielanalyse (Tab „Spiel aufnehmen“):** Titel eingeben, „2 gegen 2“ oder „1 gegen 1“ wählen und die Spieler den
 Positionen zuordnen (offen lassen geht auch; neue Spieler direkt hier anlegen). Video laden (kalibriert sich
 selbst) oder live filmen, „Beobachten“. Danach schrumpfen Titel und Aufstellung auf eine Zeile („Aufstellung ändern“ öffnet sie wieder), und die Markierungen erscheinen. Erkannte Tore zählen für das
-Ergebnis, ± korrigiert es. „Spiel
+Ergebnis, ± korrigiert es. Verschieben die Spieler am Tisch die Perlen des Zählwerks, zählt die App [Tore und Sätze](docs/spielanalyse.md#tore-und-sätze-vom-zählwerk) mit. „Spiel
 speichern“ legt das Spiel an und notiert bei jedem zugeordneten Spieler, was das Spiel über ihn zeigt; wer
 das nächste Video lädt, speichert das laufende Spiel automatisch. Läuft ein Video von vorn, pausiert die
 Beobachtung, damit nichts doppelt zählt; Schüsse und Tore zählen auch beim Hin- und Herspulen nur einmal. *Positionswechsel* (2 gegen 2): Tauschen Stürmer und Abwehr eines Teams, „Heim tauscht“ bzw.

@@ -1,12 +1,13 @@
 import {SourceRecorder} from './source-recorder';
 import {signal} from '@angular/core';
-import type {GameData, GameFormat, GameLineup, GameVideo, StoredGame} from '../core/models';
+import type {Game, GameData, GameFormat, GameLineup, GameVideo, StoredGame} from '../core/models';
 import type {ScoutingStore} from '../core/scouting-store';
 import {gameNotes} from '../players/insights';
 import {TABLE} from '../vision/active-table';
 import type {GameAnalysis} from './game-analysis';
 import {videoKey} from './live-storage';
 import {gameGoals} from './match-stats';
+import {tally} from './score-keeper';
 import type {VideoIndex} from './video-index';
 
 interface Recording {
@@ -15,6 +16,7 @@ interface Recording {
   format: GameFormat;
   lineup: GameLineup;
   data: GameData;
+  score: Pick<Game, 'scoreHome' | 'scoreAway'>;
 }
 
 function selectedLineup(game: GameAnalysis) {
@@ -22,13 +24,6 @@ function selectedLineup(game: GameAnalysis) {
   return game.format() === '1v1'
     ? {...selected, homeDefenseId: selected.homeAttackId, awayDefenseId: selected.awayAttackId}
     : selected;
-}
-
-function score(goals: NonNullable<GameData['goals']>) {
-  return {
-    scoreHome: goals.filter((g) => g.team === 'home').length,
-    scoreAway: goals.filter((g) => g.team === 'away').length,
-  };
 }
 
 export function videoSnapshot(
@@ -43,13 +38,16 @@ export function videoSnapshot(
   const teams = index.snapshot();
   if (!teams) throw new Error('Die Analyse ist noch nicht bereit.');
   const goals = gameGoals(index.goals(), factor);
+  const {sets, ...score} = tally(goals, index.counters);
   return {
     title: game.title().trim().slice(0, 200) || 'Spiel',
     format,
     lineup,
+    score,
     data: {
       teams,
       goals,
+      sets,
       start: 0,
       video: {name: '', key: '', slowMotion: factor, duration, coverage},
     },
@@ -145,13 +143,15 @@ export class MatchVideo {
     if (this.saving() || index.status() !== 'done' || !teams || video?.coverage !== 'partial')
       return;
     const goals = gameGoals(index.goals(), factor);
+    const {sets, ...score} = tally(goals, index.counters);
     const data: GameData = {
       ...saved.data,
       teams,
       goals,
+      sets,
       video: {...video, slowMotion: factor, coverage: 'complete'},
     };
-    await this.update(saved, () => this.store.reviseGame(saved.id, data, score(goals)));
+    await this.update(saved, () => this.store.reviseGame(saved.id, data, score));
   }
 
   private async update(saved: StoredGame, write: () => Promise<void>) {
@@ -186,9 +186,8 @@ export class MatchVideo {
 
   private async save(record: Recording, session: number) {
     this.saving.set(true);
-    const {file, title, lineup, format, data} = record;
+    const {file, title, lineup, format, data, score} = record;
     data.video = {...data.video!, key: videoKey(file), name: file.name};
-    const goals = data.goals!;
     try {
       const saved = await this.store.saveGame(
         {
@@ -197,7 +196,7 @@ export class MatchVideo {
           format,
           data,
           playedAt: new Date().toISOString(),
-          ...score(goals),
+          ...score,
         },
         gameNotes({...lineup, data}, this.profile),
         file,

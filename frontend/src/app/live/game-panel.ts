@@ -5,6 +5,7 @@ import type {GameFormat, GameLineup, PlayerPosition} from '../core/models';
 import {ScoutingStore} from '../core/scouting-store';
 import {POSITION_LABELS} from '../players/player-summary';
 import {Icon} from '../shared/icon';
+import {SetScores} from '../shared/set-scores';
 import {TEAM_LABELS, type TableProfile, type Team} from '../vision/table';
 import {saveAnalysedGame, type GameAnalysis} from './game-analysis';
 import {ScoutingReportView, type ScoutingView} from './scouting-report-view';
@@ -22,7 +23,7 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
  */
 @Component({
              selector: 'app-game-panel',
-             imports: [RouterLink, Icon, ScoutingReportView, ShotStatistics],
+             imports: [RouterLink, Icon, ScoutingReportView, SetScores, ShotStatistics],
              template: `
                @let game = analysis();
                <section class="card stack">
@@ -165,6 +166,20 @@ const FORMAT_LABELS: Record<GameFormat, string> = {'2v2': '2 gegen 2', '1v1': '1
                      }
                    }
                  </div>
+                 @if (game.result().sets.length) {
+                   <app-set-scores [sets]="game.result().sets" (changed)="game.changeSets($event)"/>
+                 }
+                 @if (game.result().conflict; as conflict) {
+                   <p class="hint small" role="status">
+                     Das Zählwerk zeigt {{ conflict.shown }} {{ conflict.shown === 1 ? 'Tor' : 'Tore' }} für
+                     {{ teamLabels[conflict.team] }}.
+                     <button type="button" class="link" (click)="game.settle(true)">Übernehmen</button>
+                     <button type="button" class="link" (click)="game.settle(false)">Spielstand behalten</button>
+                   </p>
+                 }
+                 @if (game.score().home + game.score().away) {
+                   <button type="button" class="link small" (click)="game.endSet()">Satz beenden</button>
+                 }
                  <p class="muted small">
                    Erkannte Tore zählen automatisch. Beobachtet: {{ observed() }} ·
                    {{ game.shots.shots().length }} Schüsse ·

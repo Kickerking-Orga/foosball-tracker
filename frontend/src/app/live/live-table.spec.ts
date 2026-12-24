@@ -82,7 +82,7 @@ describe('paused 3D playback', () => {
       sample.mockReturnValue(pose);
       fixture.componentInstance.show(corrected);
       expect(sample).toHaveBeenLastCalledWith(12);
-      expect(render).toHaveBeenLastCalledWith(pose, calibration);
+      expect(render).toHaveBeenLastCalledWith(pose, calibration, undefined);
       expect(render.mock.lastCall![0].tilts![4]).not.toBe(0);
 
       // An active replay has its own confirmed flight, even if the global scan has a different pose.

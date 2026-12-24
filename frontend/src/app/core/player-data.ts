@@ -10,6 +10,7 @@ import type {
   Game,
   GameData,
   GameLineup,
+  GameSet,
   PlayerNote,
   ScoutedPlayer,
   ScoutingRecording,
@@ -43,6 +44,8 @@ export interface PlayerExport {
     positions: PlayedPositions;
     scoreHome: number;
     scoreAway: number;
+    /** With sets, the score above counts the won ones. */
+    sets?: GameSet[];
     /** Only the counts of the rods the player played, not those of the others. */
     counts: ScoutingData;
     markers: { time: number; label: string }[];
@@ -244,6 +247,7 @@ export function playerExport(
           positions,
           scoreHome: game.scoreHome,
           scoreAway: game.scoreAway,
+          sets: game.data.sets,
           counts:
             playerCounts(game, player.id)?.own ?? slicePositions(game.data.teams[team], positions),
           markers: markers.map(({time, label}) => ({time, label})),

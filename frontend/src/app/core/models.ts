@@ -89,6 +89,10 @@ export interface GameData {
   video?: GameVideo;
   /** Recognised goals, at stream time (s). */
   goals?: { team: Team; time: number }[];
+  /**
+   * Finished sets in order. The score of the game then counts won sets, without them it counts goals.
+   */
+  sets?: GameSet[];
   /** Moments marked by hand while observing. */
   markers?: GameMarker[];
   /** Stream time the observation began (s): the zero of the scene clock of a live game. */
@@ -98,6 +102,13 @@ export interface GameData {
    * them up). Missing if nobody swapped.
    */
   segments?: GameSegment[];
+}
+
+/** Goals of a set and when it ended (stream time, s). */
+export interface GameSet {
+  home: number;
+  away: number;
+  time: number;
 }
 
 /** A stretch of a game between position swaps. */

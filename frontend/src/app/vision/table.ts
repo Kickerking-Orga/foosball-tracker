@@ -50,6 +50,30 @@ export interface CabinetShape {
   farEndOverhang: number;
 }
 
+/**
+ * A score counter seen by somebody who stands at that end of the table and looks at it (mm):
+ * beads on a bar. `x` runs along the cabinet from left to right, `y` away from the field.
+ */
+export interface CounterShape {
+  /** Axis of the bar above the field, its distance from it, and the half height that is compared. */
+  z: number;
+  y: number;
+  half: number;
+  /** The beads slide between these two stops. */
+  left: number;
+  right: number;
+  bead: number;
+  /** Beads of one colour, from left to right. */
+  groups: readonly number[];
+  /**
+   * How far it may be from here at most, sideways (mm) and in size. Short if the stops look like
+   * beads, as one bead more would fit nearly as well.
+   */
+  reach?: readonly [number, number];
+  /** Parts beside the bar that look like one of the groups: from, to, group. */
+  fixed?: readonly [number, number, number][];
+}
+
 export interface TableProfile {
   name: string;
   length: number;
@@ -71,6 +95,8 @@ export interface TableProfile {
   /** A coloured emblem in the middle of the field reaches this far (mm). */
   emblemRadius?: number;
   cabinet: CabinetShape;
+  /** The score counters at both ends, if their beads can be read. */
+  counter?: CounterShape;
 }
 
 export type FieldMarking =

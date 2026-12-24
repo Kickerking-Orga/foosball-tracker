@@ -1,5 +1,6 @@
 import type {AnalyzerSetup, FromAnalysis, ToAnalysis} from '../vision/analysis-protocol';
 import {analysisImageQuality} from '../vision/color';
+import {COUNTER_INTERVAL} from '../vision/bead-counter';
 import {CameraAnalyzer} from '../vision/camera-analyzer';
 import type {FrameResult} from '../vision/frame-analyzer';
 import {loadTableNet, tableNet} from '../vision/net-runtime';
@@ -23,6 +24,8 @@ export class AnalysisClient {
                                            : null;
   private generation = 0;
   private busy = false;
+  /** Time of the last picture sent in its original resolution. */
+  private originalAt = -Infinity;
   private quality: 'medium' | 'low' = 'low';
   private pending: ((result: FrameResult | null) => void) | null = null;
   /** Answered in this order. */
@@ -110,18 +113,27 @@ export class AnalysisClient {
           measure,
         );
       }
-      const bitmap = await createImageBitmap(source, {
-        resizeWidth: width,
-        resizeHeight: height,
-        resizeQuality: this.quality,
-      });
+      const due = !!this.profile.counter && Math.abs(time - this.originalAt) >= COUNTER_INTERVAL;
+      if (due) this.originalAt = time;
+      const [bitmap, original] = await Promise.all([
+        createImageBitmap(source, {
+          resizeWidth: width,
+          resizeHeight: height,
+          resizeQuality: this.quality,
+        }),
+        due ? createImageBitmap(source) : undefined,
+      ]);
       if (generation !== this.generation) {
         bitmap.close();
+        original?.close();
         return null;
       }
       return await new Promise<FrameResult | null>((resolve) => {
         this.pending = resolve;
-        this.post({type: 'frame', generation, bitmap, time, measure}, [bitmap]);
+        this.post(
+          {type: 'frame', generation, bitmap, original, time, measure},
+          original ? [bitmap, original] : [bitmap],
+        );
       });
     }
     finally {

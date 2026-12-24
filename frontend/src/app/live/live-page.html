@@ -456,6 +456,7 @@
               "
               [aspect]="aspect()"
               [calibration]="activeCalibration()!"
+              [goals]="game.active() ? game.score() : undefined"
             />
           }
         </div>
