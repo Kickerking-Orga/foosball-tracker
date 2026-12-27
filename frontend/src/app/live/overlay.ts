@@ -181,7 +181,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput):
     trail.map(ballPx).forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.stroke();
   }
-  const ball = result.ball ?? result.tracked;
+  // A confirmed alternative replaces a doubtful circle only in the overlay.
+  const ball = result.ball && result.guess ? null : result.ball ?? result.tracked;
   if (ball) {
     const p = ballPx(ball);
     if (showDetectionCircles) {

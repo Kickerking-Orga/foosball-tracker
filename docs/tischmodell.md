@@ -253,7 +253,7 @@ Das kleine Modell braucht heute rund 70 % der Zeit des mittleren. Ein Kern reich
 
 **Voraussetzungen.** Nötig sind WebAssembly mit SIMD und ein Web Worker. WebGPU ist freiwillig. Mehrere Kerne stehen erst zur Verfügung, wenn der Server die Kopfzeilen `Cross-Origin-Opener-Policy: same-origin` und `Cross-Origin-Embedder-Policy: require-corp` sendet. Das tut er derzeit nicht. Die App rechnet deshalb mit einem Kern.
 
-**Download.** Zum Modell kommt einmalig die Laufzeit [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html), zusammen rund 4,4 MB, und die [Zusatznetze](#zusatznetze) mit rund 0,6 MB. Die App lädt nichts davon von selbst. Erst wer „Mit KI erkennen“ antippt und im Dialog zustimmt, startet den Download. Die Dateien liegen danach im Cache des Browsers und funktionieren offline. Unter „Mehr“ › „Tisch-KI“ lassen sie sich wieder entfernen. `pack-runtime.mjs` packt die Laufzeit vor dem Bau mit gzip, damit es nicht vom Server abhängt, ob 3,8 oder 15 MB übertragen werden. Nach einem Austausch des Modells muss die Versionsnummer in `MODEL` (`net-runtime.ts`) steigen, dann holen Geräte mit Zustimmung die neue Datei.
+**Download.** Zum Modell kommt einmalig die Laufzeit [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html), zusammen rund 4,4 MB, und die [Zusatznetze](#zusatznetze) mit rund 0,6 MB. Die App lädt nichts davon von selbst. Erst wer „Mit KI erkennen“ antippt und im Dialog zustimmt, startet den Download. Die Dateien liegen danach im Cache des Browsers und funktionieren offline. Unter „Mehr“ › „Tisch-KI“ lassen sie sich wieder entfernen. `pack-runtime.mjs` packt die Laufzeit vor dem Bau mit gzip, damit es nicht vom Server abhängt, ob 3,8 oder 15 MB übertragen werden. Nach einem Austausch muss die Versionsnummer in `MODEL` oder bei den Zusatznetzen in `HELPERS` (`net-runtime.ts`) steigen, dann holen Geräte mit Zustimmung die neue Datei.
 
 **Handys.** Dort ist noch nichts gemessen. Ein aktuelles Spitzengerät dürfte auf einem Kern ähnlich schnell sein wie der Laptop, ein Mittelklassegerät zwei- bis dreimal langsamer. Für das kleine Modell wären das grob 25 bis 80 ms je Kamerawechsel.
 
@@ -348,36 +348,54 @@ Der verbleibende Fehler ist ein Tisch von Fireball, der als Leonhart durchgeht. 
 
 ## Zusatznetze
 
-Neben dem Tischnetz gibt es kleine Netze, die nur ergänzen, was die Bilderkennung nicht misst. Ohne sie läuft alles wie bisher.
+Neben dem Tischnetz gibt es kleine Netze für Ball und Griff. Sie ergänzen fehlende Orte, prüfen Ballmessungen und streichen falsche Tore. Ohne sie läuft die Bilderkennung wie bisher.
 
 | Netz | Aufgabe | Datei | Dauer |
 |---|---|---|---|
 | Verdeckter Ball (`vision/hidden-ball.ts`) | Schätzt aus Ballweg und Stangen, bei welcher Figur der Ball liegt, solange ihn niemand sieht | `verdeckt.onnx`, 64 KB | 0,5 ms je Bild ohne Ball |
-| Ballnetz (`vision/ball-net.ts`) | Sieht an den drei wahrscheinlichsten Stellen nach, ob dort ein unscharfer oder halb verdeckter Ball ist | `ball.onnx`, 327 KB | 3 ms je Stelle |
+| Ballnetz (`vision/ball-net.ts`) | Prüft Messungen und Tore und sucht bei fehlendem Ball an bis zu drei Stellen je Bild | `ball.onnx`, 327 KB | 3 ms je Stelle |
 | Griff (`vision/grip-net.ts`) | Sieht, wie die Hand den Griff hält, und unterscheidet so Pinshot und Jet | `griff.onnx`, 173 KB | 1 bis 2 ms, fünfmal pro Sekunde |
 
 ```mermaid
 %%{init: {"flowchart": {"wrappingWidth": 340}}}%%
 flowchart TD
     M{"Ball gemessen?"} -- "ja" --> W["Weg und Stangen merken"]
-    M -- "nein" --> H["Verdeckter Ball:<br/>56 Plätze bewerten"]
-    H --> B["Ballnetz: die drei besten<br/>Stellen im Bild ansehen"]
-    B --> S{"Ball dort zu sehen?"}
+    W --> R{"Zweimal am Messort<br/>keinen Ball gefunden?"}
+    R -- "ja" --> V["Einen anderen Ort suchen<br/>und zweimal bestätigen"]
+    V -- "bestätigt" --> D["Anderen Ort anzeigen"]
+    R -- "ja, viermal" --> X["Stelle 5 s lang ignorieren"]
+    M -- "nein" --> K{"Kanten eines<br/>verdeckten Balls?"}
+    K -- "ja" --> B
+    K -- "nein" --> H["Verdeckter Ball:<br/>56 Plätze bewerten"]
+    H --> B["Ballnetz: letzte und vermutete<br/>Stellen ansehen, sonst reihum<br/>das übrige Feld"]
+    B --> S{"Ball zu sehen?"}
     S -- "ja" --> A["Stelle anzeigen,<br/>dort weitersuchen"]
-    S -- "nein" --> P{"Ein Platz mindestens<br/>50 % wahrscheinlich?"}
+    S -- "nein" --> P{"Kanten gefunden oder<br/>ein Platz mindestens<br/>50 % wahrscheinlich?"}
     P -- "ja" --> A
     P -- "nein" --> N["Nichts anzeigen"]
 ```
 
-**Nur Anzeige.** Der geschätzte Ort steht in `FrameResult.guess`. 3D-Ansicht und Wiederholung zeigen ihn durchscheinend, das Livebild mit „≈“. Er zählt nicht als Messung und geht weder in Ballbesitz, Tore, Abwehr noch in Statistiken ein.
+**Was die Netze ändern dürfen.** Ein geschätzter Ort steht in `FrameResult.guess` und dient nur der Anzeige. 3D-Ansicht und Wiederholung zeigen ihn durchscheinend, das Livebild mit „≈“. Er zählt nicht als Messung und erzeugt weder Ballbesitz noch Tore, Abwehr oder Statistik. Das Ballnetz darf aber etwas wegnehmen, und das wirkt auch auf Tore und Statistik: eine [falsche Messung](#messungen-pruefen), ein [falsches Tor](#tore-pruefen), eine [falsch gelernte Ballfarbe](#ballfarbe-pruefen) und einen falsch vermuteten verdeckten Ball.
 
 **Verdeckter Ball.** Das Netz vergleicht Plätze: vor und hinter jeder Figur, dazu die letzte Stelle, die Stelle mit der Stange mitbewegt und die weitergerollte Stelle. Jeder Platz hat 34 Zahlen, etwa Abstand, Richtung des letzten Ballwegs, Dauer der Lücke, Bewegung und Neigung der Stange. Alle Plätze laufen durch dieselben zwei Schichten, danach vergleicht das Netz jeden mit dem Besten aus allen. Die Reihenfolge der Zahlen in `hidden-ball.ts` gehört zum Training und darf sich nur zusammen mit dem Modell ändern. Nach 6 s ohne Ball gibt es keine Schätzung mehr.
 
-**Ballnetz.** Es bekommt einen Ausschnitt von 96 × 96 Punkten, in dem der Ball immer 14 Punkte breit ist, und als vierte Ebene die Nähe zur eingestellten Ballfarbe. Es antwortet mit einer Karte von 24 × 24 Stellen und dem Wert „kein Ball“. Beides zusammen ergibt 100 %, das Netz kann also ablehnen.
+<a id="ballnetz-im-einzelnen"></a>**Ballnetz.** Es bekommt einen Ausschnitt von 96 × 96 Punkten, in dem der Ball immer 14 Punkte breit ist, und als vierte Ebene die Nähe zur eingestellten Ballfarbe. Es antwortet mit einer Karte von 24 × 24 Stellen und dem Wert „kein Ball“. Beides zusammen ergibt 100 %, das Netz kann also ablehnen.
+
+Fehlt die Messung, sieht das Netz zuerst dort nach, wo es den Ball zuletzt sah, dann an den vermuteten Stellen. Bleibt Zeit für weitere Blicke, kommt reihum das übrige Feld dran. Meist reichen zwei Blicke. Bei einer freien Suche oder einer vermuteten Verdeckung sind es bis zu drei. An einer vermuteten Stelle genügen 50 %. Einen neuen Ort bei der freien Suche muss das Netz in zwei Bildern nacheinander mit jeweils mindestens 90 % bestätigen. Treffer weniger als 5 mm vom Spielfeldrand werden verworfen.
+
+<a id="messungen-pruefen"></a>**Messungen prüfen.** Die Bilderkennung kann etwa einen Glanzpunkt für den Ball halten. Deshalb prüft das Ballnetz jedes fünfte Bild mit Messwert. Fehlt zweimal eine Bestätigung am Messort, sucht es pro Bild an einer weiteren Stelle und prüft die Messung nur noch jedes achte Bild. Eine Alternative mehr als 6 cm vom Messort entfernt zeigt es erst nach zweimaliger Bestätigung an.
+
+Lehnt das Netz viermal nacheinander ab und hat sich der angebliche Ball dabei weniger als 3 cm bewegt, ignoriert die Bilderkennung diese Stelle im Umkreis von 2,5 cm für 5 s (`FrameAnalyzer.ignore`). Das dauert bei 30 Bildern pro Sekunde knapp eine Sekunde. Danach kann sie den wirklichen Ball an anderer Stelle messen. Sieht das Netz den Ball vorher dort, gilt die Stelle sofort wieder. Ein bewegter Ball wird nie ignoriert. Bestätigt das Netz bei einer eingestellten Ballfarbe weniger als ein Drittel der Orte, kennt es diesen Ball vermutlich nicht und ignoriert nichts.
+
+<a id="tore-pruefen"></a>**Tore prüfen.** Ein Tor zählt, wenn der Ball auf dem Weg ins Tor verschwindet. Er kann aber auch nur unter einer Figur oder im Schatten liegen. Meldet die Bilderkennung ein Tor, sieht das Ballnetz deshalb einmal über das ganze Feld. Ist es sich irgendwo zu mindestens 90 % sicher, entfällt das Tor. Der Blick dauert rund 0,1 s.
+
+<a id="ballfarbe-pruefen"></a>**Ballfarbe prüfen.** Ohne eingestellte Farbe lernt die Bilderkennung sie selbst. Dabei kann sie gelbe Figuren oder gelbliches Licht für einen gelben Ball halten. Dieselben Prüfungen zeigen das: Bei richtiger Farbe bestätigte das Ballnetz in neun Aufnahmen 81 bis 100 % der Messungen, bei falscher in zwei Aufnahmen 2 und 25 %. Sinkt der Anteil im Mittel über rund zehn verschiedene Orte unter ein Drittel, verwirft die App die gelernte Farbe und sucht ohne sie weiter. Das ändert auch die Messung selbst, also was für Tore und Statistik zählt. Eine eingestellte Farbe bleibt immer bestehen.
+
+Eine eigene Regel gilt, wenn die Bilderkennung den Ball aus Kanten hinter einer Figur schließt (`estimatedPin`, `coveredBall`). Sieht das Netz ihn mehr als 5 cm daneben, war der Schluss falsch und entfällt samt Ballbesitz. Sieht es ihn näher, zählt sein genauerer Ort.
 
 **Griff.** Liegt der Ball an einer Sturmstange, sieht das Netz fünfmal pro Sekunde das Ende ihres Griffs an: 96 × 64 Punkte, die Stange immer waagerecht mit dem Tisch rechts. Es unterscheidet Faust, offene Hand, Griff am Handgelenk, keine Hand und verdeckt. Vor einem Schuss mit geklemmtem Ball zählt der Mittelwert der letzten 1,3 s. Sind offene Hand oder Handgelenk wahrscheinlicher als alles andere zusammen, heißt der Schuss „Pinshot“ oder „Jet“, sonst bleibt es bei „Pin“. Gesichter oder Personen erkennt das Netz nicht.
 
-**Training.** Der verdeckte Ball lernt aus echten Spielen: Gemessene Bälle werden für 0,15 bis 12 s versteckt, der wahre Ort ist dann bekannt. Dazu kommen echte Lücken, bei denen der Ball später wieder auftaucht. Das Ballnetz lernt zu einem Drittel aus Simulatorbildern mit verdeckten und verwischten Bällen und zu zwei Dritteln aus Ausschnitten echter Aufnahmen, darunter gelbe Bälle und Bonzini-Tische. Der Griff lernt nur aus echten Ausschnitten, die von Hand beschriftet sind. Die Aufnahmen bleiben auf dem Rechner.
+**Training.** Der verdeckte Ball lernt aus echten Spielen: Gemessene Bälle werden für 0,15 bis 12 s versteckt, der wahre Ort ist dann bekannt. Dazu kommen echte Lücken, bei denen der Ball später wieder auftaucht. Das Ballnetz lernt zu einem Drittel aus Simulatorbildern mit verdeckten und verwischten Bällen und zu zwei Dritteln aus Ausschnitten echter Aufnahmen, darunter gelbe Bälle und Bonzini-Tische. Seit der zweiten Fassung kommt ein schlecht beleuchteter Tisch mit harten Schatten dazu, mit rund 560 von Hand geprüften Bällen halb unter Figuren und im Schatten, dazu Köpfe, Füße und Banden, auf die die erste Fassung hereinfiel. Der Griff lernt nur aus echten Ausschnitten, die von Hand beschriftet sind. Die Aufnahmen bleiben auf dem Rechner.
 
 ### Was die Zusatznetze bringen
 
@@ -402,6 +420,45 @@ Beide Netze zusammen in der ganzen Analyse, 13 Abschnitte von je 40 s:
 
 Bei langen Lücken liegt jede vierte Schätzung also deutlich daneben. Deshalb bleibt sie erkennbar und zählt nirgends. Die ausgelieferten Dateien haben alle Aufnahmen gesehen, die Zahlen stammen von den Fassungen, denen das jeweilige Video fehlte.
 
+Dunkler Tisch mit harten Schatten, 116 Sekunden Spiel, je Sekunde ein von Hand gesetzter Ball. Die beiden Aufnahmen fehlten beim Training, Tisch, Kamera und Licht kannte das Netz aber. Die Kamera hat ein Weitwinkelobjektiv, das gerade Linien krümmt. Für die Messungen an diesem Tisch, auch bei den Toren weiter unten, war diese Krümmung herausgerechnet und die Linienmaße waren angepasst. Beides kann die App nicht selbst:
+
+| | erste Fassung | heute |
+|---|---|---|
+| Ballnetz allein auf dem ganzen Feld | 70 | **110** |
+| Angezeigter Ort in der ganzen Analyse | 84 (72 %) | **103 (89 %)** |
+
+Die Prüfungen unten ändern an diesem Tisch fast nichts an der Anzeige, streichen aber falsche Tore. Auf sechs weiteren Aufnahmen lagen vorher 52 von 60 angezeigten Lückenenden höchstens 5 cm daneben, jetzt 51 von 59. Von insgesamt 64 Lücken blieben damit fünf am Ende ohne Anzeige, vorher vier.
+
+**Sieben neue öffentliche Aufnahmen.** Je 36 Sekunden, ein Bild pro Sekunde, von Hand beurteilt. Zwei gut beleuchtete Spiele, zwei Aufnahmen mit rötlichem Ball und drei mit weißem Ball bei schwierigem Licht. Ein Ort bis 5 cm vom markierten Ball gilt als richtig. Bei 85 unklaren Bildern war keine Wertung möglich.
+
+| Ballanalyse mit automatischer Farbwahl | Richtig | Falsch | Keine Anzeige | Fehlanzeigen bei 23 Bildern ohne sichtbaren Ball |
+|---|---|---|---|---|
+| Ballnetz 2 ohne Prüfung | 98 | 43 | 3 | 21 |
+| Ballnetz 2 mit Prüfung | 104 | 36 | 4 | 21 |
+| Dazu falsche Stellen ignorieren | **108** | **32** | 4 | 21 |
+
+Deutlicher ist der Gewinn bei den Messungen, die für Ballbesitz und Statistik zählen:
+
+| Nur gemessene Bälle | Richtig | Falsch | Auf leeren Bildern |
+|---|---|---|---|
+| Ohne Ignorieren | 76 | 33 | 17 |
+| Mit Ignorieren | **86** | **10** | **8** |
+
+In 15 weiteren Aufnahmen, an denen zum Teil schon entwickelt wurde, sanken die falschen Messungen von 79 auf 58, die richtigen stiegen von 163 auf 167.
+
+**Blindtest.** Erst danach liefen beide Fassungen auf elf Abschnitten von sechs weiteren Kameras, vier davon mit schlechtem Licht. 188 Bilder zeigen den Ball, 59 nicht, 149 unklare zählen nicht.
+
+| | Angezeigt: richtig | falsch | nichts | Gemessen: richtig | falsch | auf leeren Bildern |
+|---|---|---|---|---|---|---|
+| Vorher | 105 | 61 | 22 | 91 | 26 | 51 |
+| Mit Ignorieren | **115** | **55** | 18 | 91 | **15** | **16** |
+
+Auf leeren Bildern zeigt die Analyse weiterhin fast immer einen Ort, jetzt aber meist als Schätzung statt als Messung. Bei sehr schlechtem Licht bleibt über die Hälfte der Orte falsch. Die Stichproben sind klein und benachbarte Bilder hängen zusammen.
+
+**Tore.** Auf dem dunklen Tisch zählte die Bilderkennung in rund acht Minuten sechs Tore. Fünf davon waren falsch, der Ball lag jedes Mal unter einer Figur. Die Prüfung streicht alle fünf und lässt das echte stehen. An diesen Aufnahmen ist die Regel entstanden. Zur Gegenprobe liefen sieben Turniervideos mit 37 von Hand bestätigten Toren: Alle zählen weiter, höchstens zu 87 % war sich das Netz dabei auf dem Feld eines Balls sicher.
+
+Die Prüfung der Ballfarbe griff in keiner dieser sieben Aufnahmen ein, auch nicht in zehn weiteren mit bekanntem Ballort. Sie hilft nur dort, wo die Farbe falsch gelernt wird: Bei weißem Ball in gelbem Licht stiegen die richtigen Orte von 1 auf 12 von 26. Bei rotem Ball zwischen gelben Figuren waren es nur 2 statt 0 von 27, mit der Einstellung „Rot“ dagegen 16. An diesen beiden Aufnahmen ist die Regel auch entstanden, ein unabhängiger Test mit falsch gelernter Farbe fehlt noch.
+
 Der Griff, geprüft an 113 Schüssen mit geklemmtem Ball, deren Videos beim Training des jeweiligen Netzes fehlten. Die Griffe sind von Hand abgelesen:
 
 | Wirklicher Griff | Schüsse | „Pinshot“ | „Jet“ | bleibt „Pin“ |
@@ -421,7 +478,14 @@ Vier Abschnitte von je 30 s, dieselben Bilder abwechselnd ohne und mit allen dre
 | Mittel je Bild | 2,3 bis 4,0 ms | 3,1 bis 4,3 ms |
 | 95 % der Bilder unter | 4,1 bis 7,3 ms | 4,7 bis 12,2 ms |
 
-Teuer sind nur Bilder ohne gemessenen Ball, weil dann das Ballnetz sucht. Bei 60 Bildern pro Sekunde stehen 16,7 ms zur Verfügung. Handys sind nicht gemessen, dafür gibt es „Automatisch“.
+Die Tabelle stammt aus der Zeit, als das Ballnetz nur vermutete Stellen ansah. Für die sieben neuen Aufnahmen liefen beide Fassungen abwechselnd auf demselben CPU-Kern in Node.js. Gemessen wurde die Ballanalyse mit beiden Ballnetzen für je 3.684 Bilder, ohne Dekodierung, Laden oder Zeichnen.
+
+| Ballnetz 2 | Mittel je Bild | 95 % der Bilder unter | Über 16,7 ms |
+|---|---|---|---|
+| Ohne Prüfung | 9,07 ms | 21,35 ms | 19,60 % |
+| Mit Prüfung | 9,25 ms | 17,53 ms | 7,25 % |
+
+Je nach Tisch kann die Prüfung zusätzliche Zeit kosten. Bei 60 Bildern pro Sekunde stehen 16,7 ms zur Verfügung. Handys sind nicht gemessen, dafür gibt es „Automatisch“.
 
 ### Geprüft und weggelassen
 
@@ -429,6 +493,9 @@ Ein Netz kommt nur in die App, wenn es auf Videos besser ist, die beim Training 
 
 | Idee | Ergebnis |
 |---|---|
+| Automatische Auswahl zwischen Weiß, Gelb und Rot mit dem Ballnetz | Erkannte die Farbfamilie, verlor aber mit festem Rot Treffer bei blassen Bällen. Insgesamt 89 von 144 richtigen Orten statt 98. Geblieben ist nur das Verwerfen einer falsch gelernten Farbe. |
+| Nachtraining des Ballnetzes mit zusätzlichen schwierigen Spielen | Bei bekannter Ballfarbe fand das Netz allein 111 statt 100 von 144 Bällen bei 90 % Sicherheit. Zugleich stiegen die falschen Orte von drei auf sieben. In der bisherigen Ballanalyse waren es 100 richtige und 44 falsche Orte. Ein Netz ohne Farbeingabe schnitt schon in der Prüfung schlechter ab. |
+| Größeres Ballnetz und langes Training | Acht neue Netze mit 16 bis 32 Kanälen, trainiert mit bis zu 32.000 Ausschnitten. Im Blindtest fanden sie bei 90 % Sicherheit 89 bis 105 von 188 Bällen, das heutige Netz 96. Die Rangfolge wechselte schon mit einem anderen Startwert. Das größte Netz braucht 8,4 statt 3,2 ms je Stelle. Auf dem dunklen Tisch mit den harten Schatten fielen alle neuen Netze zurück, auf 93 bis 101 statt 104 richtige Anzeigen von 116. |
 | Figuren-Netz für Lage und Neigung | Die Lage trifft die Bilderkennung im Simulator schon auf 3 mm. Bei der Neigung war das Netz im Simulator viel besser (hochgeklappte Stangen zu 92 % statt 44 % erkannt), auf echten Bildern aber nicht: Von 112 Stangen, bei denen sich beide deutlich widersprachen, lag das Netz bei 57 richtig und die Bilderkennung bei 55. Ein zweites Training mit echten Bildern änderte daran nichts. |
 | Szenen-Wächter für Spiel, Pause, Wiederholung und Publikum | Unter 227 zufälligen Bildern aus 38 Videos, in denen die App einen Tisch meldet, war kein Publikum und kein Logo, nur fünf Überblendungen. Eine Wiederholung sieht im Einzelbild aus wie das Spiel. |
 | Ereignis-Netz für die Schussart | Die Regeln aus der Ballbahn erkennen 72 von 73 geklemmten Schüssen und halten 5 von 22 anderen zu Unrecht für geklemmt. Zieher, Schieber und Bande folgen aus der Bewegung. Offen war nur, wie die Hand den Griff hält. Das beantwortet das Griffnetz. |

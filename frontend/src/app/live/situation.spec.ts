@@ -39,6 +39,19 @@ describe('situation from a picture', () => {
     expect(empty.ball).toBeNull();
   });
 
+  it('draws a confirmed alternative faintly without moving the measured ball or its contact', () => {
+    const frame = picture(0);
+    const measured = frame.ball;
+    frame.holding = {rod: 1, tilt: 0.6};
+    frame.guess = {x: 700, y: 450};
+    const live = situationFrom(frame, table, 'live');
+    expect(live.ball).toEqual(frame.guess);
+    expect(live.estimated).toBe(true);
+    expect(live.heldRod).toBeUndefined();
+    expect(frame.ball).toBe(measured);
+    expect(frame.holding.rod).toBe(1);
+  });
+
   it('reads the shift of every rod, the raised rods and the ball', () => {
     const situation = situationFrom(picture(40), table);
     expect(situation.offsets.slice(0, 7)).toEqual([40, 40, 40, 40, 40, 40, 40]);

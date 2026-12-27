@@ -47,6 +47,8 @@ const LANE_MAX_LOST_TIME = 0.2;
 const RESTING_SPEED = 500;
 /** Printed lines are masked this much wider than drawn, for calibration errors (mm). */
 const FIELD_LINE_TOLERANCE = 10;
+/** Something that only looks like the ball is ignored this far around (mm) and this long (s). */
+const [IGNORED_RADIUS, IGNORE_TIME] = [25, 5];
 /** A ball that vanishes this close to a goal line, inside the mouth, is a goal ... */
 const GOAL_ZONE = 70;
 /** ... once it has stayed away this long (s) ... */
@@ -95,7 +97,7 @@ export interface FrameResult {
   estimatedPin?: boolean;
   /** Inferred continuation behind a rod, separate from a measured ball or a front pin. */
   coveredBall?: boolean;
-  /** Where the networks suppose a ball nobody can see. For the display only, never a measurement. */
+  /** Fallback or correction of a doubtful measurement. For the display only, never a measurement. */
   guess?: Point;
   /** A score counter shows a new number. */
   counter?: CounterEvent | null;
@@ -263,6 +265,8 @@ export class FrameAnalyzer {
   private readonly history: BallSample[] = [];
   private lastPositions: {analysis: PositionAnalysis | null; time: number} | null = null;
   private goalArmed = true;
+  /** Places where something else looks like the ball, until this time (s). */
+  private ignored: {p: Point; until: number}[] = [];
   private rail: OverRail | null = null;
   private passage: GoalPassage | null = null;
   private readonly lastRods = new Map<
@@ -321,6 +325,11 @@ export class FrameAnalyzer {
       width,
       height,
     );
+  }
+
+  /** The learned ball colour belongs to something else. Another one may be learned instead. */
+  rejectBallColor(): void {
+    this.detector.rejectColor();
   }
 
   /**
@@ -435,6 +444,10 @@ export class FrameAnalyzer {
           // A ball centre cannot lie on a wall. Allow for partial occlusion and calibration error.
           const margin = this.profile.ballDiameter * 0.36;
           if (Math.min(x, y, this.profile.length - x, this.profile.width - y) < margin)
+            return false;
+          if (
+            this.ignored.some(({p, until}) => time < until && distance(p, {x, y}) < IGNORED_RADIUS)
+          )
             return false;
           // A newly uncovered goal lip or the white base of a post can stay
           // bright for seconds. A ball there needs an observed approach.
@@ -868,7 +881,31 @@ export class FrameAnalyzer {
     return {x: (b.p.x - a.p.x) / (b.t - a.t), y: (b.p.y - a.p.y) / (b.t - a.t)};
   }
 
+  /** Something at rest here only looks like the ball. Forgets the track that led there. */
+  ignore(p: Point, time: number): void {
+    this.ignored = this.ignored.filter(({until}) => time < until);
+    this.ignored.push({p, until: time + IGNORE_TIME});
+    this.lastBall = this.passage = this.rail = this.lastRim = null;
+    this.history.length = 0;
+    this.tracker.reset();
+    this.shots.reset();
+    this.release.reset();
+    this.exposure.reset();
+    this.flight.reset();
+    this.occlusion.reset();
+    this.pigmentPin.reset();
+    this.cover.reset();
+    this.shaft.reset();
+    this.transit.reset();
+  }
+
+  /** The ball itself is here now. */
+  heed(p: Point): void {
+    this.ignored = this.ignored.filter((other) => distance(p, other.p) >= 2 * IGNORED_RADIUS);
+  }
+
   reset(): void {
+    this.ignored = [];
     this.lastRods.clear();
     this.lastRim = null;
     this.history.length = 0;

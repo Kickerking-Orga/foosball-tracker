@@ -1,5 +1,5 @@
 import {swapSides, type Calibration} from './calibration';
-import {luminance, type FrameData} from './color';
+import {luminance, type FrameData, type Rgb} from './color';
 import {findBall, type BallNet} from './ball-net';
 import {CounterReader} from './bead-counter';
 import type {Detail} from './detail';
@@ -38,9 +38,28 @@ const REPEATED_GOAL = 12;
 const [MAX_VIEWS, MAX_PICTURES] = [12, 6];
 /** The ball network says the ball is there, or the other one that it is most likely there. */
 const [SEEN, LIKELY] = [0.5, 0.5];
-/** The ball network looks at the likeliest places. One look covers the ones closer than this (mm). */
+/** Looks of the ball network per picture. One look covers the places closer than this (mm). */
 const [LOOKS, LOOK_RADIUS] = [3, 80];
 const WORTH_A_LOOK = 0.03;
+/** Where nobody supposed the ball, the network has to be this sure in so many pictures in a row. */
+const [SURE, CONFIRMED] = [0.9, 2];
+/** A place this close to the last one is the same ball (mm). */
+const SAME_BALL = 50;
+/** Check a measurement every fifth picture. While searching elsewhere, recheck every eighth. */
+const [REVIEW_INTERVAL, RECHECK_INTERVAL] = [5, 8];
+/** Start a fresh review when the ball moves this far (mm) between measurements. */
+const REVIEW_MOVE = 70;
+/**
+ * The network confirms at least four of five places measured by the right ball colour, but at most
+ * one of four by a wrong one. Below this share, as a mean over about ten places, the colour is wrong.
+ */
+const [COLOR_TRUST, COLOR_PLACES] = [1 / 3, 10];
+/** Don't draw another position within this distance (mm) of the measurement. */
+const ALTERNATIVE_DISTANCE = 60;
+/** Rejected so many times without moving further than this (mm), it is something else. */
+const [GHOST_MISSES, GHOST_MOVE] = [4, 30];
+/** Distance between two looks in turns over the field (mm). */
+const LOOK_STEP = 170;
 /** The mean time per picture covers about this many pictures. */
 const PACE_PICTURES = 50;
 /** The surroundings of the table differ between two cameras above it, too. */
@@ -123,6 +142,10 @@ interface View {
   readonly calibration: Calibration;
   readonly analyzer: FrameAnalyzer;
   readonly hidden: HiddenBall;
+  /** The ball colour, also while the detector has lost it. */
+  color?: Rgb;
+  /** Share of the places measured by the ball colour that the ball network confirms. */
+  colorTrust: number;
   /** Where the network found the table. A calibration by hand may differ a little from it. */
   read: Calibration | null;
   /** The table under different light. None while a loaded calibration has not been verified. */
@@ -150,6 +173,20 @@ export class CameraAnalyzer {
   private differs = 0;
   private lastGoal: {team: Team; time: number; view: View} | null = null;
   private asked: {picture: Picture; time: number} | null = null;
+  /** Places all over the field for the ball network, and whose turn it is. */
+  private readonly field: readonly Point[];
+  private turn = 0;
+  /** Measurements can be reviewed without changing the track used by the game. */
+  private reviewTime = 0;
+  private reviewed: Point | null = null;
+  private misses = 0;
+  /** Where the network first missed the measured ball. */
+  private doubted: Point | null = null;
+  /** The last place that counted for the colour. A ball at rest there counts once. */
+  private counted: Point | null = null;
+  private reviewFrame = 0;
+  /** Where the ball network saw the ball in the last picture, and in how many before. */
+  private sight: {p: Point; hits: number; alternative: boolean} | null = null;
   /** Found once. Becomes a view as soon as a second picture confirms it. */
   private candidate: {view: View; read: Calibration; picture: Picture; time: number} | null = null;
 
@@ -167,6 +204,13 @@ export class CameraAnalyzer {
     this.aspect = width / height;
     this.counters = profile.counter ? new CounterReader(profile.counter, profile) : null;
     this.grips = new GripWatch(profile);
+    const middles = (size: number) => {
+      const count = Math.ceil(size / LOOK_STEP);
+      return Array.from({length: count}, (_, i) => ((i + 0.5) * size) / count);
+    };
+    this.field = middles(profile.length).flatMap((x) =>
+      middles(profile.width).map((y) => ({x, y})),
+    );
     this.current = {...this.view(base, 0), read: null};
     this.views = [this.current];
   }
@@ -190,6 +234,11 @@ export class CameraAnalyzer {
   ): Promise<FrameResult> {
     const started = performance.now();
     const before = this.current;
+    if (before && (time < this.reviewTime || time - this.reviewTime > MAX_GAP)) {
+      this.resetReview();
+      this.sight = null;
+    }
+    this.reviewTime = time;
     const last = this.lastLook;
     if (
       last === null ||
@@ -206,7 +255,10 @@ export class CameraAnalyzer {
     const result = analyzer.process(frame, time, measure);
     if (result.event?.rod && this.repeated(result.event.rod.team, time)) result.event = null;
     if (result.goal && this.repeated(result.goal, time)) result.goal = null;
+    if (!calibration.ballColor) this.current.color = result.detectedColor ?? this.current.color;
     const nets = this.helpers(this.pace);
+    if (result.goal && nets.ball && (await this.inPlay(nets.ball, this.current, frame)))
+      result.goal = null;
     if (nets.grip) await this.grips.observe(nets.grip, frame, analyzer.camera, result);
     const style = result.event?.style;
     if (style?.pinned) style.pin ??= this.grips.before(result.event!);
@@ -218,36 +270,179 @@ export class CameraAnalyzer {
     return id ? {...result, view: {id, calibration}} : result;
   }
 
-  /** Where the ball probably is while nothing measures it. */
+  /**
+   * A ball that vanished on its way to the goal may only be hidden to the measurement. Looks over
+   * the whole field at once, which takes about a tenth of a second but happens only at a goal.
+   */
+  private async inPlay(
+    net: BallNet,
+    {analyzer, color}: View,
+    frame: FrameData,
+  ): Promise<boolean> {
+    for (const at of this.field) {
+      const {p, share} = await findBall(
+        net,
+        frame,
+        analyzer.camera,
+        at,
+        this.profile.ballDiameter,
+        color,
+      );
+      if (share >= SURE && this.inside(p)) return true;
+    }
+    return false;
+  }
+
+  /** The network also sees balls beyond the field, such as the counters. */
+  private inside({x, y}: Point): boolean {
+    return Math.min(x, y, this.profile.length - x, this.profile.width - y) >= 5;
+  }
+
+  private resetReview(): void {
+    this.reviewed = null;
+    this.misses = 0;
+  }
+
+  /** Check every fifth frame at the measured point. After two misses the
+   * field search may suggest another place. Keep checking the original
+   * measurement every eighth frame until confirmed or the ball moves. */
+  private async doubtful(
+    net: BallNet,
+    view: View,
+    {ball, detectedColor, time}: FrameResult,
+    frame: FrameData,
+  ): Promise<boolean> {
+    const {analyzer, calibration} = view;
+    this.reviewFrame++;
+    if (!ball) return false;
+    if (this.reviewed && distance(ball, this.reviewed) > REVIEW_MOVE) this.resetReview();
+    this.reviewed = ball;
+    const searching = this.misses >= 2;
+    if (this.reviewFrame % (searching ? RECHECK_INTERVAL : REVIEW_INTERVAL)) return searching;
+    const found = await findBall(
+      net,
+      frame,
+      analyzer.camera,
+      ball,
+      this.profile.ballDiameter,
+      view.color,
+    );
+    const confirmed = found.share > SEEN && distance(ball, found.p) < SAME_BALL;
+    if (confirmed) this.misses = 0;
+    else if (!this.misses++) this.doubted = ball;
+    const fresh = !this.counted || distance(ball, this.counted) > REVIEW_MOVE;
+    if (view.color && fresh) {
+      this.counted = ball;
+      view.colorTrust += (Number(confirmed) - view.colorTrust) / COLOR_PLACES;
+      if (view.colorTrust < COLOR_TRUST && detectedColor && !calibration.ballColor) {
+        analyzer.rejectBallColor();
+        view.colorTrust = 1;
+        view.color = undefined;
+      }
+    }
+    if (
+      this.misses >= GHOST_MISSES &&
+      distance(ball, this.doubted!) < GHOST_MOVE &&
+      // The network may not know a ball of the chosen colour at all.
+      view.colorTrust >= COLOR_TRUST
+    ) {
+      analyzer.ignore(ball, time);
+      this.misses = 0;
+    }
+    return searching && this.misses >= 2;
+  }
+
+  /** Alternative for the display only. Keep the measurement for scoring and statistics. */
   private async search(
-    {hidden, analyzer, calibration}: View,
+    view: View,
     nets: Helpers,
     result: FrameResult,
     frame: FrameData,
   ): Promise<Point | undefined> {
-    if (!nets.hidden || !hidden.observe(result)) return;
-    if (result.tracked && (result.estimatedPin || result.coveredBall)) {
-      hidden.confirm(result.tracked);
+    const {hidden} = view;
+    const missing = hidden.observe(result);
+    if (!nets.ball || result.goal || result.outsideView) {
+      this.resetReview();
+      this.sight = null;
+    } else if ((await this.doubtful(nets.ball, view, result, frame)) && result.ball) {
+      const seen = await this.see(nets.ball, view, [], result, frame);
+      return seen && distance(seen, result.ball) > ALTERNATIVE_DISTANCE ? seen : undefined;
+    }
+    if (result.ball || result.goal || result.outsideView) {
+      this.sight = null;
       return;
     }
-    const guesses = await hidden.guess(nets.hidden, nets.ball ? LOOKS : 1);
-    if (nets.ball) {
-      const looked: Point[] = [];
-      let best = {p: {x: 0, y: 0}, share: 0};
-      const color = calibration.ballColor ?? result.detectedColor;
-      for (const {p, share} of guesses) {
-        if (share < WORTH_A_LOOK || looked.some((q) => distance(p, q) < LOOK_RADIUS)) continue;
-        looked.push(p);
-        const {ballDiameter} = this.profile;
-        const found = await findBall(nets.ball, frame, analyzer.camera, p, ballDiameter, color);
-        if (found.share > best.share) best = found;
-      }
-      if (best.share >= SEEN) {
-        hidden.confirm(best.p);
-        return best.p;
-      }
+    const claim = result.estimatedPin || result.coveredBall ? result.tracked : null;
+    const guesses =
+      missing && nets.hidden && !claim
+        ? await hidden.guess(nets.hidden, nets.ball ? LOOKS : 1)
+        : [];
+    // Edges that look like a covered ball count until the network is sure about another place.
+    const supposed = claim
+      ? [{at: claim, enough: SURE}]
+      : guesses.filter(({share}) => share >= WORTH_A_LOOK).map(({p}) => ({at: p, enough: SEEN}));
+    const seen = nets.ball ? await this.see(nets.ball, view, supposed, result, frame) : null;
+    if (missing && (seen ?? claim)) hidden.confirm((seen ?? claim)!);
+    if (claim) {
+      if (seen) result.tracked = seen;
+      if (!seen || distance(seen, claim) < SAME_BALL) return;
+      // The visible edges were something else.
+      result.tracked = null;
+      result.estimatedPin = result.coveredBall = false;
     }
-    return guesses[0]!.share >= LIKELY ? guesses[0]!.p : undefined;
+    return seen ?? (guesses[0] && guesses[0].share >= LIKELY ? guesses[0].p : undefined);
+  }
+
+  /**
+   * Looks for the ball where it was just now, then at the supposed places and over the field in
+   * turns. `enough` is how sure the network has to be there.
+   */
+  private async see(
+    net: BallNet,
+    {analyzer, color}: View,
+    supposed: readonly {at: Point; enough: number}[],
+    {ball, estimatedPin, coveredBall}: FrameResult,
+    frame: FrameData,
+  ): Promise<Point | null> {
+    // A likely place during an occlusion cannot count as confirmation against a measurement.
+    const alternative = !!ball;
+    const last = this.sight?.alternative === alternative ? this.sight : null;
+    const places = [...supposed];
+    if (last) places.unshift({at: last.p, enough: last.hits < CONFIRMED ? SURE : SEEN});
+    const looked: Point[] = [];
+    let best = {p: {x: 0, y: 0}, share: 0, enough: 0};
+    // A covered ball still needs two free looks besides the claim to scan the field in time.
+    const local = last || (places.length > 0 && this.turn > 0);
+    const maximum = alternative ? 1 : local && !estimatedPin && !coveredBall ? 2 : LOOKS;
+    while (looked.length < maximum && best.share < SURE) {
+      const {at, enough} = places.shift() ?? {
+        at: this.field[this.turn++ % this.field.length]!,
+        enough: SURE,
+      };
+      if (looked.some((q) => distance(at, q) < LOOK_RADIUS)) continue;
+      looked.push(at);
+      const found = await findBall(
+        net,
+        frame,
+        analyzer.camera,
+        at,
+        this.profile.ballDiameter,
+        color,
+      );
+      if (!this.inside(found.p)) continue;
+      if (found.share >= Math.max(enough, best.share)) best = {...found, enough};
+    }
+    const {p, share, enough} = best;
+    if (share) analyzer.heed(p);
+    if (!share) this.sight = null;
+    else if (enough === SEEN) this.sight = {p, alternative, hits: CONFIRMED};
+    else
+      this.sight = {
+        p,
+        alternative,
+        hits: last && distance(last.p, p) < SAME_BALL ? last.hits + 1 : 1,
+      };
+    return this.sight && this.sight.hits >= CONFIRMED ? p : null;
   }
 
   /** Another camera has just shown a goal of this team, so this is the same one again. */
@@ -265,12 +460,18 @@ export class CameraAnalyzer {
       calibration,
       analyzer,
       hidden: new HiddenBall(profile),
+      color: calibration.ballColor,
+      colorTrust: 1,
       read: calibration,
       pictures: [],
     };
   }
 
   private show(view: View | null): void {
+    if (this.current !== view) {
+      this.sight = null;
+      this.resetReview();
+    }
     this.differs = 0;
     this.current = view;
     const [base, ...others] = this.views;

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {BallDetector} from './ball-detector';
+import {BallDetector, DEFAULT_BALL_OPTIONS} from './ball-detector';
 import type {FrameData} from './color';
 
 describe('white balls on a bright pitch', () => {
@@ -107,5 +107,52 @@ describe('white balls on a bright pitch', () => {
     expect(detector.partial).toBeNull();
     detector.reset();
     expect(detector.partial).toBeNull();
+  });
+
+  it('does not take turf under a lamp for balls', () => {
+    // Shafts and shadows cut the reflection into pieces the size of a ball.
+    const glare = (x: number, y: number): number =>
+      x % 9 && y % 9 ? Math.min(178, 174 + 2 * x) : 90;
+    const read = (value: typeof glare) => {
+      const detector = new BallDetector(width, height, field);
+      for (let i = 0; i < 6; i++) detector.detect(frame(value), () => 4, null, 20);
+      return detector.detect(frame(value), () => 4, null, 20);
+    };
+    expect(read(glare)).toBeNull();
+    // A figure in the light moves away, and the turf below it appears.
+    const detector = new BallDetector(width, height, field);
+    const figure = frame((x, y) => (Math.hypot(x - 14, y - 4) <= 4 ? 40 : glare(x, y)));
+    for (let i = 0; i < 6; i++) detector.detect(figure, () => 4, null, 20);
+    expect(detector.detect(frame(glare), () => 4, null, 20)).toBeNull();
+    const ball = read((x, y) => (Math.hypot(x - 4, y - 4) <= 4 ? 240 : glare(x, y)));
+    expect(ball?.x).toBeCloseTo(36.5, 0);
+    expect(ball?.y).toBeCloseTo(28.5, 0);
+  });
+
+  it('does not take a printed spot in the light between shadows for a ball', () => {
+    const marks = field.map((_, i) =>
+      Math.hypot((i % width) - 32, Math.floor(i / width) - 24) <= 3 ? 2 : 0,
+    );
+    const shadow = (x: number, y: number) =>
+      Math.abs(x) < 8 && (y < -4 || Math.abs(x) > 4);
+    const read = (radius: number, turf: number) => {
+      const detector = new BallDetector(width, height, field, undefined, marks);
+      const view = frame((x, y) =>
+        Math.hypot(x, y) <= radius ? 222 : Math.abs(y) < 8 && shadow(x, y) ? 40 : turf,
+      );
+      for (let i = 0; i < 6; i++) detector.detect(view, () => 4, null, 20);
+      return detector.detect(view, () => 4, null, 20);
+    };
+    expect(read(1.5, 172)).toBeNull();
+    expect(read(4, 110)?.x).toBeCloseTo(32.5);
+  });
+
+  it('finds the shaded ball in a dark picture', () => {
+    const turf = 62;
+    const options = {...DEFAULT_BALL_OPTIONS, surfaceColor: {r: turf, g: turf, b: turf}};
+    const detector = new BallDetector(width, height, field, options);
+    const view = frame((x, y) => (Math.hypot(x, y) <= 4 ? 180 - 18 * Math.hypot(x, y) : turf));
+    for (let i = 0; i < 6; i++) detector.detect(view, () => 4, null, 20);
+    expect(detector.detect(view, () => 4, null, 20)?.x).toBeCloseTo(32.5, 0);
   });
 });

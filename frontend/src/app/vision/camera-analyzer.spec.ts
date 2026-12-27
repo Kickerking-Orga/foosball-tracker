@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {tableCorners, type Calibration} from './calibration';
 import {CameraAnalyzer} from './camera-analyzer';
+import type {Rgb} from './color';
 import {FrameAnalyzer, outsideView} from './frame-analyzer';
 import {applyHomography, computeHomography, distance, type Point} from './geometry';
 import {DEFAULT_LANE_OPTIONS} from './lanes';
@@ -277,7 +278,8 @@ describe('several cameras', () => {
     // Two places are equally likely and the ball network sees nothing at either.
     share = 9.1;
     expect((await at(0.1)).guess?.x).toBeGreaterThan(300);
-    expect(looks).toBe(2);
+    // The third look goes to a part of the field.
+    expect(looks).toBe(3);
     share = -9;
     const sure = await at(0.2);
     expect(Math.abs(sure.guess!.x - table.rods[0]!.x)).toBeLessThan(23);
@@ -285,6 +287,191 @@ describe('several cameras', () => {
     // It sees the ball: that place counts from now on.
     heat = 5;
     expect((await at(0.3)).guess).toBeDefined();
+  });
+
+  it('finds the ball anywhere on the field and drops a wrong estimate', async () => {
+    const rods = table.rods.map((rod) => ({rod, figures: rod.figures, seen: [], raised: false}));
+    const [wrong, right] = [
+      {x: 300, y: 200},
+      {x: 850, y: 480},
+    ];
+    vi.spyOn(FrameAnalyzer.prototype, 'process').mockImplementation(
+      (_, time) =>
+        ({time, rods, ball: null, tracked: wrong, estimatedPin: true, goal: null}) as never,
+    );
+    const helpers = {
+      // It knows the ball by its colour, which nothing else in the picture has.
+      ball: async (patch: Float32Array) => {
+        const plane = patch.length / 4;
+        const heat = new Float32Array(576).fill(-9);
+        for (let i = 0; i < plane; i++)
+          if (patch[i]! > 230 && patch[plane + i]! < 60 && patch[2 * plane + i]! > 230)
+            heat[Math.floor(i / 96 / 4) * 24 + Math.floor((i % 96) / 4)] = 9;
+        return {heat, none: Float32Array.of(0)};
+      },
+    };
+    const analyzer = new CameraAnalyzer(
+      table,
+      base,
+      WIDTH,
+      HEIGHT,
+      DEFAULT_LANE_OPTIONS,
+      () => null,
+      () => helpers,
+    );
+    const {frame} = main;
+    const clear = await analyzer.process(frame, 0);
+    expect([clear.tracked, clear.guess]).toEqual([wrong, undefined]);
+    const data = new Uint8ClampedArray(frame.data);
+    const at = analyzer.camera.ballToImage(right);
+    for (let y = -2; y <= 2; y++)
+      for (let x = -2; x <= 2; x++)
+        data.set([255, 0, 255], 4 * (Math.round(at.y + y) * WIDTH + Math.round(at.x + x)));
+    let result = clear;
+    let pictures = 0;
+    while (!result.guess && ++pictures < 40)
+      result = await analyzer.process({...frame, data}, pictures / 30);
+    // Once round the field, two places at a time besides the estimate, and once more to be sure.
+    expect(pictures).toBeLessThan(20);
+    expect(distance(result.guess!, right)).toBeLessThan(25);
+    expect([result.ball, result.tracked, result.estimatedPin]).toEqual([null, null, false]);
+  });
+
+  it('gives up a learned ball colour the network keeps contradicting, but never a chosen one', async () => {
+    const reject = vi.spyOn(FrameAnalyzer.prototype, 'rejectBallColor');
+    let picture = 0;
+    vi.spyOn(FrameAnalyzer.prototype, 'process').mockImplementation((_, time) => {
+      // The "ball" jumps from figure to figure and rests at each for ten pictures.
+      const ball = {x: 200 + 150 * (Math.floor(picture++ / 10) % 6), y: 340};
+      const detectedColor = {r: 200, g: 157, b: 0};
+      return {...outsideView(table, time), outsideView: false, detectedColor, ball, tracked: ball};
+    });
+    const run = async (sees: boolean, pictures: number, ballColor?: Rgb) => {
+      const heat = new Float32Array(576).fill(-12);
+      if (sees) heat[12 * 24 + 12] = 12;
+      const net = async () => ({heat, none: Float32Array.of(0)});
+      const analyzer = new CameraAnalyzer(
+        table,
+        {...base, ballColor},
+        WIDTH,
+        HEIGHT,
+        DEFAULT_LANE_OPTIONS,
+        () => null,
+        () => ({ball: net}),
+      );
+      picture = 0;
+      reject.mockClear();
+      for (let i = 0; i < pictures; i++) await analyzer.process(main.frame, i / 30);
+      return reject.mock.calls.length;
+    };
+    expect(await run(false, 90)).toBe(0); // Nine places may all be hidden balls.
+    expect(await run(false, 130)).toBe(1);
+    expect(await run(true, 300)).toBe(0);
+    expect(await run(false, 300, {r: 255, g: 220, b: 60})).toBe(0);
+  });
+
+  it('cancels a goal while the ball network sees the ball on the field', async () => {
+    vi.spyOn(FrameAnalyzer.prototype, 'process').mockImplementation((_, time) => ({
+      ...outsideView(table, time, 'home'),
+      outsideView: false,
+    }));
+    const goal = async (heat: number, cell: number, looks = Infinity) => {
+      const net = async () => {
+        const map = new Float32Array(576).fill(-12);
+        if (looks-- > 0) map[cell] = heat;
+        return {heat: map, none: Float32Array.of(0)};
+      };
+      const analyzer = new CameraAnalyzer(
+        table,
+        base,
+        WIDTH,
+        HEIGHT,
+        DEFAULT_LANE_OPTIONS,
+        () => null,
+        () => ({ball: net}),
+      );
+      return (await analyzer.process(main.frame, 0)).goal;
+    };
+    const middle = 12 * 24 + 12;
+    expect(await goal(12, middle)).toBeNull();
+    expect(await goal(-12, middle)).toBe('home');
+    // It is not sure.
+    expect(await goal(1, middle)).toBe('home');
+    // The first look goes to the corner of the field. This ball lies beyond it, in the counter.
+    expect(await goal(12, 23 * 24, 1)).toBe('home');
+  });
+
+  it('ignores something at rest that the network keeps rejecting, but no moving ball', async () => {
+    const ignore = vi.spyOn(FrameAnalyzer.prototype, 'ignore');
+    let [step, picture] = [0, 0];
+    vi.spyOn(FrameAnalyzer.prototype, 'process').mockImplementation((_, time) => {
+      const ball = {x: 300 + step * picture++, y: 340};
+      return {...outsideView(table, time), outsideView: false, ball, tracked: ball};
+    });
+    const run = async (sees: boolean, speed: number) => {
+      const heat = new Float32Array(576).fill(-12);
+      if (sees) heat[12 * 24 + 12] = 12;
+      const net = async () => ({heat, none: Float32Array.of(0)});
+      const analyzer = new CameraAnalyzer(
+        table,
+        base,
+        WIDTH,
+        HEIGHT,
+        DEFAULT_LANE_OPTIONS,
+        () => null,
+        () => ({ball: net}),
+      );
+      [step, picture] = [speed, 0];
+      ignore.mockClear();
+      for (let i = 0; i < 30; i++) await analyzer.process(main.frame, i / 30);
+      return ignore.mock.calls.length;
+    };
+    expect(await run(false, 0)).toBe(1);
+    expect(await run(true, 0)).toBe(0);
+    expect(await run(false, 5)).toBe(0);
+  });
+
+  it('checks the chosen colour and confirms another place twice for display only', async () => {
+    const ball = {x: 850, y: 480};
+    const ballColor = {r: 200, g: 50, b: 45};
+    vi.spyOn(FrameAnalyzer.prototype, 'process').mockImplementation((_, time) => ({
+      ...outsideView(table, time),
+      outsideView: false,
+      detectedColor: {r: 230, g: 210, b: 45},
+      ball,
+      tracked: ball,
+    }));
+    let enabled = true;
+    let calls = 0;
+    const net = async (patch: Float32Array) => {
+      const n = patch.length / 4;
+      const diff = Math.hypot(patch[2 * n]! - 200, patch[n]! - 50, patch[0]! - 45);
+      expect(patch[3 * n]).toBeCloseTo(Math.max(0, 255 - 1.2 * diff));
+      const heat = new Float32Array(576).fill(-12);
+      if (++calls > 2) heat[12 * 24 + 12] = 12;
+      return {heat, none: Float32Array.of(0)};
+    };
+    const analyzer = new CameraAnalyzer(
+      table,
+      {...base, ballColor},
+      WIDTH,
+      HEIGHT,
+      DEFAULT_LANE_OPTIONS,
+      () => null,
+      () => (enabled ? {ball: net} : {}),
+    );
+    for (let i = 0; i < 11; i++)
+      expect((await analyzer.process(main.frame, i / 30)).guess).toBeUndefined();
+    const result = await analyzer.process(main.frame, 11 / 30);
+    expect(distance(result.guess!, ball)).toBeGreaterThan(60);
+    expect(result.ball).toBe(ball);
+    expect(result.tracked).toBe(ball);
+    expect(calls).toBe(4);
+    enabled = false;
+    expect((await analyzer.process(main.frame, 12 / 30)).guess).toBeUndefined();
+    enabled = true;
+    expect((await analyzer.process(main.frame, 13 / 30)).guess).toBeUndefined();
+    expect(calls).toBe(4);
   });
 
   it('works like before without the network', async () => {
