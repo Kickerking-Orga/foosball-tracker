@@ -147,6 +147,16 @@ describe('white balls on a bright pitch', () => {
     expect(read(4, 110)?.x).toBeCloseTo(32.5);
   });
 
+  it('finds a ball between a figure and a line on ordinary turf of unknown colour', () => {
+    const marks = field.map((_, i) => (i % width === 35 ? 1 : 0));
+    const detector = new BallDetector(width, height, field, undefined, marks);
+    const view = frame((x, y) =>
+      x < 0 && Math.abs(y) < 8 ? 40 : x === 3 ? 230 : Math.hypot(x, y) <= 4 ? 185 : 100,
+    );
+    for (let i = 0; i < 6; i++) detector.detect(view, () => 4, null, 20);
+    expect(detector.detect(view, () => 4, null, 20)).not.toBeNull();
+  });
+
   it('finds the shaded ball in a dark picture', () => {
     const turf = 62;
     const options = {...DEFAULT_BALL_OPTIONS, surfaceColor: {r: turf, g: turf, b: turf}};

@@ -569,6 +569,7 @@ export class BallDetector {
     const background = new Float32Array(n);
     const ball = new Uint8Array(n);
     const histogram = new Uint32Array(256);
+    const unlit = new Uint32Array(256);
     for (let i = 0; i < n; i++) {
       const r = data[i * 4]!;
       const g = data[i * 4 + 1]!;
@@ -581,13 +582,14 @@ export class BallDetector {
         ball[i] = 1;
       } else {
         histogram[Math.min(255, Math.round(background[i]!))]!++;
+        unlit[Math.min(255, Math.round(background[i]! / this.gain[i]!))]!++;
       }
     }
     const field = median(histogram);
     // On a shaded pitch a real ball near a light post can be much dimmer
-    // than the post itself. Reserve the bright-rim test for light turf.
+    // than the post itself. Reserve the bright-rim test for turf that is light without the gain.
     const c = this.options.surfaceColor;
-    const surface = c ? luminance(c.r, c.g, c.b) : field;
+    const surface = c ? luminance(c.r, c.g, c.b) : median(unlit);
     this.lightPitch = surface + this.options.minContrast >= this.options.minBrightness;
     for (let i = 0; i < n; i++) if (ball[i]) background[i] = Math.max(field, turf[i]!);
     return background;
