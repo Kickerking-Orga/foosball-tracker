@@ -25,7 +25,10 @@ function storage() {
           [...store.keys()].some(
             (key) => new URL(key, location.href).href === url && store.delete(key),
           ),
-        match: async (url: string) => store.get(url)?.clone(),
+        match: async (url: string, {ignoreSearch = false} = {}) => {
+          const path = (key: string) => (ignoreSearch ? key.split('?')[0] : key);
+          return [...store].find(([key]) => path(key) === path(url))?.[1].clone();
+        },
       };
     },
   });
@@ -88,11 +91,33 @@ it('fetches only the small networks for whoever has the table network, and only 
   await installNet();
   expect(load.mock.calls.map(([url]) => url)).toEqual([
     '/models/verdeckt.onnx?v=1',
-    '/models/ball.onnx?v=1',
+    '/models/ball.onnx?v=2',
     '/models/griff.onnx?v=1',
   ]);
   expect(await helpersInstalled()).toBe(true);
   expect([...old.keys()]).not.toContain('/models/tischmodell.onnx?v=1');
+});
+
+it('replaces an older small network without asking again', async () => {
+  const stores = storage();
+  const file = () => answer('application/octet-stream');
+  const load = vi.fn(async (_: string) => file());
+  vi.stubGlobal('fetch', load);
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  await installNet();
+  const store = stores.get('tischmodell')!;
+  store.delete('/models/ball.onnx?v=2');
+  store.set('/models/ball.onnx?v=1', file());
+  load.mockClear();
+  expect(await helpersInstalled()).toBe(true);
+  // The table network loads first and must not take the old file for rubbish.
+  tableNet();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect([...store.keys()]).toContain('/models/ball.onnx?v=1');
+  helperNets({mode: 'auto', off: []}, 0);
+  await vi.waitFor(() => expect(store.has('/models/ball.onnx?v=2')).toBe(true));
+  expect(load.mock.calls).toEqual([['/models/ball.onnx?v=2']]);
+  await vi.waitFor(() => expect(store.has('/models/ball.onnx?v=1')).toBe(false));
 });
 
 it('leaves out what is switched off, and the costly networks on a slow device', () => {

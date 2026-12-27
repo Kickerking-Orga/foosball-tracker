@@ -35,10 +35,12 @@ export function section({data, width, height}: FrameData, centre: Point, side: n
       const [column, fx] = [Math.floor(u), u % 1];
       const right = Math.min(width - 1, column + 1);
       for (let c = 0; c < 4; c++) {
-        const at = (px: number, py: number) => data[(py * width + px) * 4 + c]!;
+        const a = (row * width + column) * 4 + c,
+          b = (below * width + column) * 4 + c,
+          dx = 4 * (right - column);
         patch[o + c] =
-          (at(column, row) * (1 - fx) + at(right, row) * fx) * (1 - fy) +
-          (at(column, below) * (1 - fx) + at(right, below) * fx) * fy;
+          (data[a]! * (1 - fx) + data[a + dx]! * fx) * (1 - fy) +
+          (data[b]! * (1 - fx) + data[b + dx]! * fx) * fy;
       }
     }
   }
@@ -54,7 +56,10 @@ export function ballInput({data}: FrameData, {r, g, b}: Rgb = WHITE): Float32Arr
     input[i] = blue;
     input[plane + i] = green;
     input[2 * plane + i] = red;
-    input[3 * plane + i] = Math.max(0, 255 - 1.2 * Math.hypot(red - r, green - g, blue - b));
+    input[3 * plane + i] = Math.max(
+      0,
+      255 - 1.2 * Math.sqrt((red - r) ** 2 + (green - g) ** 2 + (blue - b) ** 2),
+    );
   }
   return input;
 }

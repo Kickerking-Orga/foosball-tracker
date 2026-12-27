@@ -41,6 +41,20 @@ describe('coloured balls', () => {
     expect(detector.detectedColor).toBeUndefined();
   });
 
+  it('learns another colour once the first turned out to be a figure', () => {
+    const detector = new BallPigment(mask);
+    for (let i = 0; i < 3; i++) find(detector, image(gold));
+    expect(detector.detectedColor).toEqual(gold);
+    detector.rejectColor();
+    for (let i = 0; i < 5; i++) expect(find(detector, image(gold))).toBeNull();
+    for (let i = 0; i < 3; i++) find(detector, image(red));
+    expect(detector.detectedColor).toEqual(red);
+
+    const chosen = new BallPigment(mask, yellow);
+    chosen.rejectColor();
+    expect(find(chosen, image(yellow))).toHaveLength(1);
+  });
+
   it('does not take a fingertip for an unknown red ball', () => {
     const detector = new BallPigment(mask, undefined, [gold]);
     const hand = image(red);

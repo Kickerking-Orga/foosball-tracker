@@ -49,11 +49,30 @@ function recordingContext() {
     setLineDash: vi.fn(),
     arc,
     fill: vi.fn(),
+    strokeText: vi.fn(),
+    fillText: vi.fn(),
   };
   return { context: context as unknown as CanvasRenderingContext2D, arc };
 }
 
 describe('video detection circles', () => {
+  it('marks a confirmed alternative and omits the competing ball circle', () => {
+    const { context, arc } = recordingContext();
+    const guess = { x: 250, y: 120 };
+    drawOverlay(context, {
+      result: { ...result, guess },
+      projection,
+      profile: table,
+      colors,
+      trail: [],
+      lanes: false,
+      showDetectionCircles: true,
+    });
+    const point = projection.ballToImage(guess);
+    expect(context.fillText).toHaveBeenCalledWith('≈', point.x, point.y);
+    expect(arc).toHaveBeenCalledTimes(1); // The figure only.
+  });
+
   it('keeps figure and ball circles off by default and draws them when enabled', () => {
     expect(DEFAULT_SETTINGS.showDetectionCircles).toBe(false);
     const hidden = recordingContext();

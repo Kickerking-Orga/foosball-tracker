@@ -49,13 +49,15 @@ export function situationFrom(
     ),
   );
   // Visible edges of a covered ball are evidence. A plain tracker prediction is invisible live.
+  const correction = result.ball && result.guess;
   const ball = result.goal
     ? null
-    : (result.ball ??
+    : (correction ??
+      result.ball ??
       (mode === 'photo' || result.estimatedPin || result.coveredBall ? result.tracked : null) ??
       result.guess ??
       null);
-  const holding = ball ? result.holding : undefined;
+  const holding = ball && !correction ? result.holding : undefined;
   const raised = observed.map((o, i) => i !== holding?.rod && !!o?.raised);
   const raisedForward = observed.map((o, i) => i !== holding?.rod && !!o?.raisedForward);
   return {

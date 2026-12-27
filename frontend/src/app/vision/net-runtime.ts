@@ -11,10 +11,13 @@ const MODEL = '/models/tischmodell.onnx?v=2';
 /** ONNX Runtime Web in the version of `package.json`, see `pack-runtime.mjs`. */
 const RUNTIME = '/ort/runtime.bin?v=1.31.1';
 const TABLE = [MODEL, RUNTIME];
-/** Small networks that came later. Whoever has the table network only is asked again. */
+/**
+ * Small networks that came later. Whoever has the table network only is asked again. A new number
+ * works like the one of the model above.
+ */
 const HELPERS = {
   hidden: '/models/verdeckt.onnx?v=1',
-  ball: '/models/ball.onnx?v=1',
+  ball: '/models/ball.onnx?v=2',
   grip: '/models/griff.onnx?v=1',
 };
 export type HelperName = keyof typeof HELPERS;
@@ -46,9 +49,13 @@ export async function netInstalled(): Promise<boolean> {
   return (await (await caches.open(STORE)).keys()).length > 1;
 }
 
+/** In whatever version. */
 export async function helpersInstalled(): Promise<boolean> {
   if (!(await netInstalled())) return false;
-  const files = await Promise.all(Object.values(HELPERS).map(stored));
+  const store = await caches.open(STORE);
+  const files = await Promise.all(
+    Object.values(HELPERS).map((url) => store.match(url, {ignoreSearch: true})),
+  );
   return files.every(Boolean);
 }
 
@@ -90,11 +97,16 @@ async function download(
   );
   const store = await caches.open(STORE);
   await Promise.all(files.map(([url, file]) => store.put(url, new Response(file))));
-  // Older versions.
-  const known = [...TABLE, ...Object.values(HELPERS)].map(
-    (url) => new URL(url, location.href).href,
-  );
-  for (const old of await store.keys()) if (!known.includes(old.url)) await store.delete(old);
+  // Older versions go. Where the new one is not here yet, the old one shows that the user agreed.
+  const known = [...TABLE, ...Object.values(HELPERS)];
+  const missing = known.filter((url) => !urls.includes(url));
+  const address = (url: string) => new URL(url, location.href);
+  for (const old of await store.keys())
+    if (
+      !known.some((url) => address(url).href === old.url) &&
+      !missing.some((url) => address(url).pathname === address(old.url).pathname)
+    )
+      await store.delete(old);
 }
 
 /** Frees the storage. Pages that are open keep using the network until they are reloaded. */
@@ -173,6 +185,7 @@ async function load(): Promise<void> {
 
 async function loadHelpers(): Promise<void> {
   if (!(await helpersInstalled())) return;
+  await download(Object.values(HELPERS), HELPER_BYTES);
   const [hidden, ball, grip] = await Promise.all(
     [HELPERS.hidden, HELPERS.ball, HELPERS.grip].map(open),
   );

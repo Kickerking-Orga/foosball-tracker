@@ -292,6 +292,31 @@ describe('partially occluded white ball', () => {
     }
   });
 
+  it('ignores something at rest that only looks like the ball for a while', () => {
+    const spot = {x: 640, y: 420};
+    const candidates = vi.spyOn(BallDetector.prototype, 'detectCandidates');
+    vi.spyOn(BallDetector.prototype, 'streaks').mockReturnValue([]);
+    vi.spyOn(FigureLocator.prototype, 'locate').mockReturnValue([]);
+    const frame = picture(overhead, pin(observation(2)), 'covered');
+    const analyzer = new FrameAnalyzer(table, calibration, overhead.width, overhead.height);
+    const sees = (p: Point, from: number) => {
+      candidates.mockReturnValue([
+        {...overhead.ballToImage(p), area: 40, strong: true, sizeCost: 0},
+      ]);
+      analyzer.process(frame, from);
+      return !!analyzer.process(frame, from + 0.02).ball;
+    };
+    expect(sees(spot, 0)).toBe(true);
+    analyzer.ignore(spot, 0.04);
+    expect(sees(spot, 0.04)).toBe(false);
+    expect(sees({x: spot.x + 60, y: spot.y}, 0.08)).toBe(true);
+    expect(sees(spot, 1)).toBe(false);
+    analyzer.heed(spot);
+    expect(sees(spot, 1.04)).toBe(true);
+    analyzer.ignore(spot, 1.1);
+    expect(sees(spot, 7)).toBe(true);
+  });
+
   it('can finish confirming a shot across a late cut, but never scores from a cut alone', () => {
     const o = observation(2);
     vi.spyOn(FigureLocator.prototype, 'locate').mockReturnValue([o]);

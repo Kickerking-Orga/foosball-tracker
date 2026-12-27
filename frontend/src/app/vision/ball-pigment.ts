@@ -64,6 +64,8 @@ export class BallPigment {
   private readonly previousGold: Int16Array;
   private ready = false;
   private warm = false;
+  /** No yellow ball after all. A weaker tint is then enough to expect yellow light. */
+  private yellowLight = false;
 
   get warmPitch(): boolean {
     return this.warm;
@@ -125,6 +127,14 @@ export class BallPigment {
     }
     this.pending = this.count = 0;
     this.previous = null;
+  }
+
+  /** What was taken for a coloured ball is something else, such as the figures or yellow light. */
+  rejectColor(): void {
+    if (this.explicit || !this.mode) return;
+    this.excluded.add(this.mode);
+    this.yellowLight = this.mode === YELLOW;
+    this.reset();
   }
 
   get red(): boolean {
@@ -320,7 +330,7 @@ export class BallPigment {
           if (warmTint(data[j]!, data[j + 1]!, data[j + 2]!)) tinted++;
           count++;
         }
-      const warm = tinted > count * 0.38;
+      const warm = tinted > count * (this.yellowLight ? 0.2 : 0.38);
       if (this.ready && this.warmPitch !== warm) this.reset();
       this.warm = warm;
     }

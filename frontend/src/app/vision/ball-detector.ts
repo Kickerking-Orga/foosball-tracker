@@ -34,6 +34,12 @@ const TRACKED_CONTRAST_FACTOR = 0.6;
 /** A line corner can fill the bounding box but lacks a solid core around its centre. */
 const CORE_RADIUS = 0.55;
 const MIN_CORE_FILL = 0.7;
+/** The limits for white fit a turf at least this bright; darker areas are brightened to it. */
+const LIT_TURF = 125;
+/** Black turf stays dark in good light too. */
+const MAX_GAIN = 1.5;
+/** The turf brightness is measured once per square of this size (pixels). */
+const GLARE_STEP = 4;
 const STRONG_CANDIDATE = 1;
 const WEAK_CANDIDATE = 2;
 const VISITED = 4;
@@ -90,6 +96,9 @@ export class BallDetector {
   get detectedColor() {
     return this.pigment.detectedColor;
   }
+  rejectColor(): void {
+    this.pigment.rejectColor();
+  }
   get warmPitch(): boolean {
     return this.pigment.warmPitch;
   }
@@ -102,6 +111,11 @@ export class BallDetector {
   }
 
   private background: Float32Array | null = null;
+  /** Factor that lifts dark areas to the limits for white. */
+  private readonly gain: Float32Array;
+  private readonly brightened: Uint8ClampedArray;
+  /** Brightness of the turf where a lamp makes it as bright as a ball, zero elsewhere. */
+  private readonly glare: Float32Array;
   private skipped = 0;
   private lightPitch = false;
   private previousRim: Point | null = null;
@@ -131,6 +145,9 @@ export class BallDetector {
     private readonly teams?: readonly Rgb[],
   ) {
     this.pigment = new BallPigment(fieldMask, options.ballColor, teams, options.emblem);
+    this.gain = new Float32Array(width * height).fill(1);
+    this.brightened = new Uint8ClampedArray(width * height * 4);
+    this.glare = new Float32Array(width * height);
     this.candidates = new Uint8Array(width * height);
     this.previous = new Uint8Array(width * height);
     this.motion = new Uint8Array(width * height);
@@ -189,13 +206,14 @@ export class BallDetector {
     this.initialEdge = null;
     const previous = this.previousRim;
     this.previousRim = this.partial = null;
-    const { data } = frame;
     const n = this.width * this.height;
     if (!this.background) {
       if (this.skipped++ < this.options.warmupFrames) {
         return [];
       }
-      this.background = this.initialBackground(data);
+      const turf = this.measureTurf(frame.data, expectedRadiusAt);
+      const data = this.lit(frame.data);
+      this.background = this.initialBackground(data, turf);
       for (let i = 0; i < n; i++)
         this.previous[i] = Math.min(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!);
       return [];
@@ -208,6 +226,7 @@ export class BallDetector {
         this.repeatEdge(this.pigment.split(frame, expectedRadiusAt), priorEdge);
       return colored;
     }
+    const data = this.lit(frame.data);
     const bg = this.background;
     const { ballColor, minContrast, backgroundRate, candidateRate } = this.options;
     // Printed lines can swallow a whole resting ball in the initial background.
@@ -266,7 +285,9 @@ export class BallDetector {
           };
         }
       }
-      const contrast = ballColor ? Math.abs(lum - bg[i]!) : lum - bg[i]!;
+      const contrast = ballColor
+        ? Math.abs(lum - bg[i]!)
+        : lum - Math.max(bg[i]!, this.glare[i]!);
       let candidate = 0;
       if (contrast >= localContrast && this.ballColored(r, g, b)) {
         if (contrast >= minContrast) {
@@ -297,7 +318,7 @@ export class BallDetector {
         (!ballColor && onWarmSurface(frame, group, radius))
       ) {
         // Rejected highlights and uncovered lines would otherwise stay "new" for a long time.
-        this.learn(group.parts, frame);
+        this.learn(group.parts, data);
         continue;
       }
       // When a figure uncovers a printed dot, its bright edge can extend beyond
@@ -496,7 +517,8 @@ export class BallDetector {
     }
     // A round spot can also have a solid centre. Require evidence closer
     // to the perimeter than on narrow lines where the ball blends into print.
-    const innerRadius = radius * (this.fieldLines?.[y * this.width + x] === 2 ? 0.84 : 0.77);
+    const dot = this.fieldLines?.[y * this.width + x] === 2;
+    const innerRadius = radius * (dot ? 0.84 : 0.77);
     let hits = 0,
       clear = 0,
       spill = 0,
@@ -527,7 +549,8 @@ export class BallDetector {
         (lightPitch >= 4 || this.fieldLines?.[y * this.width + x]) &&
         bright < 10) ||
       clear < 7 ||
-      spill > 4 ||
+      // Lines lead away from a ball, but a spot stands alone: more white is lamp glare.
+      spill > (dot ? 2 : 4) ||
       contrast < 12 * 32 ||
       onWarmSurface({ width: this.width, height: this.height, data }, { x, y }, radius)
     )
@@ -538,13 +561,15 @@ export class BallDetector {
   /**
    * The first frame becomes the background, except for ball-coloured pixels off the printed
    * lines: a ball already lying on the table would otherwise vanish into the background until it
-   * moves. They get the typical field brightness instead.
+   * moves. They get the typical field brightness instead, or that of their surroundings where a lamp
+   * reflects on the field.
    */
-  private initialBackground(data: Uint8ClampedArray): Float32Array {
+  private initialBackground(data: Uint8ClampedArray, turf: Float32Array): Float32Array {
     const n = this.width * this.height;
     const background = new Float32Array(n);
     const ball = new Uint8Array(n);
     const histogram = new Uint32Array(256);
+    const unlit = new Uint32Array(256);
     for (let i = 0; i < n; i++) {
       const r = data[i * 4]!;
       const g = data[i * 4 + 1]!;
@@ -557,20 +582,67 @@ export class BallDetector {
         ball[i] = 1;
       } else {
         histogram[Math.min(255, Math.round(background[i]!))]!++;
+        unlit[Math.min(255, Math.round(background[i]! / this.gain[i]!))]!++;
       }
     }
     const field = median(histogram);
     // On a shaded pitch a real ball near a light post can be much dimmer
-    // than the post itself. Reserve the bright-rim test for light turf.
+    // than the post itself. Reserve the bright-rim test for turf that is light without the gain.
     const c = this.options.surfaceColor;
-    const surface = c ? luminance(c.r, c.g, c.b) : field;
+    const surface = c ? luminance(c.r, c.g, c.b) : median(unlit);
     this.lightPitch = surface + this.options.minContrast >= this.options.minBrightness;
-    for (let i = 0; i < n; i++) {
-      if (ball[i]) {
-        background[i] = field;
-      }
-    }
+    for (let i = 0; i < n; i++) if (ball[i]) background[i] = Math.max(field, turf[i]!);
     return background;
+  }
+
+  /** Sets up glare and gain. Turf appears from under a moving figure too, so they cover all of it. */
+  private measureTurf(
+    data: Uint8ClampedArray,
+    expectedRadiusAt: (x: number, y: number) => number,
+  ): Float32Array {
+    const lit = new Float32Array(this.gain.length);
+    for (let y = 0; y < this.height; y += GLARE_STEP)
+      for (let x = 0; x < this.width; x += GLARE_STEP) {
+        const turf = this.turfAround(data, x, y, expectedRadiusAt(x, y));
+        const gain =
+          turf && !this.options.ballColor ? Math.min(MAX_GAIN, Math.max(1, LIT_TURF / turf)) : 1;
+        for (let v = y; v < Math.min(this.height, y + GLARE_STEP); v++)
+          for (let u = x; u < Math.min(this.width, x + GLARE_STEP); u++) {
+            const i = v * this.width + u;
+            lit[i] = turf * gain;
+            this.gain[i] = gain;
+            this.glare[i] = turf >= this.options.minBrightness ? turf : 0;
+          }
+      }
+    return lit;
+  }
+
+  private lit(data: Uint8ClampedArray): Uint8ClampedArray {
+    if (this.options.ballColor) return data;
+    // Clamped arrays limit the product to 255.
+    const { gain, brightened } = this;
+    for (let i = 0, j = 0; i < gain.length; i++, j += 4) {
+      const factor = gain[i]!;
+      brightened[j] = data[j]! * factor;
+      brightened[j + 1] = data[j + 1]! * factor;
+      brightened[j + 2] = data[j + 2]! * factor;
+    }
+    return brightened;
+  }
+
+  /** Brightness of the lit turf around a point, without shafts, printed lines and shadows. */
+  private turfAround(data: Uint8ClampedArray, x: number, y: number, radius: number): number {
+    const seen: number[] = [];
+    for (const [dx, dy] of DIRECTIONS)
+      for (const far of [2, 3, 4]) {
+        const u = Math.round(x + far * radius * dx);
+        const v = Math.round(y + far * radius * dy);
+        if (u < 0 || v < 0 || u >= this.width || v >= this.height) continue;
+        const j = v * this.width + u;
+        if (this.fieldMask[j] && !this.fieldLines?.[j])
+          seen.push(luminance(data[j * 4]!, data[j * 4 + 1]!, data[j * 4 + 2]!));
+      }
+    return seen.length < 8 ? 0 : seen.sort((a, b) => a - b)[Math.floor(seen.length * 0.8)]!;
   }
 
   private ballColored(r: number, g: number, b: number): boolean {
@@ -704,9 +776,8 @@ export class BallDetector {
     return columns;
   }
 
-  private learn(parts: Fragment[], frame: FrameData): void {
+  private learn(parts: Fragment[], data: Uint8ClampedArray): void {
     const bg = this.background!;
-    const { data } = frame;
     const rate = this.options.backgroundRate;
     for (const part of parts) {
       for (let k = part.start; k < part.end; k++) {
